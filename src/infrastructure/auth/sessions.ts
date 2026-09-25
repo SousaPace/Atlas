@@ -33,8 +33,7 @@ const MAX_FAILURES = 5;
 const LOCK_MS = 5 * 60_000;
 
 export type LoginResult =
-  | { ok: true; token: string; user: SessionUser }
-  | { ok: false; reason: "INVALID" | "LOCKED" };
+  { ok: true; token: string; user: SessionUser } | { ok: false; reason: "INVALID" | "LOCKED" };
 
 export async function login(
   db: PrismaClient,
@@ -134,7 +133,8 @@ export async function validateSession(
     where: { tokenHash: hashToken(token) },
     include: { user: true },
   });
-  if (!session || session.revokedAt || session.expiresAt <= now || !session.user.active) return null;
+  if (!session || session.revokedAt || session.expiresAt <= now || !session.user.active)
+    return null;
   if (now.getTime() - session.lastSeenAt.getTime() > 5 * 60_000) {
     await db.session.update({ where: { id: session.id }, data: { lastSeenAt: now } });
   }

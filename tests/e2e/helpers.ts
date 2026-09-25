@@ -36,7 +36,10 @@ export async function expectRegistered(page: Page) {
   await expect(page.getByText(/— registrado\./)).toBeVisible();
 }
 
-export async function sql<T extends Record<string, unknown>>(query: string, params: unknown[] = []) {
+export async function sql<T extends Record<string, unknown>>(
+  query: string,
+  params: unknown[] = [],
+) {
   const db = new Client({ connectionString: process.env.E2E_DATABASE_URL });
   await db.connect();
   try {

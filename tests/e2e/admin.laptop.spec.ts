@@ -7,7 +7,13 @@ test("admin lands on the dashboard with the key sections", async ({ page }) => {
   for (const t of ["En producción", "Pre-almacén", "Almacén", "Pérdidas hoy"]) {
     await expect(page.getByText(t, { exact: true }).first()).toBeVisible();
   }
-  for (const t of ["Retenidas (HOLD)", "Bloqueadas (aumento pendiente)", "En retrabajo", "Próximas a almacén", "Actividad reciente"]) {
+  for (const t of [
+    "Retenidas (HOLD)",
+    "Bloqueadas (aumento pendiente)",
+    "En retrabajo",
+    "Próximas a almacén",
+    "Actividad reciente",
+  ]) {
     await expect(page.getByRole("heading", { name: t })).toBeVisible();
   }
 });

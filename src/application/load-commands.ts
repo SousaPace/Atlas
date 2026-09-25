@@ -2,7 +2,8 @@ import { z } from "zod";
 import { DomainError } from "@/domain/errors";
 import { parseScannedCode } from "@/domain/ids";
 import { handleLoadCommand, type LoadCommand } from "@/domain/load/commands";
-import type { Actor } from "@/domain/load/snapshot";
+import type { Actor, Ctx } from "@/domain/load/snapshot";
+import type { Tx } from "@/infrastructure/db/types";
 import { withIdempotency } from "@/infrastructure/db/idempotency";
 import {
   lockLoadByCode,
@@ -33,6 +34,22 @@ export const loadCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("RELEASE_HOLD"), holdId: z.uuid(), comment: text(1000) }),
   z.object({ type: z.literal("APPROVE_RCV"), comment: text(1000).nullish() }),
   z.object({ type: z.literal("REJECT_RCV"), reason: text(500) }),
+  z.object({
+    type: z.literal("RECORD_SCRAP"),
+    quantity: z.number().int().min(1).max(1_000_000),
+    reason: text(500),
+  }),
+  z.object({
+    type: z.literal("RESOLVE_HOLD_TO_SCRAP"),
+    holdId: z.uuid(),
+    quantity: z.number().int().min(1).max(1_000_000),
+    reason: text(500),
+  }),
+  z.object({
+    type: z.literal("DISPOSITION_RETURN"),
+    resolution: z.enum(["RESTOCK", "SCRAP"]),
+    note: text(500),
+  }),
   z.object({ type: z.literal("ENTER_WAREHOUSE") }),
   z.object({
     type: z.literal("RECORD_TICKET_PRINT"),
@@ -95,24 +112,11 @@ export async function executeLoadCommand(
           request: { code, command: req.command },
         },
         async () => {
-          const locked = await lockLoadByCode(tx, code);
-          if (req.expectedVersion !== locked.version) {
-            throw new DomainError(
-              "STALE_STATE",
-              `La carga ${code} cambió mientras la veías. Revisa la información actualizada y confirma de nuevo.`,
-              { expectedVersion: req.expectedVersion, actualVersion: locked.version },
-            );
-          }
-          const before = await readLoadSnapshot(tx, locked.id);
-          const decision = handleLoadCommand(before, req.command, actor, ctx);
-          await persistDecision(tx, {
-            before,
-            after: decision.state,
-            events: decision.events,
-            actor,
-            action: req.command.type,
+          const { before, decision } = await runLoadCommandInTx(tx, actor, ctx, {
+            code,
+            expectedVersion: req.expectedVersion,
+            command: req.command,
             clientActionId: req.clientActionId,
-            now: ctx.now,
           });
           return {
             loadId: before.id,
@@ -125,4 +129,42 @@ export async function executeLoadCommand(
     TX_OPTIONS,
   );
   return { ...result, replayed };
+}
+
+/**
+ * Locks one load, checks the expected version (null = caller already guarantees freshness,
+ * e.g. a shipment confirmation), decides the command and persists it. Runs inside the
+ * caller's transaction so bigger use cases can combine several loads atomically.
+ */
+export async function runLoadCommandInTx(
+  tx: Tx,
+  actor: Actor,
+  ctx: Ctx,
+  input: {
+    code: string;
+    expectedVersion: number | null;
+    command: LoadCommand;
+    clientActionId: string;
+  },
+) {
+  const locked = await lockLoadByCode(tx, input.code);
+  if (input.expectedVersion !== null && input.expectedVersion !== locked.version) {
+    throw new DomainError(
+      "STALE_STATE",
+      `La carga ${input.code} cambió mientras la veías. Revisa la información actualizada y confirma de nuevo.`,
+      { expectedVersion: input.expectedVersion, actualVersion: locked.version },
+    );
+  }
+  const before = await readLoadSnapshot(tx, locked.id);
+  const decision = handleLoadCommand(before, input.command, actor, ctx);
+  const eventIds = await persistDecision(tx, {
+    before,
+    after: decision.state,
+    events: decision.events,
+    actor,
+    action: input.command.type,
+    clientActionId: input.clientActionId,
+    now: ctx.now,
+  });
+  return { before, decision, eventIds };
 }

@@ -52,6 +52,21 @@ describe("ticket ZPL", () => {
     expect(x).toBeGreaterThanOrEqual(10 * bw);
   });
 
+  it("long derived codes still keep quiet zones", () => {
+    for (const loadCode of [
+      "LOAD-000001-R1",
+      "RETURN-LOAD-000001-R1",
+      "RETURN-LOAD-000001-R1-R2",
+    ]) {
+      const z = buildTicketZpl({ ...t, loadCode });
+      const [, x, bw] = /\^FO(\d+),\d+\^BY(\d+)/.exec(z)!.map(Number);
+      const modules = 11 * loadCode.length + 35;
+      expect(x).toBeGreaterThanOrEqual(10 * bw);
+      expect(x + modules * bw + 10 * bw).toBeLessThanOrEqual(800);
+      expect(z).toContain(`^FD${loadCode}^FS`);
+    }
+  });
+
   it("neutralizes ZPL injection in user data", () => {
     expect(zplSafe("5001^XZ^XA~JR")).toBe("5001 XZ XA JR");
     const z = buildTicketZpl({ ...t, shopOrderNumber: "1^XZ" });

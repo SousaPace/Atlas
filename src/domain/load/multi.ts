@@ -301,6 +301,7 @@ export function splitForRework(
         skippedStepIds: [],
         newSteps,
         fromLocation: locationOf(parent).location,
+        parentLoadId: parent.id,
       },
     },
   ];

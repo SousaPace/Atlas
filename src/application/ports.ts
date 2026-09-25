@@ -16,5 +16,7 @@ export interface LabelPrinter {
  */
 export interface ExternalShopOrderSource {
   readonly name: string;
-  findShopOrder(number: string): Promise<{ number: string; partNumber: string | null; plannedQty: number | null } | null>;
+  findShopOrder(
+    number: string,
+  ): Promise<{ number: string; partNumber: string | null; plannedQty: number | null } | null>;
 }

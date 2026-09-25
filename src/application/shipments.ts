@@ -1,0 +1,342 @@
+import { z } from "zod";
+import { DomainError } from "@/domain/errors";
+import { parseScannedCode } from "@/domain/ids";
+import type { Actor } from "@/domain/load/snapshot";
+import { assertCan } from "@/domain/permissions";
+import { Prisma } from "@/generated/prisma/client";
+import { withIdempotency } from "@/infrastructure/db/idempotency";
+import type { Tx } from "@/infrastructure/db/types";
+import { TX_OPTIONS, makeCtx, type Deps } from "./deps";
+import { runLoadCommandInTx } from "./load-commands";
+
+/**
+ * Shipments (BR-13, BR-24). WAREHOUSE builds a DRAFT, adds loads (partial quantities allowed),
+ * and confirms it. Confirming is final (FOB): quantities leave the loads, prices are frozen.
+ */
+
+function parse<T>(schema: z.ZodType<T>, raw: unknown): T {
+  const r = schema.safeParse(raw);
+  if (!r.success) {
+    throw new DomainError("INVALID_INPUT", "Datos incompletos o inválidos. Revisa la captura.", {
+      issues: r.error.issues,
+    });
+  }
+  return r.data;
+}
+
+async function lockDraft(tx: Tx, shipmentId: string) {
+  const rows = await tx.$queryRaw<{ id: string; number: string; status: string }[]>`
+    SELECT id, number, status::text AS status FROM shipment WHERE id = ${shipmentId}::uuid FOR UPDATE`;
+  const s = rows[0];
+  if (!s) throw new DomainError("NOT_FOUND", "No existe el embarque.");
+  if (s.status !== "DRAFT") {
+    throw new DomainError(
+      "INVALID_STATE",
+      `El embarque ${s.number} ya está ${s.status === "SHIPPED" ? "cerrado (salió de planta)" : "cancelado"}; no se puede modificar.`,
+    );
+  }
+  return s;
+}
+
+async function audit(
+  tx: Tx,
+  actor: Actor,
+  action: string,
+  entityId: string,
+  clientActionId: string,
+  now: Date,
+  metadata: object,
+) {
+  await tx.auditLog.create({
+    data: {
+      actorId: actor.userId,
+      action,
+      entityType: "shipment",
+      entityId,
+      metadata: JSON.parse(JSON.stringify(metadata)),
+      clientActionId,
+      createdAt: now,
+    },
+  });
+}
+
+export const createShipmentSchema = z.object({
+  clientActionId: z.uuid(),
+  customer: z.string().trim().max(120).nullish(),
+});
+
+export async function createShipmentUseCase(deps: Deps, actor: Actor, raw: unknown) {
+  assertCan(actor.role, "shipment.manage");
+  const req = parse(createShipmentSchema, raw);
+  const ctx = makeCtx(deps);
+  const { result } = await deps.db.$transaction(
+    (tx) =>
+      withIdempotency(
+        tx,
+        {
+          clientActionId: req.clientActionId,
+          userId: actor.userId,
+          actionType: "CREATE_SHIPMENT",
+          request: req,
+        },
+        async () => {
+          const [{ seq }] = await tx.$queryRaw<
+            { seq: bigint }[]
+          >`SELECT nextval('shipment_number_seq') AS seq`;
+          const number = `SHP-${String(seq).padStart(6, "0")}`;
+          const s = await tx.shipment.create({
+            data: {
+              number,
+              customer: req.customer?.trim() || null,
+              createdById: actor.userId,
+              createdAt: ctx.now,
+            },
+          });
+          await audit(tx, actor, "SHIPMENT_CREATED", s.id, req.clientActionId, ctx.now, {
+            number,
+            customer: s.customer,
+          });
+          return { shipmentId: s.id, number };
+        },
+      ),
+    TX_OPTIONS,
+  );
+  return result;
+}
+
+export const addItemSchema = z.object({
+  clientActionId: z.uuid(),
+  shipmentId: z.uuid(),
+  loadCode: z.string().trim().min(1).max(60),
+  quantity: z.number().int().min(1).max(1_000_000),
+});
+
+/** Adds a load to a draft. Rejects quantities already reserved in other drafts. */
+export async function addShipmentItemUseCase(deps: Deps, actor: Actor, raw: unknown) {
+  assertCan(actor.role, "shipment.manage");
+  const req = parse(addItemSchema, raw);
+  const code = parseScannedCode(req.loadCode);
+  if (!code)
+    throw new DomainError("INVALID_INPUT", `"${req.loadCode}" no es un código de carga válido.`);
+  const ctx = makeCtx(deps);
+  const { result } = await deps.db.$transaction(
+    (tx) =>
+      withIdempotency(
+        tx,
+        {
+          clientActionId: req.clientActionId,
+          userId: actor.userId,
+          actionType: "ADD_SHIPMENT_ITEM",
+          request: { ...req, code },
+        },
+        async () => {
+          const shipment = await lockDraft(tx, req.shipmentId);
+          const rows = await tx.$queryRaw<
+            { id: string }[]
+          >`SELECT id FROM load WHERE code = ${code} FOR UPDATE`;
+          if (!rows[0]) throw new DomainError("NOT_FOUND", `No existe la carga ${code}.`);
+          const load = await tx.load.findUniqueOrThrow({
+            where: { id: rows[0].id },
+            include: { product: true, shopOrder: true, holds: { where: { releasedAt: null } } },
+          });
+          if (load.inventoryState !== "WAREHOUSE") {
+            throw new DomainError("INVALID_STATE", `La carga ${code} no está en almacén.`);
+          }
+          if (load.holds.length)
+            throw new DomainError(
+              "LOAD_ON_HOLD",
+              `La carga ${code} está en HOLD: ${load.holds[0].reason}.`,
+            );
+          const reserved = await tx.shipmentItem.aggregate({
+            where: {
+              loadId: load.id,
+              shipment: { status: "DRAFT" },
+              shipmentId: { not: shipment.id },
+            },
+            _sum: { quantity: true },
+          });
+          const available = load.quantity - (reserved._sum.quantity ?? 0);
+          if (req.quantity > available) {
+            throw new DomainError(
+              "INVALID_INPUT",
+              `Solo hay ${available} piezas disponibles de ${code} (${load.quantity} en almacén, ${reserved._sum.quantity ?? 0} apartadas en otros embarques).`,
+            );
+          }
+          const item = await tx.shipmentItem.upsert({
+            where: { shipmentId_loadId: { shipmentId: shipment.id, loadId: load.id } },
+            update: { quantity: req.quantity, addedById: actor.userId, addedAt: ctx.now },
+            create: {
+              shipmentId: shipment.id,
+              loadId: load.id,
+              quantity: req.quantity,
+              loadCodeSnapshot: load.code,
+              partNumberSnapshot: load.product.partNumber,
+              shopOrderSnapshot: load.shopOrder.number,
+              addedById: actor.userId,
+              addedAt: ctx.now,
+            },
+          });
+          await audit(tx, actor, "SHIPMENT_ITEM_SET", shipment.id, req.clientActionId, ctx.now, {
+            number: shipment.number,
+            loadCode: code,
+            quantity: req.quantity,
+          });
+          return { itemId: item.id };
+        },
+      ),
+    TX_OPTIONS,
+  );
+  return result;
+}
+
+export const removeItemSchema = z.object({
+  clientActionId: z.uuid(),
+  shipmentId: z.uuid(),
+  itemId: z.uuid(),
+});
+
+export async function removeShipmentItemUseCase(deps: Deps, actor: Actor, raw: unknown) {
+  assertCan(actor.role, "shipment.manage");
+  const req = parse(removeItemSchema, raw);
+  const ctx = makeCtx(deps);
+  await deps.db.$transaction(
+    (tx) =>
+      withIdempotency(
+        tx,
+        {
+          clientActionId: req.clientActionId,
+          userId: actor.userId,
+          actionType: "REMOVE_SHIPMENT_ITEM",
+          request: req,
+        },
+        async () => {
+          const shipment = await lockDraft(tx, req.shipmentId);
+          const item = await tx.shipmentItem.findFirst({
+            where: { id: req.itemId, shipmentId: shipment.id },
+          });
+          if (!item) throw new DomainError("NOT_FOUND", "Esa partida ya no está en el embarque.");
+          await tx.shipmentItem.delete({ where: { id: item.id } });
+          await audit(
+            tx,
+            actor,
+            "SHIPMENT_ITEM_REMOVED",
+            shipment.id,
+            req.clientActionId,
+            ctx.now,
+            { number: shipment.number, loadCode: item.loadCodeSnapshot, quantity: item.quantity },
+          );
+          return { ok: true };
+        },
+      ),
+    TX_OPTIONS,
+  );
+}
+
+export const cancelShipmentSchema = z.object({ clientActionId: z.uuid(), shipmentId: z.uuid() });
+
+export async function cancelShipmentUseCase(deps: Deps, actor: Actor, raw: unknown) {
+  assertCan(actor.role, "shipment.manage");
+  const req = parse(cancelShipmentSchema, raw);
+  const ctx = makeCtx(deps);
+  await deps.db.$transaction(
+    (tx) =>
+      withIdempotency(
+        tx,
+        {
+          clientActionId: req.clientActionId,
+          userId: actor.userId,
+          actionType: "CANCEL_SHIPMENT",
+          request: req,
+        },
+        async () => {
+          const shipment = await lockDraft(tx, req.shipmentId);
+          await tx.shipment.update({
+            where: { id: shipment.id },
+            data: { status: "CANCELLED", cancelledById: actor.userId, cancelledAt: ctx.now },
+          });
+          await audit(tx, actor, "SHIPMENT_CANCELLED", shipment.id, req.clientActionId, ctx.now, {
+            number: shipment.number,
+          });
+          return { ok: true };
+        },
+      ),
+    TX_OPTIONS,
+  );
+}
+
+export const confirmShipmentSchema = z.object({
+  clientActionId: z.uuid(),
+  shipmentId: z.uuid(),
+  /** What the operator saw and confirmed; any difference is a stale screen. */
+  expectedItems: z.array(z.object({ itemId: z.uuid(), quantity: z.number().int().min(1) })).min(1),
+});
+
+/**
+ * Final, FOB (BR-24): every item leaves its load (partial or full), prices are frozen on the
+ * items (BR-13), and the shipment becomes immutable. All or nothing.
+ */
+export async function confirmShipmentUseCase(deps: Deps, actor: Actor, raw: unknown) {
+  assertCan(actor.role, "shipment.manage");
+  const req = parse(confirmShipmentSchema, raw);
+  const ctx = makeCtx(deps);
+  const { result, replayed } = await deps.db.$transaction(
+    (tx) =>
+      withIdempotency(
+        tx,
+        {
+          clientActionId: req.clientActionId,
+          userId: actor.userId,
+          actionType: "CONFIRM_SHIPMENT",
+          request: req,
+        },
+        async () => {
+          const shipment = await lockDraft(tx, req.shipmentId);
+          const items = await tx.shipmentItem.findMany({
+            where: { shipmentId: shipment.id },
+            include: { load: { select: { code: true, product: { select: { unitPrice: true } } } } },
+            orderBy: { loadCodeSnapshot: "asc" }, // fixed lock order
+          });
+          const seen = new Map(req.expectedItems.map((i) => [i.itemId, i.quantity]));
+          if (items.length !== seen.size || items.some((i) => seen.get(i.id) !== i.quantity)) {
+            throw new DomainError(
+              "STALE_STATE",
+              `El embarque ${shipment.number} cambió mientras lo revisabas. Actualiza y confirma de nuevo.`,
+            );
+          }
+          let total = new Prisma.Decimal(0);
+          for (const item of items) {
+            await runLoadCommandInTx(tx, actor, ctx, {
+              code: item.load.code,
+              expectedVersion: null, // the confirmed item list is the freshness check
+              command: {
+                type: "SHIP_QUANTITY",
+                shipmentId: shipment.id,
+                shipmentNumber: shipment.number,
+                quantity: item.quantity,
+              },
+              clientActionId: req.clientActionId,
+            });
+            const price = item.load.product.unitPrice;
+            const value = price.mul(item.quantity);
+            total = total.add(value);
+            await tx.shipmentItem.update({
+              where: { id: item.id },
+              data: { unitPriceSnapshot: price, valueSnapshot: value },
+            });
+          }
+          await tx.shipment.update({
+            where: { id: shipment.id },
+            data: { status: "SHIPPED", shippedAt: ctx.now, shippedById: actor.userId },
+          });
+          await audit(tx, actor, "SHIPMENT_COMPLETED", shipment.id, req.clientActionId, ctx.now, {
+            number: shipment.number,
+            items: items.map((i) => ({ loadCode: i.loadCodeSnapshot, quantity: i.quantity })),
+            totalValue: total.toString(),
+          });
+          return { number: shipment.number, items: items.length, totalValue: total.toString() };
+        },
+      ),
+    TX_OPTIONS,
+  );
+  return { ...result, replayed };
+}

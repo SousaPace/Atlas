@@ -24,7 +24,10 @@ test("scanner without Enter auto-submits a complete code", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "LOAD-000011" })).toBeVisible();
 });
 
-test("scan → CC confirm → forklift move: each role sees only its actions", async ({ page, browser }) => {
+test("scan → CC confirm → forklift move: each role sees only its actions", async ({
+  page,
+  browser,
+}) => {
   await login(page, "cc1");
   await scan(page, "LOAD-000011");
   await expect(page.getByRole("button", { name: /^MOVER/ })).toHaveCount(0);
@@ -37,7 +40,9 @@ test("scan → CC confirm → forklift move: each role sees only its actions", a
   await expect(fork.getByRole("button", { name: /CONFIRMAR/ })).toHaveCount(0);
   await act(fork, "MOVER A 150 DESBARBADO");
   await expectRegistered(fork);
-  await expect(fork.getByText("Falta validación de Cycle Counter en 150 Desbarbado.")).toBeVisible();
+  await expect(
+    fork.getByText("Falta validación de Cycle Counter en 150 Desbarbado."),
+  ).toBeVisible();
 });
 
 test("forklift cannot move before the Cycle Counter seal", async ({ page }) => {
@@ -47,7 +52,9 @@ test("forklift cannot move before the Cycle Counter seal", async ({ page }) => {
   await expect(page.getByText("Falta validación de Cycle Counter en 100 Inyección.")).toBeVisible();
 });
 
-test("stale screen: second operator's late confirmation is rejected, not applied", async ({ browser }) => {
+test("stale screen: second operator's late confirmation is rejected, not applied", async ({
+  browser,
+}) => {
   const use = test.info().project.use;
   const a = await operator(browser, "cc1", use);
   const b = await operator(browser, "cc2", use);
@@ -59,9 +66,10 @@ test("stale screen: second operator's late confirmation is rejected, not applied
   await expect(b.getByText(/cambió mientras la veías/)).toBeVisible();
   await b.getByRole("button", { name: "ACTUALIZAR INFORMACIÓN" }).click();
   await expect(b.getByText("Lista para mover a 200 Granallado.")).toBeVisible();
-  const seals = await sql("SELECT count(*)::int AS n FROM seal s JOIN load l ON l.id = s.load_id WHERE l.code = $1", [
-    "LOAD-000012",
-  ]);
+  const seals = await sql(
+    "SELECT count(*)::int AS n FROM seal s JOIN load l ON l.id = s.load_id WHERE l.code = $1",
+    ["LOAD-000012"],
+  );
   expect(seals[0].n).toBe(1);
 });
 

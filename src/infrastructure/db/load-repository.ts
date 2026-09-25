@@ -31,7 +31,10 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
       holds: { where: { releasedAt: null }, orderBy: { createdAt: "asc" } },
       discrepancies: { where: { status: "PENDING" } },
       rcvReviews: { select: { decision: true, createdAt: true }, orderBy: { createdAt: "asc" } },
-      reworks: { select: { id: true, status: true, startedAt: true, requestedAt: true }, orderBy: { requestedAt: "asc" } },
+      reworks: {
+        select: { id: true, status: true, startedAt: true, requestedAt: true },
+        orderBy: { requestedAt: "asc" },
+      },
       returnedAs: { select: { id: true, holdId: true, resolution: true } },
     },
   });
@@ -116,6 +119,8 @@ function json(value: unknown): Prisma.InputJsonValue {
 function stateSummary(s: LoadSnapshot) {
   return {
     version: s.version,
+    partNumber: s.partNumber,
+    revision: s.revision,
     quantity: s.quantity,
     workflowState: s.workflowState,
     qualityState: s.qualityState,
@@ -134,7 +139,8 @@ async function appendAndProject(
   actor: Actor,
   clientActionId: string | null,
   now: Date,
-) {
+): Promise<bigint[]> {
+  const ids: bigint[] = [];
   for (const e of events) {
     const row = await tx.loadEvent.create({
       data: {
@@ -150,7 +156,9 @@ async function appendAndProject(
       select: { id: true },
     });
     await project(tx, loadId, e, row.id, actor, now);
+    ids.push(row.id);
   }
+  return ids;
 }
 
 async function project(
@@ -243,7 +251,88 @@ async function project(
     case "HOLD_RELEASED":
       await tx.hold.update({
         where: { id: e.payload.holdId },
-        data: { releasedById: actor.userId, releasedAt: now, releaseComment: e.payload.comment },
+        data: {
+          releasedById: actor.userId,
+          releasedAt: now,
+          releaseComment: e.payload.comment,
+          releaseResolution: e.payload.resolution ?? "RELEASED",
+        },
+      });
+      return;
+    case "SCRAP_RECORDED":
+      await tx.scrapRecord.create({
+        data: {
+          id: e.payload.scrapId,
+          loadId,
+          routeStepId: e.payload.stepId,
+          holdId: e.payload.holdId,
+          quantity: e.payload.quantity,
+          reason: e.payload.reason,
+          location: e.payload.location,
+          userId: actor.userId,
+          eventId,
+          createdAt: now,
+        },
+      });
+      return;
+    case "REWORK_STARTED": {
+      const p = e.payload;
+      await tx.rework.create({
+        data: {
+          id: p.reworkId,
+          loadId,
+          parentLoadId: p.parentLoadId ?? null,
+          quantity: p.quantity,
+          reason: p.reason,
+          returnToProcessId: p.newSteps[0].processId,
+          returnToPosition: p.returnToPosition,
+          status: "IN_PROGRESS",
+          requestedById: actor.userId,
+          authorizedById: actor.userId,
+          administrative: p.administrative,
+          requestedAt: now,
+          startedAt: now,
+        },
+      });
+      if (p.skippedStepIds.length) {
+        await tx.loadRouteStep.updateMany({
+          where: { id: { in: p.skippedStepIds } },
+          data: { status: "SKIPPED" },
+        });
+      }
+      await tx.loadRouteStep.createMany({
+        data: p.newSteps.map((n, i) => ({
+          id: n.stepId,
+          loadId,
+          position: n.position,
+          processId: n.processId,
+          processCodeSnapshot: n.processCode,
+          processNameSnapshot: n.processName,
+          requiresQualitySeal: n.requiresQualitySeal,
+          targetMinutesSnapshot: n.targetMinutes,
+          kind: "REWORK" as const,
+          reworkId: p.reworkId,
+          status: i === 0 ? ("IN_PROCESS" as const) : ("PENDING" as const),
+          arrivedAt: i === 0 ? now : null,
+        })),
+      });
+      return;
+    }
+    case "REWORK_COMPLETED":
+      await tx.rework.update({
+        where: { id: e.payload.reworkId },
+        data: { status: "COMPLETED", completedAt: now },
+      });
+      return;
+    case "RETURN_DISPOSITIONED":
+      await tx.customerReturn.update({
+        where: { id: e.payload.returnId },
+        data: {
+          resolution: e.payload.resolution,
+          resolutionNote: e.payload.note,
+          resolvedById: actor.userId,
+          resolvedAt: now,
+        },
       });
       return;
     case "RCV_APPROVED":
@@ -275,6 +364,13 @@ async function project(
     case "LOAD_CREATED":
     case "SHOP_ORDER_PN_DIFFERS":
     case "LOAD_DEPLETED":
+    case "PN_CORRECTED": // product id written with the load row
+    case "REWORK_SPLIT": // child load + lineage written by the use case
+    case "LOAD_SPLIT_CREATED":
+    case "LOAD_LINKED": // lineage written by the use case
+    case "SHIPMENT_COMPLETED": // shipment rows written by the use case
+    case "RETURN_RECEIVED": // customer_return written by the use case
+    case "RETURN_LOAD_CREATED":
     case "TICKET_PRINTED":
     case "VALIDATION_CANCELLED":
     case "PRE_WAREHOUSE_ENTERED":
@@ -297,7 +393,15 @@ export async function persistDecision(
   },
 ) {
   const { before, after, events, actor, now } = input;
-  await appendAndProject(tx, before.id, after.version, events, actor, input.clientActionId, now);
+  const eventIds = await appendAndProject(
+    tx,
+    before.id,
+    after.version,
+    events,
+    actor,
+    input.clientActionId,
+    now,
+  );
 
   // Optimistic guard on top of the row lock: never overwrite a version we did not read.
   const updated = await tx.load.updateMany({
@@ -310,6 +414,7 @@ export async function persistDecision(
       shipmentState: after.shipmentState,
       currentStepId: after.currentStepId,
       revision: after.revision,
+      productId: after.productId,
       version: after.version,
     },
   });
@@ -333,6 +438,7 @@ export async function persistDecision(
       createdAt: now,
     },
   });
+  return eventIds;
 }
 
 /** Inserts a brand-new load with its frozen route and creation events. */
@@ -410,4 +516,122 @@ export async function insertNewLoad(
       createdAt: now,
     },
   });
+}
+
+/**
+ * Locks several loads in a FIXED order (by code) so two multi-load operations can never
+ * deadlock, then checks each expected version (stale screens are rejected).
+ */
+export async function lockLoads(
+  tx: Tx,
+  wanted: { code: string; expectedVersion: number | null }[],
+): Promise<Map<string, { id: string; version: number }>> {
+  const locked = new Map<string, { id: string; version: number }>();
+  for (const w of [...wanted].sort((x, y) => x.code.localeCompare(y.code))) {
+    const row = await lockLoadByCode(tx, w.code);
+    if (w.expectedVersion !== null && row.version !== w.expectedVersion) {
+      throw new DomainError(
+        "STALE_STATE",
+        `La carga ${w.code} cambió mientras la veías. Revisa la información actualizada y confirma de nuevo.`,
+        { expectedVersion: w.expectedVersion, actualVersion: row.version },
+      );
+    }
+    locked.set(w.code, row);
+  }
+  return locked;
+}
+
+/** Codes already used under a derived-code prefix (e.g. "LOAD-000001-R"). */
+export async function codesWithPrefix(tx: Tx, prefix: string): Promise<string[]> {
+  const rows = await tx.load.findMany({
+    where: { code: { startsWith: prefix } },
+    select: { code: true },
+  });
+  return rows.map((r) => r.code);
+}
+
+/**
+ * Inserts a load born from another one (rework child, customer return). Its first events are
+ * appended and projected (steps, rework, hold) and then the row gets its final state.
+ */
+export async function insertDerivedLoad(
+  tx: Tx,
+  input: {
+    initial: LoadSnapshot;
+    final: LoadSnapshot;
+    events: LoadEvent[];
+    shopOrderId: string;
+    routeVersionId: string;
+    actor: Actor;
+    action: string;
+    clientActionId: string;
+    now: Date;
+    metadata: Record<string, unknown>;
+  },
+): Promise<bigint[]> {
+  const { initial, final, actor, now } = input;
+  await tx.load.create({
+    data: {
+      id: initial.id,
+      code: initial.code,
+      shopOrderId: input.shopOrderId,
+      productId: initial.productId,
+      routeVersionId: input.routeVersionId,
+      quantity: initial.quantity,
+      workflowState: initial.workflowState,
+      qualityState: initial.qualityState,
+      inventoryState: initial.inventoryState,
+      shipmentState: initial.shipmentState,
+      version: final.version,
+      createdById: actor.userId,
+      createdAt: now,
+    },
+  });
+  const ids = await appendAndProject(
+    tx,
+    initial.id,
+    final.version,
+    input.events,
+    actor,
+    input.clientActionId,
+    now,
+  );
+  await tx.load.update({
+    where: { id: initial.id },
+    data: {
+      quantity: final.quantity,
+      workflowState: final.workflowState,
+      qualityState: final.qualityState,
+      inventoryState: final.inventoryState,
+      currentStepId: final.currentStepId,
+    },
+  });
+  await tx.auditLog.create({
+    data: {
+      actorId: actor.userId,
+      action: input.action,
+      entityType: "load",
+      entityId: initial.id,
+      after: json(stateSummary(final)),
+      metadata: json({ code: initial.code, role: actor.role, ...input.metadata }),
+      clientActionId: input.clientActionId,
+      createdAt: now,
+    },
+  });
+  return ids;
+}
+
+export async function insertLineage(
+  tx: Tx,
+  l: {
+    parentLoadId: string;
+    childLoadId: string;
+    quantity: number;
+    kind: "MERGE" | "SPLIT" | "RETURN";
+    childRevision: number;
+  },
+  eventId: bigint,
+  now: Date,
+) {
+  await tx.loadLineage.create({ data: { ...l, eventId, createdAt: now } });
 }

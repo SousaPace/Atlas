@@ -118,6 +118,8 @@ export type LoadEventPayloads = {
     skippedStepIds: string[];
     newSteps: NewStep[];
     fromLocation: string;
+    /** Set when the rework runs on a child split off a parent (BR-04b). */
+    parentLoadId?: string;
   };
   REWORK_COMPLETED: { reworkId: string };
   /** Partial rework (BR-04b) on the PARENT: quantity moved to a child load. */

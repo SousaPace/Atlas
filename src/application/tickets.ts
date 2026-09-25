@@ -15,7 +15,12 @@ import type { Deps } from "./deps";
 export type TicketInfo = TicketData & { version: number; alreadyPrinted: boolean };
 
 /** Data printed on the ticket. "Impreso por" is whoever prints it now. */
-export async function getTicketInfo(db: PrismaClient, rawCode: string, actor: Actor, now = new Date()) {
+export async function getTicketInfo(
+  db: PrismaClient,
+  rawCode: string,
+  actor: Actor,
+  now = new Date(),
+) {
   assertCan(actor.role, "ticket.print");
   const code = parseScannedCode(rawCode);
   if (!code) return null;
@@ -55,7 +60,12 @@ export async function recordBrowserPrint(deps: Deps, actor: Actor, raw: unknown)
   if (!info) throw new DomainError("NOT_FOUND", "No existe la carga.");
   return executeLoadCommand(deps, actor, {
     ...req,
-    command: { type: "RECORD_TICKET_PRINT", copies: 1, format: "BROWSER_100x150", reprint: info.alreadyPrinted },
+    command: {
+      type: "RECORD_TICKET_PRINT",
+      copies: 1,
+      format: "BROWSER_100x150",
+      reprint: info.alreadyPrinted,
+    },
   });
 }
 
@@ -71,7 +81,10 @@ export async function printOnNetworkZebra(
   const req = printRequestSchema.parse(raw);
   const cfg = await getConfig(deps.db, "printing");
   if (cfg.mode !== "NETWORK_ZPL" || !cfg.host) {
-    throw new DomainError("INVALID_STATE", "No hay impresora Zebra de red configurada. Usa Imprimir (navegador).");
+    throw new DomainError(
+      "INVALID_STATE",
+      "No hay impresora Zebra de red configurada. Usa Imprimir (navegador).",
+    );
   }
   const info = await getTicketInfo(deps.db, req.loadCode, actor);
   if (!info) throw new DomainError("NOT_FOUND", "No existe la carga.");
@@ -87,6 +100,11 @@ export async function printOnNetworkZebra(
   }
   return executeLoadCommand(deps, actor, {
     ...req,
-    command: { type: "RECORD_TICKET_PRINT", copies: 1, format: `ZPL_${cfg.dpi}DPI`, reprint: info.alreadyPrinted },
+    command: {
+      type: "RECORD_TICKET_PRINT",
+      copies: 1,
+      format: `ZPL_${cfg.dpi}DPI`,
+      reprint: info.alreadyPrinted,
+    },
   });
 }

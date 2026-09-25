@@ -7,7 +7,8 @@ config({ quiet: true });
 /** Fresh schema + seed for every run, on the dedicated e2e database only. */
 export default async function globalSetup() {
   const url = process.env.E2E_DATABASE_URL!;
-  if (!/_e2e\b/.test(url)) throw new Error("Refusing to reset a database whose name does not end in _e2e");
+  if (!/_e2e\b/.test(url))
+    throw new Error("Refusing to reset a database whose name does not end in _e2e");
   const env = { ...process.env, DATABASE_URL: url };
   execSync("pnpm exec prisma migrate deploy", { env, stdio: "pipe" });
   const db = new Client({ connectionString: url });
@@ -15,7 +16,9 @@ export default async function globalSetup() {
   const { rows } = await db.query<{ tablename: string }>(
     "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'",
   );
-  await db.query(`TRUNCATE ${rows.map((r) => `"${r.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`);
+  await db.query(
+    `TRUNCATE ${rows.map((r) => `"${r.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`,
+  );
   await db.query("ALTER SEQUENCE load_code_seq RESTART WITH 1");
   await db.end();
   execSync("pnpm exec tsx prisma/seed.ts", { env, stdio: "pipe" });

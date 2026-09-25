@@ -100,15 +100,26 @@ export type ActivityItem = {
 
 /** Start of the plant day for "today" figures. */
 function startOfPlantDay(now: Date, timeZone: string): Date {
-  const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+  const [y, m, d] = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  })
     .format(now)
     .split("-")
     .map(Number);
   return zonedTimeToUtc(y, m, d, 0, 0, timeZone);
 }
 
-export async function getDashboard(db: PrismaClient, now = new Date(), timeZone = "America/Mexico_City"): Promise<Dashboard> {
-  const stageRows = await db.$queryRaw<{ stage: string; loads: bigint; pieces: bigint; value: string }[]>`
+export async function getDashboard(
+  db: PrismaClient,
+  now = new Date(),
+  timeZone = "America/Mexico_City",
+): Promise<Dashboard> {
+  const stageRows = await db.$queryRaw<
+    { stage: string; loads: bigint; pieces: bigint; value: string }[]
+  >`
     SELECT l.inventory_state::text AS stage, count(*) AS loads, coalesce(sum(l.quantity), 0) AS pieces,
            coalesce(sum(l.quantity * p.unit_price), 0)::text AS value
       FROM load l JOIN product p ON p.id = l.product_id
@@ -127,7 +138,12 @@ export async function getDashboard(db: PrismaClient, now = new Date(), timeZone 
 
   const list = (where: Prisma.LoadWhereInput, take = 50) =>
     db.load
-      .findMany({ where: { AND: [LIVE, where] }, select: loadRowSelect, orderBy: { updatedAt: "desc" }, take })
+      .findMany({
+        where: { AND: [LIVE, where] },
+        select: loadRowSelect,
+        orderBy: { updatedAt: "desc" },
+        take,
+      })
       .then((r) => r.map(toRow));
 
   const [onHold, blocked, rework, preWarehouse, atLastStep] = await Promise.all([
@@ -173,9 +189,19 @@ export async function getRecentActivity(db: PrismaClient, take: number): Promise
   const events = await db.loadEvent.findMany({
     orderBy: { id: "desc" },
     take,
-    select: { id: true, occurredAt: true, type: true, payload: true, actorId: true, load: { select: { code: true } } },
+    select: {
+      id: true,
+      occurredAt: true,
+      type: true,
+      payload: true,
+      actorId: true,
+      load: { select: { code: true } },
+    },
   });
-  const names = await userNames(db, events.map((e) => e.actorId));
+  const names = await userNames(
+    db,
+    events.map((e) => e.actorId),
+  );
   return events.map((e) => ({
     id: e.id.toString(),
     at: e.occurredAt.toISOString(),
@@ -188,7 +214,10 @@ export async function getRecentActivity(db: PrismaClient, take: number): Promise
 
 async function userNames(db: PrismaClient, ids: (string | null)[]) {
   const unique = [...new Set(ids.filter((x): x is string => !!x))];
-  const users = await db.user.findMany({ where: { id: { in: unique } }, select: { id: true, displayName: true } });
+  const users = await db.user.findMany({
+    where: { id: { in: unique } },
+    select: { id: true, displayName: true },
+  });
   return new Map(users.map((u) => [u.id, u.displayName]));
 }
 
@@ -198,7 +227,10 @@ async function userNames(db: PrismaClient, ids: (string | null)[]) {
  * Finds loads by Load ID (also scanner input like "load-000002-m1"), Shop Order or Part Number.
  * An exact load code match is returned first.
  */
-export async function searchLoads(db: PrismaClient, rawQuery: string): Promise<{ exact: string | null; rows: LoadRow[] }> {
+export async function searchLoads(
+  db: PrismaClient,
+  rawQuery: string,
+): Promise<{ exact: string | null; rows: LoadRow[] }> {
   const q = rawQuery.trim();
   if (!q) return { exact: null, rows: [] };
   const code = parseScannedCode(q);
@@ -221,7 +253,12 @@ export async function searchLoads(db: PrismaClient, rawQuery: string): Promise<{
 
 // ───────────────────────── Inventory ─────────────────────────
 
-export type InventoryFilter = { stage?: string; partNumber?: string; process?: string; includeClosed?: boolean };
+export type InventoryFilter = {
+  stage?: string;
+  partNumber?: string;
+  process?: string;
+  includeClosed?: boolean;
+};
 
 export async function getInventory(db: PrismaClient, f: InventoryFilter) {
   const where: Prisma.LoadWhereInput = {
@@ -232,7 +269,12 @@ export async function getInventory(db: PrismaClient, f: InventoryFilter) {
       f.process ? { currentStep: { processCodeSnapshot: f.process } } : {},
     ],
   };
-  const loads = await db.load.findMany({ where, select: loadRowSelect, orderBy: { code: "asc" }, take: 1000 });
+  const loads = await db.load.findMany({
+    where,
+    select: loadRowSelect,
+    orderBy: { code: "asc" },
+    take: 1000,
+  });
   const rows = loads.map(toRow);
   const sumBy = (key: (r: LoadRow) => string) => {
     const m = new Map<string, { loads: number; pieces: number }>();
@@ -241,7 +283,9 @@ export async function getInventory(db: PrismaClient, f: InventoryFilter) {
       const cur = m.get(k) ?? { loads: 0, pieces: 0 };
       m.set(k, { loads: cur.loads + 1, pieces: cur.pieces + r.quantity });
     }
-    return [...m.entries()].map(([k, v]) => ({ key: k, ...v })).sort((a, b) => a.key.localeCompare(b.key));
+    return [...m.entries()]
+      .map(([k, v]) => ({ key: k, ...v }))
+      .sort((a, b) => a.key.localeCompare(b.key));
   };
   const [products, processes] = await Promise.all([
     db.product.findMany({ select: { partNumber: true }, orderBy: { partNumber: "asc" } }),
@@ -278,11 +322,17 @@ export async function getLoadDetail(db: PrismaClient, rawCode: string) {
       product: true,
       shopOrder: true,
       routeVersion: { select: { version: true } },
-      steps: { orderBy: { position: "asc" }, include: { seals: { orderBy: { createdAt: "asc" } } } },
+      steps: {
+        orderBy: { position: "asc" },
+        include: { seals: { orderBy: { createdAt: "asc" } } },
+      },
       holds: { orderBy: { createdAt: "asc" } },
       discrepancies: { orderBy: { requestedAt: "asc" } },
       rcvReviews: { orderBy: { createdAt: "asc" } },
-      parentLinks: { include: { parent: { select: { code: true } } }, orderBy: { createdAt: "asc" } },
+      parentLinks: {
+        include: { parent: { select: { code: true } } },
+        orderBy: { createdAt: "asc" },
+      },
       childLinks: { include: { child: { select: { code: true } } }, orderBy: { createdAt: "asc" } },
       events: { orderBy: { id: "asc" } },
     },
@@ -334,7 +384,12 @@ export async function getLoadDetail(db: PrismaClient, rawCode: string) {
       targetMinutes: s.targetMinutesSnapshot,
       arrivedAt: iso(s.arrivedAt),
       completedAt: iso(s.completedAt),
-      seals: s.seals.map((x) => ({ type: x.type, by: name(x.userId), at: x.createdAt.toISOString(), quantity: x.quantity })),
+      seals: s.seals.map((x) => ({
+        type: x.type,
+        by: name(x.userId),
+        at: x.createdAt.toISOString(),
+        quantity: x.quantity,
+      })),
     })),
     holds: load.holds.map((h) => ({
       id: h.id,
@@ -367,8 +422,18 @@ export async function getLoadDetail(db: PrismaClient, rawCode: string) {
       at: r.createdAt.toISOString(),
     })),
     lineage: {
-      parents: load.parentLinks.map((l) => ({ code: l.parent.code, quantity: l.quantity, kind: l.kind, at: l.createdAt.toISOString() })),
-      children: load.childLinks.map((l) => ({ code: l.child.code, quantity: l.quantity, kind: l.kind, at: l.createdAt.toISOString() })),
+      parents: load.parentLinks.map((l) => ({
+        code: l.parent.code,
+        quantity: l.quantity,
+        kind: l.kind,
+        at: l.createdAt.toISOString(),
+      })),
+      children: load.childLinks.map((l) => ({
+        code: l.child.code,
+        quantity: l.quantity,
+        kind: l.kind,
+        at: l.createdAt.toISOString(),
+      })),
     },
     timeline: load.events.map<TimelineItem>((e) => ({
       id: e.id.toString(),

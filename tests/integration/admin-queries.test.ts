@@ -1,7 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createLoadUseCase } from "@/application/create-load";
 import { executeLoadCommand } from "@/application/load-commands";
-import { getDashboard, getInventory, getLoadDetail, searchLoads } from "@/application/queries/admin";
+import {
+  getDashboard,
+  getInventory,
+  getLoadDetail,
+  searchLoads,
+} from "@/application/queries/admin";
 import type { LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
 import { id, resetDb, seedBasics, testDb, type Fixture } from "./helpers";
@@ -16,11 +21,23 @@ beforeEach(async () => {
 afterAll(() => db.$disconnect());
 
 async function create(partNumber: string, so: string, quantity: number) {
-  return (await createLoadUseCase({ db }, fx.users.cc, { clientActionId: id(), partNumber, shopOrderNumber: so, quantity })).code;
+  return (
+    await createLoadUseCase({ db }, fx.users.cc, {
+      clientActionId: id(),
+      partNumber,
+      shopOrderNumber: so,
+      quantity,
+    })
+  ).code;
 }
 async function exec(who: Actor, code: string, command: LoadCommand) {
   const { version } = await db.load.findUniqueOrThrow({ where: { code } });
-  return executeLoadCommand({ db }, who, { clientActionId: id(), loadCode: code, expectedVersion: version, command });
+  return executeLoadCommand({ db }, who, {
+    clientActionId: id(),
+    loadCode: code,
+    expectedVersion: version,
+    command,
+  });
 }
 
 describe("dashboard", () => {
@@ -97,7 +114,12 @@ describe("load detail", () => {
       "PROCESS_MOVED",
     ]);
     expect(d.timeline.map((e) => e.actor)).toEqual(["cc", "qa", "admin", "cc", "cc", "fork"]);
-    expect(d.holds[0]).toMatchObject({ reason: "Revisar", by: "qa", releasedBy: "admin", releaseComment: "ok" });
+    expect(d.holds[0]).toMatchObject({
+      reason: "Revisar",
+      by: "qa",
+      releasedBy: "admin",
+      releaseComment: "ok",
+    });
     expect(d.steps[0].seals[0]).toMatchObject({ type: "CYCLE", by: "cc", quantity: 30 });
     expect(d.steps[1].isCurrent).toBe(true);
     expect(d.steps[3]).toMatchObject({ label: "900 Inspección final", requiresQualitySeal: true });

@@ -5,7 +5,9 @@ test("CC creates a load and prints its 100×150 ticket", async ({ page }) => {
   await login(page, "cc1");
   await page.goto("/tickets/nuevo");
   await page.getByLabel("Número de parte").selectOption("AL-4471-A");
-  await expect(page.getByText("Ruta vigente: 100 → 150 → 200 → 300 → 400 → 900 → Almacén")).toBeVisible();
+  await expect(
+    page.getByText("Ruta vigente: 100 → 150 → 200 → 300 → 400 → 900 → Almacén"),
+  ).toBeVisible();
   await page.getByLabel(/Shop Order/).fill("SO-777");
   await page.keyboard.press("Enter"); // scanner Enter jumps to quantity, does not submit
   await expect(page.getByLabel(/Cantidad inicial/)).toBeFocused();
@@ -22,12 +24,15 @@ test("CC creates a load and prints its 100×150 ticket", async ({ page }) => {
   await expect(label).not.toContainText("175"); // quantity is never printed
   await expect(label.locator("svg")).toHaveCount(2); // QR + Code 128
   const box = await label.boundingBox();
-  expect(Math.round(box!.width / box!.height * 100) / 100).toBe(0.67); // 100 × 150 mm portrait
+  expect(Math.round((box!.width / box!.height) * 100) / 100).toBe(0.67); // 100 × 150 mm portrait
 
   await page.evaluate(() => (window.print = () => {}));
   await page.getByRole("button", { name: "IMPRIMIR" }).click();
   await expect(page.getByText("Impresión registrada.")).toBeVisible();
-  const ev = await sql("SELECT payload FROM load_event e JOIN load l ON l.id = e.load_id WHERE l.code = $1 AND type = 'TICKET_PRINTED'", [code]);
+  const ev = await sql(
+    "SELECT payload FROM load_event e JOIN load l ON l.id = e.load_id WHERE l.code = $1 AND type = 'TICKET_PRINTED'",
+    [code],
+  );
   expect(ev).toHaveLength(1);
 
   const zpl = await page.request.get(`/api/tickets/${code}/zpl`);

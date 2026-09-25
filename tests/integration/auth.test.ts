@@ -11,7 +11,12 @@ const mx = (y: number, m: number, d: number, hh: number, mm = 0) =>
 beforeEach(async () => {
   await resetDb(db);
   await db.user.create({
-    data: { username: "ana", displayName: "Ana", passwordHash: await hashPassword("secreta-1"), role: "CYCLE_COUNTER" },
+    data: {
+      username: "ana",
+      displayName: "Ana",
+      passwordHash: await hashPassword("secreta-1"),
+      role: "CYCLE_COUNTER",
+    },
   });
 });
 afterAll(() => db.$disconnect());
@@ -48,25 +53,44 @@ describe("shift sessions (BR-01)", () => {
     if (!r.ok) throw new Error();
     await logout(db, r.token, now);
     expect(await validateSession(db, r.token, now)).toBeNull();
-    expect(await db.auditLog.count({ where: { action: { in: ["LOGIN_SUCCESS", "LOGOUT"] } } })).toBe(2);
+    expect(
+      await db.auditLog.count({ where: { action: { in: ["LOGIN_SUCCESS", "LOGOUT"] } } }),
+    ).toBe(2);
   });
 
   it("audits LOGIN_FAILED, then LOGIN_BLOCKED while locked; never stores the password", async () => {
     const now = mx(2026, 9, 28, 9);
     for (let i = 0; i < 5; i++) {
       expect(
-        await login(db, { username: "ana", password: "x-secret-typo", ip: "10.0.0.7", userAgent: "Android" }, now),
+        await login(
+          db,
+          { username: "ana", password: "x-secret-typo", ip: "10.0.0.7", userAgent: "Android" },
+          now,
+        ),
       ).toEqual({ ok: false, reason: "INVALID" });
     }
-    expect(await login(db, { username: "ana", password: "secreta-1" }, now)).toEqual({ ok: false, reason: "LOCKED" });
-    expect(await login(db, { username: "ana", password: "secreta-1" }, now)).toEqual({ ok: false, reason: "LOCKED" });
+    expect(await login(db, { username: "ana", password: "secreta-1" }, now)).toEqual({
+      ok: false,
+      reason: "LOCKED",
+    });
+    expect(await login(db, { username: "ana", password: "secreta-1" }, now)).toEqual({
+      ok: false,
+      reason: "LOCKED",
+    });
     expect(await db.auditLog.count({ where: { action: "LOGIN_FAILED" } })).toBe(5);
     const blocked = await db.auditLog.findMany({ where: { action: "LOGIN_BLOCKED" } });
     expect(blocked).toHaveLength(2);
     expect(blocked[0].metadata).toMatchObject({ username: "ana" });
     const failed = await db.auditLog.findFirstOrThrow({ where: { action: "LOGIN_FAILED" } });
-    expect(failed.metadata).toMatchObject({ username: "ana", ip: "10.0.0.7", userAgent: "Android", reason: "BAD_PASSWORD" });
-    const all = JSON.stringify((await db.auditLog.findMany()).map((r) => [r.metadata, r.before, r.after]));
+    expect(failed.metadata).toMatchObject({
+      username: "ana",
+      ip: "10.0.0.7",
+      userAgent: "Android",
+      reason: "BAD_PASSWORD",
+    });
+    const all = JSON.stringify(
+      (await db.auditLog.findMany()).map((r) => [r.metadata, r.before, r.after]),
+    );
     expect(all).not.toContain("x-secret-typo");
     expect(all).not.toContain("secreta-1");
   });

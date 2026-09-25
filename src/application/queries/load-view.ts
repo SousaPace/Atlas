@@ -1,7 +1,12 @@
 import { parseScannedCode, displayLoadCode } from "@/domain/ids";
 import { availableCommands, blockedReason, type LoadCommandType } from "@/domain/load/commands";
 import { currentStep, stepLabel, type Actor } from "@/domain/load/snapshot";
-import { displayStatus, nextRequirement, type DisplayStatus, type Requirement } from "@/domain/load/status";
+import {
+  displayStatus,
+  nextRequirement,
+  type DisplayStatus,
+  type Requirement,
+} from "@/domain/load/status";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { readLoadSnapshot } from "@/infrastructure/db/load-repository";
 
@@ -29,7 +34,14 @@ export type LoadView = {
     cycle: { by: string; at: string; quantity: number } | null;
     quality: { by: string; at: string } | null;
   }[];
-  openHolds: { id: string; reason: string; comment: string | null; location: string; by: string; at: string }[];
+  openHolds: {
+    id: string;
+    reason: string;
+    comment: string | null;
+    location: string;
+    by: string;
+    at: string;
+  }[];
   pendingDiscrepancy: {
     id: string;
     previousQty: number;
@@ -54,7 +66,11 @@ const REQUIREMENT_COMMAND: Partial<Record<Requirement["kind"], LoadCommandType>>
   RESOLVE_DISCREPANCY: "RESOLVE_INCREASE",
 };
 
-export async function getLoadView(db: PrismaClient, rawCode: string, actor: Pick<Actor, "role">): Promise<LoadView | null> {
+export async function getLoadView(
+  db: PrismaClient,
+  rawCode: string,
+  actor: Pick<Actor, "role">,
+): Promise<LoadView | null> {
   const code = parseScannedCode(rawCode);
   if (!code) return null;
   const row = await db.load.findUnique({ where: { code }, select: { id: true } });
@@ -65,11 +81,16 @@ export async function getLoadView(db: PrismaClient, rawCode: string, actor: Pick
   s.steps.forEach((st) => Object.values(st.seals).forEach((x) => x && userIds.add(x.userId)));
   s.openHolds.forEach((h) => userIds.add(h.createdById));
   if (s.pendingDiscrepancy) userIds.add(s.pendingDiscrepancy.requestedById);
-  const users = await db.user.findMany({ where: { id: { in: [...userIds] } }, select: { id: true, displayName: true } });
+  const users = await db.user.findMany({
+    where: { id: { in: [...userIds] } },
+    select: { id: true, displayName: true },
+  });
   const name = (id: string) => users.find((u) => u.id === id)?.displayName ?? "—";
 
   const cur = currentStep(s);
-  const next = cur ? s.steps.find((x) => x.position > cur.position && x.status === "PENDING") : null;
+  const next = cur
+    ? s.steps.find((x) => x.position > cur.position && x.status === "PENDING")
+    : null;
   const requirement = nextRequirement(s);
   const mainCmd = REQUIREMENT_COMMAND[requirement.kind];
 
@@ -86,7 +107,11 @@ export async function getLoadView(db: PrismaClient, rawCode: string, actor: Pick
     workflowState: s.workflowState,
     inventoryState: s.inventoryState,
     currentStep: cur
-      ? { label: stepLabel(cur), requiresQualitySeal: cur.requiresQualitySeal, cycleDone: !!cur.seals.CYCLE }
+      ? {
+          label: stepLabel(cur),
+          requiresQualitySeal: cur.requiresQualitySeal,
+          cycleDone: !!cur.seals.CYCLE,
+        }
       : null,
     nextStepLabel: next ? stepLabel(next) : cur ? "Pre-almacén" : null,
     steps: s.steps.map((st) => ({
@@ -96,7 +121,11 @@ export async function getLoadView(db: PrismaClient, rawCode: string, actor: Pick
       kind: st.kind,
       requiresQualitySeal: st.requiresQualitySeal,
       cycle: st.seals.CYCLE
-        ? { by: name(st.seals.CYCLE.userId), at: st.seals.CYCLE.at.toISOString(), quantity: st.seals.CYCLE.quantity }
+        ? {
+            by: name(st.seals.CYCLE.userId),
+            at: st.seals.CYCLE.at.toISOString(),
+            quantity: st.seals.CYCLE.quantity,
+          }
         : null,
       quality: st.seals.QUALITY
         ? { by: name(st.seals.QUALITY.userId), at: st.seals.QUALITY.at.toISOString() }

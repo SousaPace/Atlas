@@ -50,10 +50,16 @@ export function buildTicketZpl(t: TicketData, opts: ZplOptions = { dpi: 203 }): 
   const qr = qrGraphic(t.loadCode, mm(L.qr.size));
   const qrX = Math.round((W - qr.sizeDots) / 2);
 
-  // Code 128 auto mode (^BC...,A): "LOAD-" in subset B, digits in C. Worst case ~156 modules.
-  const modules = 156;
-  const bw = Math.max(2, Math.min(10, Math.floor(mm(L.barcode.maxWidth) / modules)));
-  const bcX = Math.max(0, Math.round((W - modules * bw) / 2));
+  // Code 128 auto mode (^BC...,A): letters in subset B, digit runs in C. Worst case (all B):
+  // 11 modules per char + start/check/stop (35). Longer derived codes (…-R1, RETURN-…) get a
+  // thinner bar so quiet zones (>= 10 modules per side) always fit on the 100 mm stock.
+  const modules = 11 * t.loadCode.length + 35;
+  const usable = mm(L.width);
+  const bw = Math.max(
+    2,
+    Math.min(10, Math.floor(mm(L.barcode.maxWidth) / modules), Math.floor(usable / (modules + 20))),
+  );
+  const bcX = Math.max(10 * bw, Math.round((W - modules * bw) / 2));
 
   return [
     "^XA",
@@ -63,7 +69,12 @@ export function buildTicketZpl(t: TicketData, opts: ZplOptions = { dpi: 203 }): 
     "^LH0,0",
     `^MD${opts.darkness ?? 0}`,
     `^FO${qrX},${mm(L.qr.top)}${qr.zpl}^FS`,
-    centeredText(mm(L.shopOrder.top), mm(L.shopOrder.height), W, shopOrderCaption(t.shopOrderNumber)),
+    centeredText(
+      mm(L.shopOrder.top),
+      mm(L.shopOrder.height),
+      W,
+      shopOrderCaption(t.shopOrderNumber),
+    ),
     centeredText(mm(L.partNumber.top), mm(L.partNumber.height), W, `PN ${t.partNumber}`),
     `^FO${bcX},${mm(L.barcode.top)}^BY${bw},3,${mm(L.barcode.height)}^BCN,${mm(L.barcode.height)},N,N,N,A^FD${zplSafe(t.loadCode)}^FS`,
     centeredText(mm(L.loadId.top), mm(L.loadId.height), W, t.loadCode),
