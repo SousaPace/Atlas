@@ -30,6 +30,21 @@ export function AppHeader({ user }: { user: SessionUser }) {
             Crear ticket
           </Link>
         )}
+        {can(user.role, "load.link") && (
+          <Link href="/piso/enlace" className="underline-offset-4 hover:underline">
+            Enlazar
+          </Link>
+        )}
+        {can(user.role, "shipment.manage") && (
+          <Link href="/embarques" className="underline-offset-4 hover:underline">
+            Embarques
+          </Link>
+        )}
+        {can(user.role, "return.register") && (
+          <Link href="/devoluciones" className="underline-offset-4 hover:underline">
+            Devoluciones
+          </Link>
+        )}
       </nav>
       <div className="ml-auto min-w-0 truncate text-right text-sm leading-tight">
         <span className="font-bold">{user.displayName}</span>

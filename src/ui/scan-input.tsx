@@ -13,7 +13,9 @@ import { IconCamera } from "./icons";
  *  - phone camera via the BarcodeDetector API when available (needs HTTPS or localhost).
  */
 const IDLE_SUBMIT_MS = 150;
-const FULL_CODE = /^\s*LOAD\W?\d{6,}\s*$/i;
+// Complete code, optionally a derived one (…-R1, RETURN-…). A scanner still typing "-R1" keeps
+// resetting the idle timer, so a partial code is never submitted early.
+const FULL_CODE = /^\s*(RETURN\W?)?LOAD\W?\d{6,}(\W?R\d+)*\s*$/i;
 
 type Props = {
   onScan: (code: string) => void;

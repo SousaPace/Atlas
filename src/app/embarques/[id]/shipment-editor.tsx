@@ -1,0 +1,282 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useRef, useState, useTransition } from "react";
+import type { ShipmentDetail } from "@/application/queries/operations";
+import {
+  addShipmentItemAction,
+  cancelShipmentAction,
+  confirmShipmentAction,
+  previewLoadAction,
+  removeShipmentItemAction,
+} from "@/app/actions/operations";
+import type { ActionResult } from "@/app/lib/action-result";
+import { formatMoney, formatQty } from "@/ui/format";
+import { ScanInput } from "@/ui/scan-input";
+import { uuidv4 } from "@/ui/uuid";
+
+export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
+  const router = useRouter();
+  const draft = s.status === "DRAFT";
+  const [scanned, setScanned] = useState<{ code: string; quantity: number } | null>(null);
+  const [qty, setQty] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [pending, start] = useTransition();
+  const ids = useRef<Record<string, string>>({});
+
+  /** Stable id per intended action; kept on network errors so retries never duplicate. */
+  function run(
+    key: string,
+    fn: (clientActionId: string) => Promise<ActionResult<unknown>>,
+    ok: string,
+    after?: () => void,
+  ) {
+    const clientActionId = (ids.current[key] ??= uuidv4());
+    start(async () => {
+      try {
+        const res = await fn(clientActionId);
+        delete ids.current[key];
+        if (!res.ok) return setMsg({ ok: false, text: res.error.message });
+        setMsg({ ok: true, text: ok });
+        after?.();
+        router.refresh();
+      } catch {
+        setMsg({
+          ok: false,
+          text: "Sin respuesta del servidor. Reintentar es seguro: no se duplicará.",
+        });
+      }
+    });
+  }
+
+  return (
+    <div className="flex flex-col gap-3" aria-live="polite">
+      {msg && (
+        <p
+          role={msg.ok ? "status" : "alert"}
+          className={`rounded border-2 p-2 font-bold ${msg.ok ? "border-ok bg-ok-bg text-ok" : "border-hold bg-hold-bg text-hold"}`}
+        >
+          {msg.text}
+        </p>
+      )}
+
+      {draft && (
+        <section className="flex flex-col gap-2 rounded border-2 border-ink bg-panel p-3">
+          {!scanned ? (
+            <ScanInput
+              label="Escanear carga en almacén para agregar"
+              autoFocus
+              disabled={pending}
+              onScan={(code) =>
+                start(async () => {
+                  const res = await previewLoadAction(code);
+                  if (!res.ok) return setMsg({ ok: false, text: res.error.message });
+                  setScanned({ code: res.data.code, quantity: res.data.quantity });
+                  setQty(String(res.data.quantity));
+                  setMsg(null);
+                })
+              }
+            />
+          ) : (
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="font-mono text-lg font-black">{scanned.code}</div>
+              <label className="flex flex-col text-xs font-bold uppercase text-ink-2">
+                Piezas a embarcar (en almacén: {formatQty(scanned.quantity)})
+                <input
+                  autoFocus
+                  inputMode="numeric"
+                  value={qty}
+                  onChange={(e) => setQty(e.target.value.replace(/\D/g, ""))}
+                  className="h-12 w-40 rounded border-2 border-ink px-2 text-xl font-black"
+                />
+              </label>
+              <button
+                disabled={pending || !Number(qty)}
+                onClick={() =>
+                  run(
+                    `add-${scanned.code}-${qty}`,
+                    (clientActionId) =>
+                      addShipmentItemAction({
+                        clientActionId,
+                        shipmentId: s.id,
+                        loadCode: scanned.code,
+                        quantity: Number(qty),
+                      }),
+                    `${scanned.code}: ${qty} piezas en el embarque.`,
+                    () => setScanned(null),
+                  )
+                }
+                className="h-12 rounded bg-ok px-4 font-black text-white disabled:opacity-50"
+              >
+                AGREGAR
+              </button>
+              <button
+                onClick={() => setScanned(null)}
+                className="h-12 rounded border-2 border-ink px-3 font-bold"
+              >
+                Cancelar
+              </button>
+              {Number(qty) > 0 && Number(qty) < scanned.quantity && (
+                <p className="w-full text-sm text-ink-2">
+                  Embarque parcial: la carga conserva {formatQty(scanned.quantity - Number(qty))}{" "}
+                  piezas en almacén.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      <div className="overflow-x-auto rounded border border-line bg-panel">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b-2 border-ink text-left text-xs uppercase text-ink-2">
+              <th className="px-2 py-1">Carga</th>
+              <th className="px-2 py-1">PN</th>
+              <th className="px-2 py-1">SO</th>
+              <th className="px-2 py-1 text-right">Piezas</th>
+              {draft ? (
+                <th className="px-2 py-1 text-right">En almacén</th>
+              ) : (
+                <th className="px-2 py-1 text-right">Precio / Valor</th>
+              )}
+              {!draft && <th className="px-2 py-1 text-right">Devueltas</th>}
+              {draft && <th />}
+            </tr>
+          </thead>
+          <tbody>
+            {s.items.length === 0 && (
+              <tr>
+                <td colSpan={6} className="p-3 text-ink-3">
+                  Sin partidas.
+                </td>
+              </tr>
+            )}
+            {s.items.map((i) => (
+              <tr key={i.id} className="border-b border-line">
+                <td className="px-2 py-1 font-mono font-bold">{i.loadCode}</td>
+                <td className="px-2 py-1">{i.partNumber}</td>
+                <td className="px-2 py-1">{i.shopOrder}</td>
+                <td className="px-2 py-1 text-right font-bold">{formatQty(i.quantity)}</td>
+                {draft ? (
+                  <td
+                    className={`px-2 py-1 text-right ${i.quantity > i.loadStock || !i.loadInWarehouse ? "font-bold text-hold" : ""}`}
+                  >
+                    {formatQty(i.loadStock)}
+                    {!i.loadInWarehouse && " (fuera de almacén)"}
+                  </td>
+                ) : (
+                  <td className="px-2 py-1 text-right">
+                    {i.unitPrice !== null
+                      ? `$${formatMoney(i.unitPrice)} / $${formatMoney(i.value ?? 0)}`
+                      : "—"}
+                  </td>
+                )}
+                {!draft && (
+                  <td className="px-2 py-1 text-right">
+                    {i.returned ? formatQty(i.returned) : "—"}
+                  </td>
+                )}
+                {draft && (
+                  <td className="px-2 py-1 text-right">
+                    <button
+                      disabled={pending}
+                      onClick={() =>
+                        run(
+                          `rm-${i.id}`,
+                          (clientActionId) =>
+                            removeShipmentItemAction({
+                              clientActionId,
+                              shipmentId: s.id,
+                              itemId: i.id,
+                            }),
+                          `${i.loadCode} quitada del embarque.`,
+                        )
+                      }
+                      className="rounded border border-hold px-2 py-1 text-xs font-bold text-hold"
+                    >
+                      Quitar
+                    </button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {draft && (
+        <div className="flex flex-wrap gap-2">
+          {!confirming ? (
+            <>
+              <button
+                disabled={pending || s.items.length === 0}
+                onClick={() => setConfirming(true)}
+                className="h-16 flex-1 rounded bg-ok px-4 text-lg font-black text-white disabled:opacity-40"
+              >
+                CERRAR EMBARQUE (SALIDA DE PLANTA)
+              </button>
+              <button
+                disabled={pending}
+                onClick={() =>
+                  run(
+                    "cancel",
+                    (clientActionId) => cancelShipmentAction({ clientActionId, shipmentId: s.id }),
+                    "Embarque cancelado.",
+                  )
+                }
+                className="h-16 rounded border-2 border-hold px-4 font-bold text-hold"
+              >
+                Cancelar borrador
+              </button>
+            </>
+          ) : (
+            <div className="flex w-full flex-col gap-2 rounded border-2 border-ink bg-panel p-3">
+              <p className="font-bold">
+                Confirmas la salida de {formatQty(s.items.reduce((a, i) => a + i.quantity, 0))}{" "}
+                piezas en {s.items.length} partidas. Es definitiva (FOB) y se congela el precio de
+                hoy.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => setConfirming(false)}
+                  disabled={pending}
+                  className="h-14 rounded border-2 border-ink font-bold"
+                >
+                  VOLVER
+                </button>
+                <button
+                  disabled={pending}
+                  onClick={() =>
+                    run(
+                      "confirm",
+                      (clientActionId) =>
+                        confirmShipmentAction({
+                          clientActionId,
+                          shipmentId: s.id,
+                          expectedItems: s.items.map((i) => ({
+                            itemId: i.id,
+                            quantity: i.quantity,
+                          })),
+                        }),
+                      `Embarque ${s.number} cerrado.`,
+                      () => setConfirming(false),
+                    )
+                  }
+                  className="h-14 rounded bg-ok font-black text-white disabled:opacity-60"
+                >
+                  {pending ? "CERRANDO…" : "CONFIRMAR SALIDA"}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      <Link href="/embarques" className="text-sm text-wait underline">
+        Volver a embarques
+      </Link>
+    </div>
+  );
+}

@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { requireUser } from "@/app/lib/session";
+import { can } from "@/domain/permissions";
 import { AppHeader } from "@/ui/app-header";
 import { ScanToLoad } from "./scan-to-load";
 
@@ -23,6 +25,41 @@ export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
           Escanea el QR o el código de barras del ticket, o escribe el número de carga y presiona
           IR.
         </p>
+        {/* Role modules: one big button each, no menus to hunt through on a phone */}
+        <div className="grid gap-2">
+          {can(user.role, "load.link") && (
+            <Link
+              href="/piso/enlace"
+              className="flex h-16 items-center justify-center rounded border-2 border-brand text-lg font-black text-brand"
+            >
+              ENLAZAR CARGAS
+            </Link>
+          )}
+          {can(user.role, "shipment.manage") && (
+            <Link
+              href="/embarques"
+              className="flex h-16 items-center justify-center rounded border-2 border-brand text-lg font-black text-brand"
+            >
+              EMBARQUES
+            </Link>
+          )}
+          {can(user.role, "return.register") && (
+            <Link
+              href="/devoluciones"
+              className="flex h-16 items-center justify-center rounded border-2 border-brand text-lg font-black text-brand"
+            >
+              DEVOLUCIONES
+            </Link>
+          )}
+          {can(user.role, "load.create") && (
+            <Link
+              href="/tickets/nuevo"
+              className="flex h-16 items-center justify-center rounded border-2 border-brand text-lg font-black text-brand"
+            >
+              CREAR TICKET
+            </Link>
+          )}
+        </div>
       </main>
     </>
   );

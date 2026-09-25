@@ -228,7 +228,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | 2 ✅ | Flujo principal: crear carga → ticket → escanear → sellos → mover → … → RCV → almacén | flujo completo probado end-to-end contra BD |
 | 3 ✅ | Admin: dashboard, buscador global, inventario, ficha de carga, timeline | consultas con tests de integración + e2e laptop/tablet |
 | 4 ✅ | Piso: login por turno, scanner (HID con/sin Enter, cámara), acciones por rol | adelantado en Fase 2; e2e en viewport móvil |
-| 5 | Enlace, hold, retrabajo, scrap, embarques, devoluciones | |
+| 5 ✅ | Enlace, hold, retrabajo, scrap, embarques, devoluciones, corrección de PN | dominio + integración + e2e (teléfono y laptop) |
 | 6 | Inventario ciego | |
 | 7 | Estadísticas | |
 | 8 | Configuración (productos, rutas versionadas, procesos, precios, metas, usuarios, parámetros) | |
@@ -255,20 +255,27 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-23 | **Cantidad 0**: CC puede llevar la carga a 0 con motivo obligatorio. Queda `DEPLETED` (terminal), no se borra, conserva todo el historial y no puede continuar ni entrar a almacén. |
 | BR-24 | **FOB**: un embarque que salió es definitivo. No hay flujo de "reabrir embarque"; todo retorno pasa por devolución/RMA. |
 | BR-22 | **FORKLIFT** mueve físicamente la carga al siguiente proceso y a pre-almacén; no valida nada (ni CC, ni Quality, ni RCV). Flujo: CC valida → FORKLIFT mueve → siguiente proceso; al terminar la ruta: última validación → FORKLIFT a pre-almacén → RCV → almacén. Cada movimiento registra carga, origen, destino, usuario y timestamp. |
+| BR-20 | **Enlace: FORKLIFT** (escanea origen, luego destino, confirma). **Retrabajo: QUALITY** solicita/autoriza; **ADMIN** como excepción administrativa (queda marcado `administrative`). CC y FORKLIFT no autorizan retrabajos. |
+| BR-04b | **Retrabajo parcial = carga hija** con Load ID nuevo `LOAD-000001-R1` (`-R2`, …; anidable) y ticket propio. El padre conserva su ID y el resto de piezas. El historial NO se copia: la hija referencia al padre por genealogía (`SPLIT`). La hija corre la ruta de retrabajo (X y siguientes, pasos `REWORK`). |
+| Scrap | **QUALITY y ADMIN** registran scrap. CC registra *pérdida de conteo*, nunca scrap (eventos distintos: `QUANTITY_ADJUSTED` vs `SCRAP_RECORDED`). Con HOLD abierto el scrap normal está bloqueado; existe la acción explícita **"Resolver HOLD a scrap"** (libera con resolución `SCRAP` + registra scrap, auditado). Todo a scrap ⇒ cantidad 0, `DEPLETED` + calidad `SCRAP`. |
+| BR-13 | **Embarque parcial permitido** sin crear carga nueva: el `ShipmentItem` registra la cantidad; la carga conserva el resto. **WAREHOUSE** crea y cierra; ADMIN puede intervenir. Al cerrar se congela precio y valor en la partida (nunca se recalcula). Los borradores no pueden apartar más piezas de las que hay. |
+| BR-14 | **Devolución = carga nueva** `RETURN-LOAD-000001-R1` ligada a carga original, embarque y partida (genealogía `RETURN`). Nunca se reactiva la original (recibe solo el evento `RETURN_RECEIVED`). Parciales permitidas; Σ devuelto ≤ embarcado (app + trigger). **QUALITY** registra y decide disposición: `SCRAP` (explícito) o `RESTOCK`. |
+| BR-11 | **Corrección de PN (ADMIN)**: evento `PN_CORRECTED` con PN anterior, nuevo, motivo, usuario y hora; **la ruta congelada no cambia**. Cambiar la ruta de una carga existente sería otra operación administrativa explícita (no implementada en V1). |
+| Login | Auditoría de acceso: `LOGIN_SUCCESS`, `LOGIN_FAILED` (con razón: usuario desconocido/inactivo/contraseña), `LOGIN_BLOCKED` (intentos durante el bloqueo), con usuario intentado, IP y user agent. Nunca se guardan contraseñas. (Registros previos al 2026-09-25 usan `LOGIN`.) |
 | BR-16 | Almacén es una etapa posterior a la ruta (pre-almacén → RCV → almacén), no un paso de la ruta. RCV aplica a toda carga antes de almacén (requisito del documento maestro). |
 
 ### 8.2 BUSINESS RULE REQUIRED (pendientes)
 
 | ID | Situación | Comportamiento provisional (sin inventar regla) |
 | -- | --------- | ------------------------------------------------ |
+| BR-25 | Enlace: ¿se pueden mezclar cargas **validadas y no validadas** del mismo paso, con **rutas restantes distintas**, fuera de producción o en retrabajo? | Provisional (restrictivo): solo en producción, mismo proceso, mismo estado de validación, misma ruta restante, ninguna en retrabajo. |
+| BR-26 | Devolución que regresa a inventario: ¿qué flujo sigue? | Provisional: la carga de devolución nace en HOLD en pre-almacén; `RESTOCK` libera el HOLD y **debe pasar por RCV** antes de almacén. |
+| BR-27 | Tickets de cargas hijas y devoluciones: las crea Calidad, pero solo Cycle Counter imprime. ¿Quién imprime? | Provisional: se muestra "requiere ticket (Cycle Counter)". |
+| BR-28 | ¿Una carga ya en retrabajo puede recibir otro retrabajo? ¿Retrabajo con HOLD abierto? ¿Retrabajo de una carga de devolución (sin ruta propia)? | Provisional: no (terminar el retrabajo / liberar HOLD primero); devoluciones solo `RESTOCK` o `SCRAP`. |
 | BR-19 | ¿Se requiere alguna validación adicional para entrar a almacén cuando la ruta no incluye 900? | Sólo aplica lo general: ruta completa + pre-almacén + RCV. |
 | BR-06c | ¿Qué acciones siguen permitidas con HOLD abierto (scrap, retrabajo)? | Bloquea todo excepto consultar, liberar y colocar otro HOLD. |
 | BR-09 | ¿Alguien marca "inicio de proceso" o el tiempo se mide desde la llegada al paso? | Se registra llegada (movimiento) y completado (sello). No hay acción "iniciar". |
-| BR-11 | Cambio de PN en una carga existente: ¿cambia la ruta? ¿quién autoriza? | Pendiente (Fase 5). |
-| BR-13 | ¿Se permite embarcar parcialmente una carga? | Pendiente (Fase 5). |
-| BR-14 | Devolución a inventario: ¿carga nueva con ticket nuevo o reactivar la original? | Pendiente (Fase 5). |
 | BR-15 | Inventario ciego con diferencia: ¿ajuste automático o manual autorizado? | Nunca automático (Fase 6). |
-| BR-20 | ¿Quién ejecuta enlaces y quién solicita/autoriza retrabajos? | Pendiente (Fase 5). |
 | BR-21 | ¿ADMIN puede dar sellos CC/Quality o crear cargas? | No (sólo los roles nombrados). |
 
 ## 9. Deuda técnica conocida

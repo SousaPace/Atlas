@@ -156,6 +156,19 @@ El QR y el Code 128 contienen **solo** el Load ID (`LOAD-000001`).
   `{"mode":"NETWORK_ZPL","host":"10.0.0.50","port":9100,"dpi":203,"darkness":0}`. Aparece el botón
   "Enviar directo a Zebra".
 
+## Módulos de operación (Fase 5)
+
+| Pantalla | Rol | Qué hace |
+| -------- | --- | -------- |
+| `/piso/enlace` | FORKLIFT | Enlazar cargas: origen → cantidad → destino → confirmar. El destino conserva su ID (`-m1`). |
+| Ficha de carga (piso/admin) | QUALITY, ADMIN | Retrabajo total o parcial (carga hija `LOAD-…-R1`), scrap, resolver HOLD a scrap. |
+| `/embarques` | WAREHOUSE (ADMIN) | Borrador → agregar cargas (parciales) → cerrar embarque (FOB, precio congelado). |
+| `/devoluciones` | QUALITY | Devolución parcial como carga nueva `RETURN-LOAD-…-R1`, en HOLD hasta su disposición. |
+| Ficha admin | ADMIN | Corregir número de parte (la ruta congelada no cambia). |
+
+Formatos de Load ID: `LOAD-000001`, hija de retrabajo `LOAD-000001-R1`, devolución
+`RETURN-LOAD-000001-R1`. El sufijo `-m1` en pantalla es solo la revisión por enlace.
+
 ## Deployment
 
 - Servidor Node 24 + PostgreSQL. `pnpm install && pnpm db:deploy && pnpm build && pnpm start`.

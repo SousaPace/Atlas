@@ -7,8 +7,12 @@ import type { LoadCommand, LoadCommandType } from "@/domain/load/commands";
 import { formatQty } from "@/ui/format";
 import { uuidv4 } from "@/ui/uuid";
 import { loadCommandAction } from "@/app/piso/actions";
+import { correctPnAction, reworkAction } from "@/app/actions/operations";
+import type { ActionResult } from "@/app/lib/action-result";
 
 type Tone = "primary" | "danger" | "neutral";
+
+type Base = { clientActionId: string; loadCode: string; expectedVersion: number };
 
 /** An action the operator can open, fill in and confirm. */
 type ActionDef = {
@@ -17,23 +21,33 @@ type ActionDef = {
   label: string;
   tone: Tone;
   /** What the confirmation panel asks for. */
-  fields?: ("quantity" | "reason" | "comment" | "note")[];
+  fields?: ("quantity" | "reason" | "comment" | "note" | "returnTo" | "partNumber")[];
   reasonLabel?: string;
+  quantityLabel?: string;
   build: (v: FormValues) => LoadCommand;
+  /** Use-case actions that are not a single load command (rework split, PN fix). */
+  submit?: (v: FormValues, base: Base) => Promise<ActionResult<unknown>>;
   /** Validation shown before sending (server re-validates everything). */
   check?: (v: FormValues) => string | null;
   confirmText: (v: FormValues) => string;
 };
 
-type FormValues = { quantity: string; reason: string; comment: string; note: string };
-const EMPTY: FormValues = { quantity: "", reason: "", comment: "", note: "" };
+type FormValues = {
+  quantity: string;
+  reason: string;
+  comment: string;
+  note: string;
+  returnTo: string;
+  partNumber: string;
+};
+const EMPTY: FormValues = { quantity: "", reason: "", comment: "", note: "", returnTo: "", partNumber: "" };
 
 type Outcome =
   | { kind: "success"; message: string }
   | { kind: "error"; message: string; stale: boolean }
   | { kind: "network" };
 
-function actionsFor(view: LoadView): ActionDef[] {
+function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
   const has = (t: LoadCommandType) => view.available.includes(t);
   const q = view.quantity;
   const step = view.currentStep?.label ?? "";
@@ -198,6 +212,114 @@ function actionsFor(view: LoadView): ActionDef[] {
       build: (v) => ({ type: "CANCEL_VALIDATION", reason: v.reason }),
       confirmText: () => "No se modifica la carga; solo se registra el motivo.",
     });
+  if (has("DISPOSITION_RETURN")) {
+    defs.push(
+      {
+        key: "ret-restock",
+        type: "DISPOSITION_RETURN",
+        label: "DEVOLUCIÓN: REGRESAR A INVENTARIO",
+        tone: "primary",
+        fields: ["note"],
+        check: (v) => (v.note.trim() ? null : "Escribe la nota de disposición."),
+        build: (v) => ({ type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: v.note }),
+        confirmText: () => "Se libera el HOLD de devolución; la carga pasa por RCV antes de entrar a almacén.",
+      },
+      {
+        key: "ret-scrap",
+        type: "DISPOSITION_RETURN",
+        label: "DEVOLUCIÓN: MANDAR A SCRAP",
+        tone: "danger",
+        fields: ["note"],
+        check: (v) => (v.note.trim() ? null : "Escribe la nota de disposición."),
+        build: (v) => ({ type: "DISPOSITION_RETURN", resolution: "SCRAP", note: v.note }),
+        confirmText: () => `Las ${formatQty(q)} piezas devueltas se registran como SCRAP. La carga queda vacía.`,
+      },
+    );
+  }
+  if (has("START_REWORK"))
+    defs.push({
+      key: "rework",
+      type: "START_REWORK",
+      label: "MANDAR A RETRABAJO",
+      tone: "neutral",
+      fields: ["quantity", "returnTo", "reason"],
+      quantityLabel: `Cantidad a retrabajar (máx. ${q})`,
+      reasonLabel: "Motivo del retrabajo",
+      check: (v) => {
+        const n = Number(v.quantity);
+        if (!Number.isInteger(n) || n < 1 || n > q) return `Captura una cantidad entre 1 y ${q}.`;
+        if (!v.returnTo) return "Elige el proceso al que regresa.";
+        if (!v.reason.trim()) return "Escribe el motivo.";
+        return null;
+      },
+      build: () => ({ type: "START_REWORK", quantity: 0, reason: "", returnToPosition: 0 }),
+      submit: (v, base) =>
+        reworkAction({ ...base, quantity: Number(v.quantity), reason: v.reason, returnToPosition: Number(v.returnTo) }),
+      confirmText: (v) => {
+        const n = Number(v.quantity);
+        const to = view.reworkTargets.find((t) => String(t.position) === v.returnTo)?.label ?? "";
+        return n === q
+          ? `Toda la carga regresa a ${to} y repite los procesos siguientes.`
+          : `Se separan ${formatQty(n)} piezas en una CARGA HIJA nueva (${view.code}-R…) con ticket propio, que regresa a ${to}. Esta carga queda con ${formatQty(q - n)}.`;
+      },
+    });
+  if (has("RECORD_SCRAP"))
+    defs.push({
+      key: "scrap",
+      type: "RECORD_SCRAP",
+      label: "REGISTRAR SCRAP",
+      tone: "danger",
+      fields: ["quantity", "reason"],
+      quantityLabel: `Piezas a scrap (máx. ${q})`,
+      reasonLabel: "Motivo del scrap",
+      check: (v) => {
+        const n = Number(v.quantity);
+        if (!Number.isInteger(n) || n < 1 || n > q) return `Captura una cantidad entre 1 y ${q}.`;
+        return v.reason.trim() ? null : "Escribe el motivo.";
+      },
+      build: (v) => ({ type: "RECORD_SCRAP", quantity: Number(v.quantity), reason: v.reason }),
+      confirmText: (v) =>
+        Number(v.quantity) === q
+          ? `Toda la carga (${formatQty(q)}) va a SCRAP y queda vacía.`
+          : `${formatQty(Number(v.quantity))} piezas a SCRAP; quedan ${formatQty(q - Number(v.quantity))}.`,
+    });
+  if (has("RESOLVE_HOLD_TO_SCRAP"))
+    for (const h of view.openHolds)
+      defs.push({
+        key: `hold-scrap-${h.id}`,
+        type: "RESOLVE_HOLD_TO_SCRAP",
+        label: `RESOLVER HOLD A SCRAP: ${h.reason}`,
+        tone: "danger",
+        fields: ["quantity", "reason"],
+        quantityLabel: `Piezas a scrap (máx. ${q}); el resto se libera`,
+        reasonLabel: "Motivo / resolución",
+        check: (v) => {
+          const n = Number(v.quantity);
+          if (!Number.isInteger(n) || n < 1 || n > q) return `Captura una cantidad entre 1 y ${q}.`;
+          return v.reason.trim() ? null : "Escribe el motivo.";
+        },
+        build: (v) => ({ type: "RESOLVE_HOLD_TO_SCRAP", holdId: h.id, quantity: Number(v.quantity), reason: v.reason }),
+        confirmText: (v) =>
+          `Se libera el HOLD “${h.reason}” mandando ${formatQty(Number(v.quantity))} piezas a SCRAP (queda auditado).`,
+      });
+  if (has("CORRECT_PART_NUMBER") && partNumbers.length)
+    defs.push({
+      key: "pn",
+      type: "CORRECT_PART_NUMBER",
+      label: "CORREGIR NÚMERO DE PARTE",
+      tone: "neutral",
+      fields: ["partNumber", "reason"],
+      reasonLabel: "Motivo de la corrección",
+      check: (v) => {
+        if (!v.partNumber) return "Elige el número de parte correcto.";
+        if (v.partNumber === view.partNumber) return "Es el mismo número de parte.";
+        return v.reason.trim() ? null : "Escribe el motivo.";
+      },
+      build: () => ({ type: "CORRECT_PART_NUMBER", toProductId: "", toPartNumber: "", toProductActive: true, reason: "" }),
+      submit: (v, base) => correctPnAction({ ...base, partNumber: v.partNumber, reason: v.reason }),
+      confirmText: (v) =>
+        `${view.partNumber} → ${v.partNumber}. La ruta congelada NO cambia; queda registrado el PN anterior.`,
+    });
   return defs;
 }
 
@@ -207,7 +329,7 @@ const TONE: Record<Tone, string> = {
   neutral: "bg-white text-ink border-2 border-ink",
 };
 
-export function LoadActions({ view }: { view: LoadView }) {
+export function LoadActions({ view, partNumbers = [] }: { view: LoadView; partNumbers?: string[] }) {
   const router = useRouter();
   const [open, setOpen] = useState<ActionDef | null>(null);
   const [values, setValues] = useState<FormValues>(EMPTY);
@@ -217,12 +339,13 @@ export function LoadActions({ view }: { view: LoadView }) {
   // One id per intended action. Kept across network retries so the server can deduplicate.
   const actionId = useRef<string | null>(null);
 
-  const defs = actionsFor(view);
+  const defs = actionsFor(view, partNumbers);
 
   function openAction(def: ActionDef) {
     actionId.current = uuidv4();
     setOpen(def);
-    setValues(EMPTY);
+    // Rework defaults to the whole load; a smaller quantity means a child load (BR-04b).
+    setValues({ ...EMPTY, quantity: def.key === "rework" ? String(view.quantity) : "" });
     setFormError(null);
     setOutcome(null);
   }
@@ -233,21 +356,25 @@ export function LoadActions({ view }: { view: LoadView }) {
     if (err) return setFormError(err);
     setFormError(null);
     const def = open;
-    const request = {
+    const base: Base = {
       clientActionId: (actionId.current ??= uuidv4()),
       loadCode: view.code,
       expectedVersion: view.version,
-      command: def.build(values),
     };
     startTransition(async () => {
       try {
-        const res = await loadCommandAction(request);
+        const res = def.submit
+          ? await def.submit(values, base)
+          : await loadCommandAction({ ...base, command: def.build(values) });
         if (res.ok) {
           actionId.current = null;
           setOpen(null);
+          const child = (res.data as { childCode?: string | null }).childCode;
           setOutcome({
             kind: "success",
-            message: `${def.label.replace(/\s+/g, " ")} — registrado.`,
+            message: child
+              ? `Carga hija ${child} creada — registrado. Necesita su ticket (Cycle Counter).`
+              : `${def.label.replace(/\s+/g, " ")} — registrado.`,
           });
           router.refresh();
         } else if (res.error.code === "UNAUTHENTICATED") {
@@ -311,7 +438,7 @@ export function LoadActions({ view }: { view: LoadView }) {
           <p className="text-lg font-black">{open.label}</p>
           {open.fields?.includes("quantity") && (
             <label className="flex flex-col gap-1 font-semibold">
-              Cantidad física contada
+              {open.quantityLabel ?? "Cantidad física contada"}
               <input
                 autoFocus
                 inputMode="numeric"
@@ -322,6 +449,38 @@ export function LoadActions({ view }: { view: LoadView }) {
                 }
                 className="h-16 rounded border-2 border-ink px-3 text-3xl font-black"
               />
+            </label>
+          )}
+          {open.fields?.includes("returnTo") && (
+            <label className="flex flex-col gap-1 font-semibold">
+              Proceso al que regresa
+              <select
+                value={values.returnTo}
+                onChange={(e) => setValues({ ...values, returnTo: e.target.value })}
+                className="h-14 rounded border-2 border-ink bg-white px-2 text-lg"
+              >
+                <option value="">— Elige —</option>
+                {view.reworkTargets.map((t) => (
+                  <option key={t.position} value={t.position}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {open.fields?.includes("partNumber") && (
+            <label className="flex flex-col gap-1 font-semibold">
+              Número de parte correcto
+              <select
+                value={values.partNumber}
+                onChange={(e) => setValues({ ...values, partNumber: e.target.value })}
+                className="h-14 rounded border-2 border-ink bg-white px-2 text-lg"
+              >
+                <option value="">— Elige —</option>
+                {partNumbers.map((pn) => (
+                  <option key={pn}>{pn}</option>
+                ))}
+              </select>
             </label>
           )}
           {open.fields?.includes("reason") && (

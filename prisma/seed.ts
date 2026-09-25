@@ -9,6 +9,13 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { createLoadUseCase } from "../src/application/create-load";
 import { executeLoadCommand } from "../src/application/load-commands";
+import { linkLoadsUseCase, reworkUseCase } from "../src/application/load-operations";
+import { registerReturnUseCase } from "../src/application/returns";
+import {
+  addShipmentItemUseCase,
+  confirmShipmentUseCase,
+  createShipmentUseCase,
+} from "../src/application/shipments";
 import { publishProductRoute } from "../src/application/product-routes";
 import type { LoadCommand } from "../src/domain/load/commands";
 import type { Actor } from "../src/domain/load/snapshot";
@@ -171,6 +178,63 @@ async function main() {
 
   await create("AL-5520-B", "SO-240107", 300); // just created at 100 (same SO, different PN → recorded)
   await create("AL-3308-C", "SO-240108", 140); // just created at 100
+
+  // ── phase 5 scenarios (appended so earlier load numbers stay stable) ──
+  const v = async (code: string) => (await db.load.findUniqueOrThrow({ where: { code } })).version;
+
+  // Link: two boxes of the same PN at the same step; A goes entirely into B (B → -m1).
+  const linkA = await create("AL-4471-A", "SO-240109", 120);
+  const linkB = await create("AL-4471-A", "SO-240109", 90);
+  tick(20);
+  await linkLoadsUseCase(deps, fork, {
+    clientActionId: randomUUID(),
+    sourceCode: linkA,
+    sourceVersion: await v(linkA),
+    targetCode: linkB,
+    targetVersion: await v(linkB),
+    quantity: 120,
+  });
+
+  // Partial rework: 30 pieces split into a child LOAD-…-R1 that goes back to 150.
+  const reworkParent = await create("AL-5520-B", "SO-240110", 200);
+  await advance(reworkParent, 2);
+  tick(30);
+  await reworkUseCase(deps, qa, {
+    clientActionId: randomUUID(),
+    loadCode: reworkParent,
+    expectedVersion: await v(reworkParent),
+    quantity: 30,
+    reason: "Rebaba en cara de sello",
+    returnToPosition: 2,
+  });
+
+  // Partial shipment of the warehouse load, then a partial customer return (pending disposition).
+  tick(60);
+  const shp = await createShipmentUseCase(deps, wh, { clientActionId: randomUUID(), customer: "Cliente Demo SA" });
+  const item = await addShipmentItemUseCase(deps, wh, {
+    clientActionId: randomUUID(),
+    shipmentId: shp.shipmentId,
+    loadCode: done,
+    quantity: 100,
+  });
+  tick(30);
+  await confirmShipmentUseCase(deps, wh, {
+    clientActionId: randomUUID(),
+    shipmentId: shp.shipmentId,
+    expectedItems: [{ itemId: item.itemId, quantity: 100 }],
+  });
+  tick(24 * 60);
+  await registerReturnUseCase(deps, qa, {
+    clientActionId: randomUUID(),
+    shipmentItemId: item.itemId,
+    quantity: 20,
+    reason: "RMA",
+    notes: "Cliente reporta porosidad en 20 piezas",
+  });
+
+  // Two fresh boxes of the same PN at 100, ready to be linked on the floor.
+  await create("AL-9902-E", "SO-240111", 60);
+  await create("AL-9902-E", "SO-240111", 45);
 
   const summary = await db.load.findMany({
     orderBy: { code: "asc" },

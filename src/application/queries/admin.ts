@@ -335,6 +335,22 @@ export async function getLoadDetail(db: PrismaClient, rawCode: string) {
       },
       childLinks: { include: { child: { select: { code: true } } }, orderBy: { createdAt: "asc" } },
       events: { orderBy: { id: "asc" } },
+      reworks: {
+        orderBy: { requestedAt: "asc" },
+        include: { parentLoad: { select: { code: true } } },
+      },
+      reworkChildren: {
+        orderBy: { requestedAt: "asc" },
+        include: { load: { select: { code: true } } },
+      },
+      scraps: { orderBy: { createdAt: "asc" } },
+      shipmentItems: { include: { shipment: true, returns: { select: { quantity: true } } } },
+      returnedAs: {
+        include: {
+          originalLoad: { select: { code: true } },
+          shipmentItem: { include: { shipment: true } },
+        },
+      },
     },
   });
   if (!load) return null;
@@ -347,6 +363,9 @@ export async function getLoadDetail(db: PrismaClient, rawCode: string) {
     ...load.holds.flatMap((h) => [h.createdById, h.releasedById]),
     ...load.discrepancies.flatMap((d) => [d.requestedById, d.resolvedById]),
     ...load.rcvReviews.map((r) => r.userId),
+    ...load.reworks.map((r) => r.requestedById),
+    ...load.reworkChildren.map((r) => r.requestedById),
+    ...load.scraps.map((x) => x.userId),
   ];
   const users = await db.user.findMany({
     where: { id: { in: [...new Set(ids.filter((x): x is string => !!x))] } },
@@ -421,6 +440,59 @@ export async function getLoadDetail(db: PrismaClient, rawCode: string) {
       by: name(r.userId),
       at: r.createdAt.toISOString(),
     })),
+    reworks: [
+      ...load.reworks.map((w) => ({
+        id: w.id,
+        kind: w.parentLoad ? ("CHILD" as const) : ("FULL" as const),
+        otherCode: w.parentLoad?.code ?? null,
+        quantity: w.quantity,
+        reason: w.reason,
+        status: w.status,
+        by: name(w.requestedById),
+        administrative: w.administrative,
+        at: w.requestedAt.toISOString(),
+        completedAt: iso(w.completedAt),
+      })),
+      ...load.reworkChildren.map((w) => ({
+        id: w.id,
+        kind: "SPLIT_OUT" as const,
+        otherCode: w.load.code,
+        quantity: w.quantity,
+        reason: w.reason,
+        status: w.status,
+        by: name(w.requestedById),
+        administrative: w.administrative,
+        at: w.requestedAt.toISOString(),
+        completedAt: iso(w.completedAt),
+      })),
+    ],
+    scraps: load.scraps.map((x) => ({
+      quantity: x.quantity,
+      reason: x.reason,
+      location: x.location,
+      fromHold: !!x.holdId,
+      by: name(x.userId),
+      at: x.createdAt.toISOString(),
+    })),
+    shipments: load.shipmentItems.map((i) => ({
+      shipmentId: i.shipmentId,
+      number: i.shipment.number,
+      status: i.shipment.status,
+      quantity: i.quantity,
+      value: i.valueSnapshot ? Number(i.valueSnapshot) : null,
+      shippedAt: iso(i.shipment.shippedAt),
+      returned: i.returns.reduce((a, x) => a + x.quantity, 0),
+    })),
+    returnInfo: load.returnedAs
+      ? {
+          originalCode: load.returnedAs.originalLoad.code,
+          shipmentNumber: load.returnedAs.shipmentItem.shipment.number,
+          reason: load.returnedAs.reason,
+          notes: load.returnedAs.notes,
+          resolution: load.returnedAs.resolution,
+          resolutionNote: load.returnedAs.resolutionNote,
+        }
+      : null,
     lineage: {
       parents: load.parentLinks.map((l) => ({
         code: l.parent.code,

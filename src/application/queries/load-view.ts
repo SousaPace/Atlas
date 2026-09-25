@@ -51,6 +51,10 @@ export type LoadView = {
     at: string;
   } | null;
   rcvApproved: boolean;
+  isPendingReturn: boolean;
+  inRework: boolean;
+  /** Completed NORMAL steps a rework can return to. */
+  reworkTargets: { position: number; label: string }[];
   available: LoadCommandType[];
   /** Why the main requirement cannot be done by this user (null if it can). */
   mainBlockedReason: string | null;
@@ -150,6 +154,11 @@ export async function getLoadView(
         }
       : null,
     rcvApproved: s.rcvApproved,
+    isPendingReturn: !!s.pendingReturn,
+    inRework: !!s.activeRework,
+    reworkTargets: s.steps
+      .filter((st) => st.kind === "NORMAL" && st.status === "COMPLETED")
+      .map((st) => ({ position: st.position, label: stepLabel(st) })),
     available: availableCommands(s, actor),
     mainBlockedReason: mainCmd ? blockedReason(s, mainCmd, actor) : null,
   };

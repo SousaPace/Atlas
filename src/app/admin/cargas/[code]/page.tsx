@@ -48,6 +48,11 @@ const AXIS_TITLES = {
   inventory: "Inventario",
   shipment: "Embarque",
 };
+const LINEAGE_KIND: Record<string, string> = {
+  MERGE: "enlace",
+  SPLIT: "retrabajo parcial",
+  RETURN: "devolución",
+};
 const STEP_STATUS: Record<string, string> = {
   PENDING: "○ Pendiente",
   IN_PROCESS: "▶ Actual",
@@ -58,9 +63,14 @@ const STEP_STATUS: Record<string, string> = {
 export default async function LoadDetailPage({ params }: PageProps<"/admin/cargas/[code]">) {
   const user = await requirePermission("admin.view");
   const { code } = await params;
-  const [d, view] = await Promise.all([
+  const [d, view, products] = await Promise.all([
     getLoadDetail(prisma, decodeURIComponent(code)),
     getLoadView(prisma, decodeURIComponent(code), user),
+    prisma.product.findMany({
+      where: { active: true },
+      select: { partNumber: true },
+      orderBy: { partNumber: "asc" },
+    }),
   ]);
   if (!d || !view) {
     return (
@@ -231,7 +241,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
               <p className="mb-2 rounded border-l-4 border-wait bg-wait-bg p-2 text-sm font-bold text-wait">
                 {requirementText(view.requirement)}
               </p>
-              <LoadActions view={view} />
+              <LoadActions view={view} partNumbers={products.map((p) => p.partNumber)} />
             </div>
           </Section>
 
@@ -317,6 +327,134 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
             </ul>
           </Section>
 
+          {d.returnInfo && (
+            <Section title="Devolución de cliente" tone="warn">
+              <div className="p-2 text-sm">
+                <div>
+                  Original{" "}
+                  <Link
+                    href={`/admin/cargas/${d.returnInfo.originalCode}`}
+                    className="font-mono font-bold text-wait underline"
+                  >
+                    {d.returnInfo.originalCode}
+                  </Link>{" "}
+                  · embarque {d.returnInfo.shipmentNumber}
+                </div>
+                <div>
+                  Motivo: <b>{d.returnInfo.reason}</b>{" "}
+                  {d.returnInfo.notes && `· ${d.returnInfo.notes}`}
+                </div>
+                <div>
+                  Disposición:{" "}
+                  <b>
+                    {
+                      { PENDING: "PENDIENTE", RESTOCK: "Regresa a inventario", SCRAP: "Scrap" }[
+                        d.returnInfo.resolution
+                      ]
+                    }
+                  </b>
+                  {d.returnInfo.resolutionNote && ` · ${d.returnInfo.resolutionNote}`}
+                </div>
+              </div>
+            </Section>
+          )}
+
+          <Section
+            title="Retrabajos"
+            count={d.reworks.length}
+            tone={d.reworks.some((w) => w.status === "IN_PROGRESS") ? "warn" : "neutral"}
+          >
+            {d.reworks.length === 0 && <p className="p-2 text-sm text-ink-3">Sin retrabajos.</p>}
+            <ul className="divide-y divide-line text-sm">
+              {d.reworks.map((w) => (
+                <li key={`${w.kind}-${w.id}`} className="p-2">
+                  <div className="font-bold">
+                    {w.kind === "FULL" && "Retrabajo de toda la carga"}
+                    {w.kind === "CHILD" && (
+                      <>
+                        Carga hija de{" "}
+                        <Link
+                          className="font-mono text-wait underline"
+                          href={`/admin/cargas/${w.otherCode}`}
+                        >
+                          {w.otherCode}
+                        </Link>
+                      </>
+                    )}
+                    {w.kind === "SPLIT_OUT" && (
+                      <>
+                        Separó{" "}
+                        <Link
+                          className="font-mono text-wait underline"
+                          href={`/admin/cargas/${w.otherCode}`}
+                        >
+                          {w.otherCode}
+                        </Link>
+                      </>
+                    )}{" "}
+                    · {formatQty(w.quantity)} pzs ·{" "}
+                    {
+                      {
+                        REQUESTED: "Solicitado",
+                        IN_PROGRESS: "En curso",
+                        COMPLETED: "Completado",
+                        CANCELLED: "Cancelado",
+                      }[w.status]
+                    }
+                  </div>
+                  <div>{w.reason}</div>
+                  <div className="text-xs text-ink-2">
+                    Autorizó {w.by}
+                    {w.administrative && " (excepción administrativa)"} · {formatDateTime(w.at)}
+                    {w.completedAt && ` · terminó ${formatDateTime(w.completedAt)}`}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Section>
+
+          <Section title="Scrap" count={d.scraps.length}>
+            {d.scraps.length === 0 && (
+              <p className="p-2 text-sm text-ink-3">Sin scrap registrado.</p>
+            )}
+            <ul className="divide-y divide-line text-sm">
+              {d.scraps.map((x, i) => (
+                <li key={i} className="p-2">
+                  <b>{formatQty(x.quantity)} pzs</b> · {x.reason}
+                  {x.fromHold && (
+                    <span className="ml-1 text-xs font-bold text-hold">(resolución de HOLD)</span>
+                  )}
+                  <div className="text-xs text-ink-2">
+                    {x.by} · {formatDateTime(x.at)} · {x.location}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Section>
+
+          {d.shipments.length > 0 && (
+            <Section title="Embarques" count={d.shipments.length}>
+              <ul className="divide-y divide-line text-sm">
+                {d.shipments.map((sh) => (
+                  <li key={sh.shipmentId} className="p-2">
+                    <Link
+                      href={`/embarques/${sh.shipmentId}`}
+                      className="font-mono font-bold text-wait underline"
+                    >
+                      {sh.number}
+                    </Link>{" "}
+                    · {formatQty(sh.quantity)} pzs ·{" "}
+                    {{ DRAFT: "Borrador", SHIPPED: "Embarcado", CANCELLED: "Cancelado" }[sh.status]}
+                    {sh.returned > 0 && ` · devueltas ${formatQty(sh.returned)}`}
+                    {sh.shippedAt && (
+                      <div className="text-xs text-ink-2">Salió {formatDateTime(sh.shippedAt)}</div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+
           <Section title="Genealogía (enlaces)">
             {d.lineage.parents.length === 0 && d.lineage.children.length === 0 ? (
               <p className="p-2 text-sm text-ink-3">Carga original: sin enlaces.</p>
@@ -331,7 +469,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                     >
                       {l.code}
                     </Link>{" "}
-                    ({l.kind})
+                    ({LINEAGE_KIND[l.kind]})
                   </li>
                 ))}
                 {d.lineage.children.map((l, i) => (
@@ -343,7 +481,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                     >
                       {l.code}
                     </Link>{" "}
-                    ({l.kind})
+                    ({LINEAGE_KIND[l.kind]})
                   </li>
                 ))}
               </ul>
