@@ -19,7 +19,10 @@ export default async function globalSetup() {
   await db.query(
     `TRUNCATE ${rows.map((r) => `"${r.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`,
   );
-  await db.query("ALTER SEQUENCE load_code_seq RESTART WITH 1");
+  const seqs = await db.query<{ sequencename: string }>(
+    "SELECT sequencename FROM pg_sequences WHERE schemaname = 'public'",
+  );
+  for (const q of seqs.rows) await db.query(`ALTER SEQUENCE "${q.sequencename}" RESTART WITH 1`);
   await db.end();
   execSync("pnpm exec tsx prisma/seed.ts", { env, stdio: "pipe" });
 }

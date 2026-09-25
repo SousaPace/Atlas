@@ -18,7 +18,9 @@ export async function resetDb(db: PrismaClient) {
   await db.$executeRawUnsafe(
     `TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`,
   );
-  await db.$executeRawUnsafe(`ALTER SEQUENCE load_code_seq RESTART WITH 1`);
+  const seqs = await db.$queryRaw<{ sequencename: string }[]>`
+    SELECT sequencename FROM pg_sequences WHERE schemaname = 'public'`;
+  for (const q of seqs) await db.$executeRawUnsafe(`ALTER SEQUENCE "${q.sequencename}" RESTART WITH 1`);
 }
 
 export type Fixture = {
