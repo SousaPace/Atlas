@@ -270,3 +270,11 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-20 | ¿Quién ejecuta enlaces y quién solicita/autoriza retrabajos? | Pendiente (Fase 5). |
 | BR-21 | ¿ADMIN puede dar sellos CC/Quality o crear cargas? | No (sólo los roles nombrados). |
 | BR-22 | ¿**FORKLIFT** es quien mueve la carga al siguiente proceso y a pre-almacén? (La respuesta del 2026-09-25 trató FOB, registrada como BR-24.) | Se mantiene FORKLIFT como supuesto. |
+
+## 9. Deuda técnica conocida
+
+| Tema | Detalle | Acción |
+| ---- | ------- | ------ |
+| `pg` DeprecationWarning | `@prisma/adapter-pg` 7.10 encola consultas en la conexión de una transacción interactiva; `pg` 8 las serializa (correcto) pero advierte que `pg@9` lo prohibirá. | Mantener `pg` en `^8` hasta que Prisma lo resuelva; revisar al actualizar Prisma. |
+| TRUNCATE | Los triggers append-only no cubren `TRUNCATE`. | En producción, el rol de la app sin privilegio `TRUNCATE`. |
+| Bloqueo de login | El freno de fuerza bruta es en memoria (1 servidor). | Si se escala a varios servidores, moverlo a la BD. |

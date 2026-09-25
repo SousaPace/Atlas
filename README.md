@@ -52,7 +52,10 @@ CREATE DATABASE trazabilidad_test OWNER trazabilidad;
 | `DATABASE_URL`      | Conexión PostgreSQL de la app y migraciones                        |
 | `TEST_DATABASE_URL` | Base **separada** para tests de integración (se trunca en cada test) |
 | `SESSION_SECRET`    | Secreto aleatorio ≥ 32 caracteres                                   |
+| `E2E_DATABASE_URL`  | Base **separada** para pruebas de navegador (se re-siembra en cada corrida; su nombre debe terminar en `_e2e`) |
 | `DATA_MODE`         | `MOCK` (datos seed, banner visible) o `REAL`                       |
+| `SEED_PASSWORD`     | Opcional. Contraseña de los usuarios del seed (default `planta123`) |
+| `INSECURE_COOKIES`  | Solo para despliegues en HTTP sin TLS (ver Deployment)             |
 
 ## Comandos
 
@@ -68,8 +71,34 @@ pnpm typecheck
 pnpm test               # unit + integración
 pnpm test:unit
 pnpm test:integration
+pnpm test:e2e           # navegador (Playwright): teléfono Pixel 5 + laptop
 pnpm build && pnpm start
 ```
+
+### Datos de desarrollo (seed)
+
+`pnpm db:seed` crea datos **simulados** (se niega a correr si `DATA_MODE=REAL` o si la base ya
+tiene datos). Las cargas se generan con los mismos casos de uso de la app, así que cada etapa
+tiene eventos, sellos y auditoría reales.
+
+| Usuario | Rol | Contraseña |
+| ------- | --- | ---------- |
+| `admin` | ADMIN | `planta123` |
+| `cc1`, `cc2` | CYCLE_COUNTER | `planta123` |
+| `calidad1` | QUALITY | `planta123` |
+| `monta1` | FORKLIFT | `planta123` |
+| `almacen1` | WAREHOUSE | `planta123` |
+| `rcv1` | RCV | `planta123` |
+
+Para recrear la base de desarrollo desde cero: `pnpm db:reset` (**borra todos los datos**; solo
+en desarrollo).
+
+### Pruebas de navegador (e2e)
+
+`pnpm test:e2e` compila la app en `.next-e2e`, la levanta en el puerto 3210 contra
+`E2E_DATABASE_URL`, re-siembra esa base y ejecuta los escenarios en viewport de teléfono y de
+laptop. Primera vez: `pnpm exec playwright install chromium`. En Linux/WSL sin las librerías del
+sistema de Chromium: `sudo pnpm exec playwright install-deps chromium`.
 
 Health check: `GET /api/health` → `{"status":"ok","db":"up"}`.
 
@@ -88,4 +117,47 @@ tests/integration/      tests contra PostgreSQL real
 docs/                   diseño, decisiones y reglas de negocio
 ```
 
-Las secciones de deployment e impresión se completarán en fases posteriores.
+## Sesiones por turno
+
+La sesión dura hasta el fin del turno en que se inició y se cierra sola en el cambio de turno
+(regla BR-01). Horario por defecto (configurable, zona `America/Mexico_City`): L–V 07:30–15:30,
+15:30–23:30 y 23:30–07:30; sábado 07:30–15:30 y 15:30–22:00; domingo sin turnos. El encabezado
+muestra siempre quién está conectado y hasta qué hora.
+
+## Escáner
+
+Cualquier campo de escaneo acepta:
+
+- lectores HID (USB/Bluetooth) que terminan con Enter o Tab;
+- lectores **sin** terminador: un código completo seguido de ~150 ms sin teclas se envía solo;
+- captura manual (botón IR);
+- cámara del teléfono (API `BarcodeDetector` de Chrome Android; requiere HTTPS).
+
+El QR y el Code 128 contienen **solo** el Load ID (`LOAD-000001`).
+
+## Impresión de tickets
+
+- Pantalla **Crear ticket** (`/tickets/nuevo`, rol Cycle Counter): crea la carga y abre la vista
+  del ticket.
+- Formato: **100 × 150 mm vertical**. La Zebra 105SLPlus imprime máximo 104 mm de ancho, así que
+  la etiqueta de 15 × 10 cm se alimenta en vertical. QR arriba (~64 mm), Code 128 abajo (~92 mm
+  de ancho). No se imprime cantidad, descripción ni estación.
+- **IMPRIMIR** registra el evento `TICKET_PRINTED` en el servidor y después abre el diálogo de
+  impresión del navegador (driver Zebra de Windows; escala 100 %, sin márgenes). Si ya se había
+  impreso, queda como reimpresión.
+- **ZPL**: `GET /api/tickets/LOAD-000001/zpl` (con sesión y permiso). El QR va como bitmap
+  `^GFA` porque `^BQ` nativo no pasa de ~26 mm. Los datos del usuario se sanean para que no puedan
+  inyectar comandos ZPL.
+- Impresión directa por red (puerto 9100): configurar `system_config.printing` con
+  `{"mode":"NETWORK_ZPL","host":"10.0.0.50","port":9100,"dpi":203,"darkness":0}`. Aparece el botón
+  "Enviar directo a Zebra".
+
+## Deployment
+
+- Servidor Node 24 + PostgreSQL. `pnpm install && pnpm db:deploy && pnpm build && pnpm start`.
+- Usa **HTTPS** en la red de planta (certificado interno): la cookie de sesión es `Secure` en
+  producción y la cámara del teléfono requiere contexto seguro. Si temporalmente se sirve por HTTP,
+  define `INSECURE_COOKIES=1` (no recomendado).
+- `DATA_MODE=REAL` en producción (quita el banner MOCK e impide correr el seed).
+- Recomendado: el rol de base de datos de la app **sin** permiso `TRUNCATE` sobre las tablas de
+  historial (los triggers bloquean UPDATE/DELETE, no TRUNCATE).
