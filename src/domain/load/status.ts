@@ -5,7 +5,10 @@ export type DisplayStatus =
   "OK" | "HOLD" | "REWORK" | "WAITING" | "COMPLETED" | "BLOCKED" | "CLOSED" | "DEPLETED";
 
 /** Minimal fields needed to derive the visual status (a full snapshot also satisfies it). */
-export type StatusInput = Pick<LoadSnapshot, "workflowState" | "qualityState" | "inventoryState"> & {
+export type StatusInput = Pick<
+  LoadSnapshot,
+  "workflowState" | "qualityState" | "inventoryState"
+> & {
   openHolds: readonly unknown[];
   pendingDiscrepancy: unknown;
 };

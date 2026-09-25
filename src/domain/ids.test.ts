@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { displayLoadCode, formatLoadCode, parseScannedCode } from "./ids";
+import {
+  displayLoadCode,
+  formatLoadCode,
+  isLoadCode,
+  nextDerivedCode,
+  parseScannedCode,
+  returnPrefix,
+  reworkChildPrefix,
+} from "./ids";
 
 describe("load ids", () => {
   it("formats with 6-digit padding", () => {
@@ -20,11 +28,42 @@ describe("load ids", () => {
     ["LOAD000004", "LOAD-000004"],
     ["15", "LOAD-000015"],
     ["LOAD-15", "LOAD-000015"],
+    ["LOAD-000001-R1", "LOAD-000001-R1"],
+    ["load-000001-r1-r2", "LOAD-000001-R1-R2"],
+    ["LOAD-000001-R1-m2", "LOAD-000001-R1"],
+    ["RETURN-LOAD-000001-R1", "RETURN-LOAD-000001-R1"],
+    ["return'load'000001'r3", "RETURN-LOAD-000001-R3"],
   ])("parses %j", (raw, expected) => {
     expect(parseScannedCode(raw)).toBe(expected);
   });
 
-  it.each(["", "   ", "HELLO", "LOAD-", "LOAD-0", "0", "SO-1234"])("rejects %j", (raw) => {
+  it("derived codes are numbered per prefix", () => {
+    expect(nextDerivedCode(reworkChildPrefix("LOAD-000001"), [])).toBe("LOAD-000001-R1");
+    expect(
+      nextDerivedCode(reworkChildPrefix("LOAD-000001"), [
+        "LOAD-000001-R1",
+        "LOAD-000001-R2",
+        "LOAD-000001-R2-R1",
+      ]),
+    ).toBe("LOAD-000001-R3");
+    expect(returnPrefix("LOAD-000001")).toBe("RETURN-LOAD-000001-R");
+    expect(returnPrefix("RETURN-LOAD-000001-R1")).toBe("RETURN-LOAD-000001-R1-R");
+    for (const c of ["LOAD-000001-R3", "RETURN-LOAD-000001-R1", "LOAD-000001-R1-R2"])
+      expect(isLoadCode(c)).toBe(true);
+    expect(isLoadCode("LOAD-000001-m1")).toBe(false);
+  });
+
+  it.each([
+    "",
+    "   ",
+    "HELLO",
+    "LOAD-",
+    "LOAD-0",
+    "0",
+    "SO-1234",
+    "LOAD-000001-X1",
+    "RETURN-000001",
+  ])("rejects %j", (raw) => {
     expect(parseScannedCode(raw)).toBeNull();
   });
 });

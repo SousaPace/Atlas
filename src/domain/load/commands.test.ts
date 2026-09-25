@@ -432,7 +432,7 @@ describe("availableCommands", () => {
         "RECORD_TICKET_PRINT",
       ]),
     );
-    expect(availableCommands(s, QA)).toEqual(["PLACE_HOLD"]);
+    expect(availableCommands(s, QA)).toEqual(["PLACE_HOLD", "RECORD_SCRAP"]); // no rework yet: nothing completed
     expect(availableCommands(s, FORK)).toEqual([]);
   });
 });

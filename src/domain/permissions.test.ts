@@ -16,9 +16,16 @@ describe("permission matrix", () => {
     }
   });
 
-  it("undecided business rules grant nobody", () => {
-    expect(PERMISSIONS["load.link"]).toEqual([]);
-    expect(() => assertCan("ADMIN", "load.link")).toThrow(/todavía no tiene un rol/);
+  it("phase 5 roles (BR-20, BR-13, BR-14, BR-11)", () => {
+    expect(PERMISSIONS["load.link"]).toEqual(["FORKLIFT"]);
+    expect(PERMISSIONS["rework.start"]).toEqual(["QUALITY", "ADMIN"]);
+    expect(PERMISSIONS["scrap.record"]).not.toContain("CYCLE_COUNTER");
+    expect(PERMISSIONS["shipment.manage"]).toEqual(["WAREHOUSE", "ADMIN"]);
+    expect(PERMISSIONS["return.register"]).toEqual(["QUALITY"]);
+    expect(PERMISSIONS["pn.correct"]).toEqual(["ADMIN"]);
+    expect(() => assertCan("CYCLE_COUNTER", "rework.start")).toThrow(
+      /Solo puede hacerlo: Calidad, Administrador/,
+    );
   });
 
   it("increase approval is ADMIN-only in V1 (BR-17)", () => {

@@ -15,6 +15,10 @@ export function evolve(
 
   switch (e.type) {
     case "LOAD_CREATED":
+    case "LOAD_SPLIT_CREATED": // child state is built by the split itself
+    case "RETURN_LOAD_CREATED": // return-load state is built by its creation
+    case "RETURN_RECEIVED": // informative on the original load
+    case "RETURN_DISPOSITIONED": // the accompanying HOLD_RELEASED/SCRAP events change state
     case "SHOP_ORDER_PN_DIFFERS":
     case "RCV_REJECTED": // the accompanying HOLD_CREATED blocks the load
     case "TICKET_PRINTED":
@@ -104,7 +108,84 @@ export function evolve(
 
     case "HOLD_RELEASED": {
       const openHolds = s.openHolds.filter((h) => h.id !== e.payload.holdId);
-      return { ...s, openHolds, qualityState: openHolds.length > 0 ? "HOLD" : "OK" };
+      const base = s.activeRework ? "REWORK" : "OK";
+      return {
+        ...s,
+        openHolds,
+        qualityState: openHolds.length > 0 ? "HOLD" : base,
+        pendingReturn: s.pendingReturn?.holdId === e.payload.holdId ? null : s.pendingReturn,
+      };
+    }
+
+    case "SCRAP_RECORDED":
+      return {
+        ...s,
+        quantity: e.payload.to,
+        qualityState: e.payload.to === 0 ? "SCRAP" : s.qualityState,
+      };
+
+    case "PN_CORRECTED":
+      return { ...s, partNumber: e.payload.to, productId: e.payload.toProductId };
+
+    case "REWORK_STARTED": {
+      const skipped = new Set(e.payload.skippedStepIds);
+      const steps = s.steps.map((st) =>
+        skipped.has(st.id) ? { ...st, status: "SKIPPED" as const } : st,
+      );
+      const added = e.payload.newSteps.map((n, i) => ({
+        id: n.stepId,
+        position: n.position,
+        processId: n.processId,
+        processCode: n.processCode,
+        processName: n.processName,
+        requiresQualitySeal: n.requiresQualitySeal,
+        targetMinutes: n.targetMinutes,
+        kind: "REWORK" as const,
+        status: i === 0 ? ("IN_PROCESS" as const) : ("PENDING" as const),
+        arrivedAt: i === 0 ? meta.at : null,
+        completedAt: null,
+        seals: {},
+      }));
+      return {
+        ...s,
+        steps: [...steps, ...added],
+        currentStepId: added[0].id,
+        workflowState: "IN_PROCESS",
+        inventoryState: "PRODUCTION",
+        qualityState: s.openHolds.length > 0 ? "HOLD" : "REWORK",
+        rcvApproved: false,
+        activeRework: { id: e.payload.reworkId, lastStepId: added[added.length - 1].id },
+      };
+    }
+
+    case "REWORK_COMPLETED":
+      return {
+        ...s,
+        activeRework: null,
+        qualityState: s.openHolds.length > 0 ? "HOLD" : "OK",
+      };
+
+    case "REWORK_SPLIT":
+      return { ...s, quantity: e.payload.to };
+
+    case "LOAD_LINKED":
+      return e.payload.role === "SOURCE"
+        ? {
+            ...s,
+            quantity: e.payload.to,
+            workflowState: e.payload.to === 0 ? "CLOSED" : s.workflowState,
+          }
+        : { ...s, quantity: e.payload.to, revision: e.payload.targetRevision };
+
+    case "SHIPMENT_COMPLETED": {
+      const gone = e.payload.to === 0;
+      return {
+        ...s,
+        quantity: e.payload.to,
+        shipmentState: gone ? "SHIPPED" : "PARTIALLY_SHIPPED",
+        inventoryState: gone ? "OUT" : s.inventoryState,
+        workflowState: gone ? "CLOSED" : s.workflowState,
+      };
     }
 
     case "PRE_WAREHOUSE_ENTERED":

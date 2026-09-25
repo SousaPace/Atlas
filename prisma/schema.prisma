@@ -92,7 +92,14 @@ enum ShopOrderSource {
 
 enum ShipmentStatus {
   DRAFT
-  SHIPPED
+  SHIPPED // FOB: final (BR-24). Immutable afterwards.
+  CANCELLED // draft discarded before shipping
+}
+
+enum HoldResolution {
+  RELEASED // material continues
+  SCRAP // explicit hold resolution to scrap
+  RETURN_RESTOCK // customer return approved back to inventory (BR-26 provisional)
 }
 
 enum ReturnReason {
@@ -304,12 +311,14 @@ model Load {
   holds          Hold[]
   discrepancies  QuantityDiscrepancy[]
   rcvReviews     RcvReview[]
-  reworks        Rework[]
+  reworks        Rework[]              @relation("ReworkLoad")
+  reworkChildren Rework[]              @relation("ReworkParent")
   scraps         ScrapRecord[]
   parentLinks    LoadLineage[]         @relation("LineageChild")
   childLinks     LoadLineage[]         @relation("LineageParent")
   shipmentItems  ShipmentItem[]
-  returnsCreated CustomerReturn[]
+  returnsOf      CustomerReturn[]      @relation("ReturnOriginal")
+  returnedAs     CustomerReturn?       @relation("ReturnResulting")
   countEntries   BlindCountEntry[]
 
   @@index([productId])
@@ -389,20 +398,23 @@ model QuantityDiscrepancy {
 }
 
 model Hold {
-  id               String    @id @default(uuid()) @db.Uuid
-  loadId           String    @map("load_id") @db.Uuid
-  routeStepId      String?   @map("route_step_id") @db.Uuid
-  locationSnapshot String    @map("location_snapshot") // process or inventory stage where it happened
-  reason           String
-  comment          String?
-  createdById      String    @map("created_by_id") @db.Uuid
-  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  releasedById     String?   @map("released_by_id") @db.Uuid
-  releasedAt       DateTime? @map("released_at") @db.Timestamptz(6)
-  releaseComment   String?   @map("release_comment")
+  id                String          @id @default(uuid()) @db.Uuid
+  loadId            String          @map("load_id") @db.Uuid
+  routeStepId       String?         @map("route_step_id") @db.Uuid
+  locationSnapshot  String          @map("location_snapshot") // process or inventory stage where it happened
+  reason            String
+  comment           String?
+  createdById       String          @map("created_by_id") @db.Uuid
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  releasedById      String?         @map("released_by_id") @db.Uuid
+  releasedAt        DateTime?       @map("released_at") @db.Timestamptz(6)
+  releaseComment    String?         @map("release_comment")
+  releaseResolution HoldResolution? @map("release_resolution")
 
-  load      Load           @relation(fields: [loadId], references: [id])
-  routeStep LoadRouteStep? @relation(fields: [routeStepId], references: [id])
+  load           Load            @relation(fields: [loadId], references: [id])
+  routeStep      LoadRouteStep?  @relation(fields: [routeStepId], references: [id])
+  scraps         ScrapRecord[]
+  customerReturn CustomerReturn?
 
   @@index([loadId])
   @@map("hold")
@@ -426,37 +438,50 @@ model RcvReview {
   @@map("rcv_review")
 }
 
+/// Rework (BR-04, BR-04b, BR-20). Full rework appends REWORK steps to the same load; partial
+/// rework splits the quantity into a child load (parentLoadId) that follows the rework route.
 model Rework {
   id                String       @id @default(uuid()) @db.Uuid
-  loadId            String       @map("load_id") @db.Uuid
+  loadId            String       @map("load_id") @db.Uuid // load that runs the rework route
+  parentLoadId      String?      @map("parent_load_id") @db.Uuid // set when split from a parent
   quantity          Int
   reason            String
   returnToProcessId String       @map("return_to_process_id") @db.Uuid
+  returnToPosition  Int          @map("return_to_position") // position in the source frozen route
   status            ReworkStatus @default(REQUESTED)
   requestedById     String       @map("requested_by_id") @db.Uuid
   authorizedById    String?      @map("authorized_by_id") @db.Uuid
+  administrative    Boolean      @default(false) // authorized by ADMIN as an exception
   requestedAt       DateTime     @default(now()) @map("requested_at") @db.Timestamptz(6)
   startedAt         DateTime?    @map("started_at") @db.Timestamptz(6)
   completedAt       DateTime?    @map("completed_at") @db.Timestamptz(6)
 
-  load  Load            @relation(fields: [loadId], references: [id])
-  steps LoadRouteStep[]
+  load       Load            @relation("ReworkLoad", fields: [loadId], references: [id])
+  parentLoad Load?           @relation("ReworkParent", fields: [parentLoadId], references: [id])
+  steps      LoadRouteStep[]
 
   @@index([loadId])
+  @@index([parentLoadId])
   @@map("rework")
 }
 
+/// Scrap declared by Quality/Admin. Separate from Cycle Counter quantity losses.
 model ScrapRecord {
   id          String   @id @default(uuid()) @db.Uuid
   loadId      String   @map("load_id") @db.Uuid
   routeStepId String?  @map("route_step_id") @db.Uuid
+  holdId      String?  @map("hold_id") @db.Uuid // set when the scrap resolves a HOLD
   quantity    Int
   reason      String
+  location    String
   userId      String   @map("user_id") @db.Uuid
+  eventId     BigInt   @unique @map("event_id")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   load      Load           @relation(fields: [loadId], references: [id])
   routeStep LoadRouteStep? @relation(fields: [routeStepId], references: [id])
+  hold      Hold?          @relation(fields: [holdId], references: [id])
+  event     LoadEvent      @relation(fields: [eventId], references: [id])
 
   @@index([loadId])
   @@map("scrap_record")
@@ -484,13 +509,16 @@ model LoadLineage {
 // ───────────────────────── Shipping & returns ─────────────────────────
 
 model Shipment {
-  id          String         @id @default(uuid()) @db.Uuid
-  number      String         @unique
-  customer    String?
-  status      ShipmentStatus @default(DRAFT)
-  createdById String         @map("created_by_id") @db.Uuid
-  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  shippedAt   DateTime?      @map("shipped_at") @db.Timestamptz(6)
+  id            String         @id @default(uuid()) @db.Uuid
+  number        String         @unique // SHP-000001
+  customer      String?
+  status        ShipmentStatus @default(DRAFT)
+  createdById   String         @map("created_by_id") @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  shippedById   String?        @map("shipped_by_id") @db.Uuid
+  shippedAt     DateTime?      @map("shipped_at") @db.Timestamptz(6)
+  cancelledById String?        @map("cancelled_by_id") @db.Uuid
+  cancelledAt   DateTime?      @map("cancelled_at") @db.Timestamptz(6)
 
   items ShipmentItem[]
 
@@ -498,41 +526,55 @@ model Shipment {
 }
 
 /// Snapshots keep shipped quantities/values auditable even if floor data is archived.
+/// Snapshots keep shipped quantities/values auditable even if floor data is archived.
+/// Price and value are frozen when the shipment is confirmed (BR-13), never recalculated.
 model ShipmentItem {
-  id                 String  @id @default(uuid()) @db.Uuid
-  shipmentId         String  @map("shipment_id") @db.Uuid
-  loadId             String  @map("load_id") @db.Uuid
+  id                 String   @id @default(uuid()) @db.Uuid
+  shipmentId         String   @map("shipment_id") @db.Uuid
+  loadId             String   @map("load_id") @db.Uuid
   quantity           Int
-  loadCodeSnapshot   String  @map("load_code_snapshot")
-  partNumberSnapshot String  @map("part_number_snapshot")
-  shopOrderSnapshot  String  @map("shop_order_snapshot")
-  unitPriceSnapshot  Decimal @map("unit_price_snapshot") @db.Decimal(14, 4)
-  valueSnapshot      Decimal @map("value_snapshot") @db.Decimal(16, 4)
+  loadCodeSnapshot   String   @map("load_code_snapshot")
+  partNumberSnapshot String   @map("part_number_snapshot")
+  shopOrderSnapshot  String   @map("shop_order_snapshot")
+  unitPriceSnapshot  Decimal? @map("unit_price_snapshot") @db.Decimal(14, 4)
+  valueSnapshot      Decimal? @map("value_snapshot") @db.Decimal(16, 4)
+  addedById          String   @map("added_by_id") @db.Uuid
+  addedAt            DateTime @default(now()) @map("added_at") @db.Timestamptz(6)
 
   shipment Shipment         @relation(fields: [shipmentId], references: [id])
   load     Load             @relation(fields: [loadId], references: [id])
   returns  CustomerReturn[]
 
+  @@unique([shipmentId, loadId])
   @@index([loadId])
   @@map("shipment_item")
 }
 
+/// Customer return (BR-14): always a NEW load linked to the original load and shipment item.
 model CustomerReturn {
   id              String           @id @default(uuid()) @db.Uuid
   shipmentItemId  String           @map("shipment_item_id") @db.Uuid
+  originalLoadId  String           @map("original_load_id") @db.Uuid
+  resultingLoadId String           @unique @map("resulting_load_id") @db.Uuid
   quantity        Int
   reason          ReturnReason
-  resolution      ReturnResolution @default(PENDING)
   notes           String?
-  resultingLoadId String?          @map("resulting_load_id") @db.Uuid
+  /// HOLD placed automatically while the disposition is pending.
+  holdId          String?          @unique @map("hold_id") @db.Uuid
+  resolution      ReturnResolution @default(PENDING)
+  resolutionNote  String?          @map("resolution_note")
   createdById     String           @map("created_by_id") @db.Uuid
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  resolvedById    String?          @map("resolved_by_id") @db.Uuid
   resolvedAt      DateTime?        @map("resolved_at") @db.Timestamptz(6)
 
   shipmentItem  ShipmentItem @relation(fields: [shipmentItemId], references: [id])
-  resultingLoad Load?        @relation(fields: [resultingLoadId], references: [id])
+  originalLoad  Load         @relation("ReturnOriginal", fields: [originalLoadId], references: [id])
+  resultingLoad Load         @relation("ReturnResulting", fields: [resultingLoadId], references: [id])
+  hold          Hold?        @relation(fields: [holdId], references: [id])
 
   @@index([shipmentItemId])
+  @@index([originalLoadId])
   @@map("customer_return")
 }
 
@@ -585,9 +627,10 @@ model LoadEvent {
   payload        Json
   clientActionId String?  @map("client_action_id") @db.Uuid
 
-  load      Load       @relation(fields: [loadId], references: [id])
+  load      Load         @relation(fields: [loadId], references: [id])
   seal      Seal?
   rcvReview RcvReview?
+  scrap     ScrapRecord?
 
   @@unique([loadId, loadVersion, type], map: "load_event_version_type")
   @@index([loadId, id])

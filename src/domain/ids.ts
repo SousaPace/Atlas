@@ -1,6 +1,13 @@
-/** Stable load identifiers. The QR/barcode encodes ONLY the load code, e.g. "LOAD-000001". */
-
-const LOAD_CODE_RE = /^LOAD-(\d{6,})$/;
+/**
+ * Stable load identifiers. The QR/barcode encodes ONLY the load code.
+ *
+ *   LOAD-000001              original load
+ *   LOAD-000001-R1           child split off for partial rework (BR-04b); nests: -R1-R2
+ *   RETURN-LOAD-000001-R1    customer return of LOAD-000001 (BR-14)
+ *
+ * The "-m1" suffix shown on screen is only the link revision (BR-02), never part of the code.
+ */
+const LOAD_CODE_RE = /^(RETURN-)?LOAD-\d{6,}(-R\d+)*$/;
 
 export function formatLoadCode(sequence: number): string {
   if (!Number.isSafeInteger(sequence) || sequence < 1) {
@@ -18,11 +25,34 @@ export function displayLoadCode(code: string, revision: number): string {
   return revision > 0 ? `${code}-m${revision}` : code;
 }
 
+/** Prefix under which derived codes are numbered: "<parent>-R" or "RETURN-<original>-R". */
+export function reworkChildPrefix(parentCode: string): string {
+  return `${parentCode}-R`;
+}
+export function returnPrefix(originalCode: string): string {
+  return `${originalCode.startsWith("RETURN-") ? "" : "RETURN-"}${originalCode}-R`;
+}
+
+/** Next derived code given the codes that already exist under the same prefix. */
+export function nextDerivedCode(prefix: string, existing: string[]): string {
+  const used = existing
+    .filter((c) => c.startsWith(prefix))
+    .map((c) => /^(\d+)$/.exec(c.slice(prefix.length))?.[1])
+    .filter((n): n is string => !!n)
+    .map(Number);
+  return `${prefix}${Math.max(0, ...used) + 1}`;
+}
+
+const SEP = "['\\-/_ ]?"; // HID layouts may turn '-' into ', / or _
+
+const SCAN_RE = new RegExp(
+  `^(RETURN${SEP})?LOAD${SEP}(\\d{1,9})((?:${SEP}R\\d+)*)(?:${SEP}M\\d+)?$`,
+);
+
 /**
  * Normalizes raw scanner/manual input into a load code, or null if unrecognizable.
- * Tolerates: surrounding whitespace/control chars, lowercase, missing zero padding,
- * a trailing display revision ("-m1"), bare numbers ("15" → LOAD-000015), and HID
- * keyboard-layout artifacts where '-' arrives as "'" or '/' (common with ES layouts).
+ * Tolerates whitespace/control chars, lowercase, missing zero padding, bare numbers
+ * ("15" → LOAD-000015), HID layout artifacts and a trailing display revision ("-m1").
  */
 export function parseScannedCode(raw: string): string | null {
   const cleaned = raw
@@ -32,8 +62,10 @@ export function parseScannedCode(raw: string): string | null {
   if (!cleaned) return null;
   if (/^\d{1,9}$/.test(cleaned))
     return Number(cleaned) >= 1 ? formatLoadCode(Number(cleaned)) : null;
-  const m = /^LOAD['\-/_ ]?(\d{1,9})(?:['\-/_ ]?M\d+)?$/.exec(cleaned);
+  const m = SCAN_RE.exec(cleaned);
   if (!m) return null;
-  const n = Number(m[1]);
-  return n >= 1 ? formatLoadCode(n) : null;
+  const n = Number(m[2]);
+  if (n < 1) return null;
+  const suffix = (m[3] ?? "").replace(new RegExp(`${SEP}R`, "g"), "-R");
+  return `${m[1] ? "RETURN-" : ""}${formatLoadCode(n)}${suffix}`;
 }

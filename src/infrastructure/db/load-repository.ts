@@ -30,7 +30,9 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
       steps: { orderBy: { position: "asc" }, include: { seals: true } },
       holds: { where: { releasedAt: null }, orderBy: { createdAt: "asc" } },
       discrepancies: { where: { status: "PENDING" } },
-      rcvReviews: { where: { decision: "APPROVED" }, select: { id: true } },
+      rcvReviews: { select: { decision: true, createdAt: true }, orderBy: { createdAt: "asc" } },
+      reworks: { select: { id: true, status: true, startedAt: true, requestedAt: true }, orderBy: { requestedAt: "asc" } },
+      returnedAs: { select: { id: true, holdId: true, resolution: true } },
     },
   });
 
@@ -45,17 +47,29 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
     status: st.status,
     arrivedAt: st.arrivedAt,
     completedAt: st.completedAt,
+    targetMinutes: st.targetMinutesSnapshot,
     seals: Object.fromEntries(
       st.seals.map((s) => [s.type, { userId: s.userId, quantity: s.quantity, at: s.createdAt }]),
     ),
   }));
 
   const d = load.discrepancies[0];
+  // A rework invalidates earlier RCV approvals: only approvals after the latest rework count.
+  const lastReworkAt = load.reworks.at(-1)?.startedAt ?? load.reworks.at(-1)?.requestedAt ?? null;
+  const rcvApproved = load.rcvReviews.some(
+    (r) => r.decision === "APPROVED" && (!lastReworkAt || r.createdAt >= lastReworkAt),
+  );
+  const active = load.reworks.find((r) => r.status === "IN_PROGRESS");
+  const activeLast = active
+    ? [...load.steps].reverse().find((st) => st.reworkId === active.id)
+    : undefined;
+  const ret = load.returnedAs;
   return {
     id: load.id,
     code: load.code,
     revision: load.revision,
     version: load.version,
+    productId: load.productId,
     partNumber: load.product.partNumber,
     shopOrderNumber: load.shopOrder.number,
     quantity: load.quantity,
@@ -83,7 +97,10 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
           requestedAt: d.requestedAt,
         }
       : null,
-    rcvApproved: load.rcvReviews.length > 0,
+    rcvApproved,
+    activeRework: active && activeLast ? { id: active.id, lastStepId: activeLast.id } : null,
+    pendingReturn:
+      ret && ret.resolution === "PENDING" && ret.holdId ? { id: ret.id, holdId: ret.holdId } : null,
   };
 }
 

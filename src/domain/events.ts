@@ -74,7 +74,12 @@ export type LoadEventPayloads = {
     reason: string;
     comment: string | null;
   };
-  HOLD_RELEASED: { holdId: string; comment: string };
+  HOLD_RELEASED: {
+    holdId: string;
+    comment: string;
+    /** How the hold ended. Absent on events recorded before phase 5 (= RELEASED). */
+    resolution?: "RELEASED" | "SCRAP" | "RETURN_RESTOCK";
+  };
   PRE_WAREHOUSE_ENTERED: {
     fromStepId: string;
     fromProcessCode: string;
@@ -83,9 +88,123 @@ export type LoadEventPayloads = {
   };
   RCV_APPROVED: { rcvReviewId: string; comment: string | null };
   RCV_REJECTED: { rcvReviewId: string; reason: string; location: string };
+  /** Scrap declared by Quality/Admin (never by Cycle Counter). holdId set when it resolves a HOLD. */
+  SCRAP_RECORDED: {
+    scrapId: string;
+    quantity: number;
+    from: number;
+    to: number;
+    reason: string;
+    stepId: string | null;
+    location: string;
+    holdId: string | null;
+  };
+  /** BR-11: identification fix. The frozen route is NOT touched. */
+  PN_CORRECTED: {
+    from: string;
+    to: string;
+    fromProductId: string;
+    toProductId: string;
+    reason: string;
+  };
+  /** Full rework (BR-04): REWORK steps appended; pending originals skipped, never deleted. */
+  REWORK_STARTED: {
+    reworkId: string;
+    quantity: number;
+    reason: string;
+    returnToPosition: number;
+    returnToProcessCode: string;
+    administrative: boolean;
+    skippedStepIds: string[];
+    newSteps: NewStep[];
+    fromLocation: string;
+  };
+  REWORK_COMPLETED: { reworkId: string };
+  /** Partial rework (BR-04b) on the PARENT: quantity moved to a child load. */
+  REWORK_SPLIT: {
+    reworkId: string;
+    childLoadId: string;
+    childCode: string;
+    quantity: number;
+    from: number;
+    to: number;
+    reason: string;
+    returnToProcessCode: string;
+    administrative: boolean;
+  };
+  /** First event of a child load created by a partial rework. */
+  LOAD_SPLIT_CREATED: {
+    parentLoadId: string;
+    parentCode: string;
+    reworkId: string;
+    quantity: number;
+    reason: string;
+    partNumber: string;
+    shopOrderNumber: string;
+    route: {
+      stepId: string;
+      position: number;
+      processCode: string;
+      processName: string;
+      requiresQualitySeal: boolean;
+    }[];
+  };
+  /** BR-02/BR-03: link. On the source (pieces leave) and on the target (pieces arrive). */
+  LOAD_LINKED: {
+    role: "SOURCE" | "TARGET";
+    otherLoadId: string;
+    otherCode: string;
+    quantity: number;
+    from: number;
+    to: number;
+    targetRevision: number;
+    stepLabel: string;
+  };
+  /** BR-13: pieces left the plant in a shipment (FOB, final). */
+  SHIPMENT_COMPLETED: {
+    shipmentId: string;
+    shipmentNumber: string;
+    quantity: number;
+    from: number;
+    to: number;
+  };
+  /** BR-14: recorded on the ORIGINAL load when part of a shipment comes back. */
+  RETURN_RECEIVED: {
+    returnId: string;
+    returnLoadId: string;
+    returnLoadCode: string;
+    shipmentNumber: string;
+    quantity: number;
+    reason: string;
+  };
+  /** BR-14: first event of the NEW load that holds returned pieces. */
+  RETURN_LOAD_CREATED: {
+    returnId: string;
+    originalLoadId: string;
+    originalCode: string;
+    shipmentId: string;
+    shipmentNumber: string;
+    shipmentItemId: string;
+    quantity: number;
+    reason: string;
+    notes: string | null;
+    partNumber: string;
+    shopOrderNumber: string;
+  };
+  RETURN_DISPOSITIONED: { returnId: string; resolution: "RESTOCK" | "SCRAP"; note: string };
   /** BR-23: quantity reached 0. Terminal. */
   LOAD_DEPLETED: { stepId: string | null; processCode: string | null; reason: string };
   WAREHOUSE_ENTERED: { from: "Pre-almacén"; to: "Almacén" };
+};
+
+export type NewStep = {
+  stepId: string;
+  position: number;
+  processId: string;
+  processCode: string;
+  processName: string;
+  requiresQualitySeal: boolean;
+  targetMinutes: number | null;
 };
 
 export type LoadEventType = keyof LoadEventPayloads;
@@ -112,5 +231,16 @@ export const EVENT_LABELS: Record<LoadEventType, string> = {
   RCV_REJECTED: "RCV rechazado",
   LOAD_DEPLETED: "Carga vacía (0 piezas)",
   SHOP_ORDER_PN_DIFFERS: "Shop Order con otro número de parte",
+  SCRAP_RECORDED: "Scrap registrado",
+  PN_CORRECTED: "Número de parte corregido",
+  REWORK_STARTED: "Retrabajo iniciado",
+  REWORK_COMPLETED: "Retrabajo completado",
+  REWORK_SPLIT: "Retrabajo parcial (carga hija)",
+  LOAD_SPLIT_CREATED: "Carga hija creada (retrabajo)",
+  LOAD_LINKED: "Enlace de cargas",
+  SHIPMENT_COMPLETED: "Embarcada",
+  RETURN_RECEIVED: "Devolución recibida",
+  RETURN_LOAD_CREATED: "Carga de devolución creada",
+  RETURN_DISPOSITIONED: "Disposición de devolución",
   WAREHOUSE_ENTERED: "Entrada a almacén",
 };

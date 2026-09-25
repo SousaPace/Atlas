@@ -23,9 +23,14 @@ export const PERMISSIONS = {
   "rcv.approve": ["RCV"],
   "rcv.reject": ["RCV"], // BR-12: rejection always places a HOLD
   "warehouse.enter": ["WAREHOUSE"],
-  "load.link": [], // BR-20 — BUSINESS RULE REQUIRED
-  "rework.request": [], // BR-20 — BUSINESS RULE REQUIRED
-  "rework.authorize": [], // BR-20 — BUSINESS RULE REQUIRED
+  "load.link": ["FORKLIFT"], // BR-20
+  "rework.start": ["QUALITY", "ADMIN"], // BR-20: request+authorize; ADMIN as administrative exception
+  "scrap.record": ["QUALITY", "ADMIN"], // CC records quantity LOSS, never SCRAP
+  "hold.resolveToScrap": ["QUALITY", "ADMIN"], // explicit, audited HOLD resolution to scrap
+  "shipment.manage": ["WAREHOUSE", "ADMIN"], // BR-13: WAREHOUSE normal flow, ADMIN intervention
+  "return.register": ["QUALITY"], // BR-14
+  "return.disposition": ["QUALITY"], // BR-14
+  "pn.correct": ["ADMIN"], // BR-11
   "admin.view": ["ADMIN"],
   "stats.view": ["ADMIN"],
   "config.manage": ["ADMIN"],
@@ -49,8 +54,13 @@ export const ACTION_LABELS: Record<Action, string> = {
   "rcv.reject": "rechazar en RCV",
   "warehouse.enter": "dar entrada a almacén",
   "load.link": "enlazar cargas",
-  "rework.request": "solicitar retrabajo",
-  "rework.authorize": "autorizar retrabajo",
+  "rework.start": "solicitar/autorizar retrabajo",
+  "scrap.record": "registrar scrap",
+  "hold.resolveToScrap": "resolver un HOLD mandando a scrap",
+  "shipment.manage": "crear y cerrar embarques",
+  "return.register": "registrar devoluciones",
+  "return.disposition": "decidir la disposición de devoluciones",
+  "pn.correct": "corregir número de parte",
   "admin.view": "ver administración",
   "stats.view": "ver estadísticas",
   "config.manage": "cambiar configuración",

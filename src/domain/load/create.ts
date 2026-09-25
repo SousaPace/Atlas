@@ -95,6 +95,7 @@ export function createLoad(input: CreateLoadInput, actor: Actor, ctx: Ctx): Crea
     code,
     revision: 0,
     version: 1,
+    productId: input.product.id,
     partNumber: input.product.partNumber,
     shopOrderNumber,
     quantity: input.quantity,
@@ -107,6 +108,8 @@ export function createLoad(input: CreateLoadInput, actor: Actor, ctx: Ctx): Crea
     openHolds: [],
     pendingDiscrepancy: null,
     rcvApproved: false,
+    activeRework: null,
+    pendingReturn: null,
   };
 
   const events: LoadEvent[] = [

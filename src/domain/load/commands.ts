@@ -2,6 +2,7 @@ import { DomainError } from "../errors";
 import type { LoadEvent } from "../events";
 import { assertCan, can, type Action } from "../permissions";
 import { evolve } from "./evolve";
+import type { NewStep } from "../events";
 import {
   currentStep,
   stepLabel,
@@ -23,7 +24,29 @@ export type LoadCommand =
   | { type: "APPROVE_RCV"; comment?: string | null }
   | { type: "REJECT_RCV"; reason: string }
   | { type: "ENTER_WAREHOUSE" }
-  | { type: "RECORD_TICKET_PRINT"; copies: number; format: string; reprint: boolean };
+  | { type: "RECORD_TICKET_PRINT"; copies: number; format: string; reprint: boolean }
+  | { type: "RECORD_SCRAP"; quantity: number; reason: string }
+  | { type: "RESOLVE_HOLD_TO_SCRAP"; holdId: string; quantity: number; reason: string }
+  | { type: "START_REWORK"; quantity: number; reason: string; returnToPosition: number }
+  | {
+      type: "CORRECT_PART_NUMBER";
+      toProductId: string;
+      toPartNumber: string;
+      toProductActive: boolean;
+      reason: string;
+    }
+  // Internal commands: built by use cases, never accepted from the client as-is.
+  | { type: "SHIP_QUANTITY"; shipmentId: string; shipmentNumber: string; quantity: number }
+  | {
+      type: "RECORD_RETURN_RECEIVED";
+      returnId: string;
+      returnLoadId: string;
+      returnLoadCode: string;
+      shipmentNumber: string;
+      quantity: number;
+      reason: string;
+    }
+  | { type: "DISPOSITION_RETURN"; resolution: "RESTOCK" | "SCRAP"; note: string };
 
 export type LoadCommandType = LoadCommand["type"];
 
@@ -42,7 +65,17 @@ const COMMAND_ACTION: Record<LoadCommandType, Action> = {
   REJECT_RCV: "rcv.reject",
   ENTER_WAREHOUSE: "warehouse.enter",
   RECORD_TICKET_PRINT: "ticket.print",
+  RECORD_SCRAP: "scrap.record",
+  RESOLVE_HOLD_TO_SCRAP: "hold.resolveToScrap",
+  START_REWORK: "rework.start",
+  CORRECT_PART_NUMBER: "pn.correct",
+  SHIP_QUANTITY: "shipment.manage",
+  RECORD_RETURN_RECEIVED: "return.register",
+  DISPOSITION_RETURN: "return.disposition",
 };
+
+/** Commands the floor/admin UI never offers directly (they are steps of larger use cases). */
+const INTERNAL: ReadonlySet<LoadCommandType> = new Set(["SHIP_QUANTITY", "RECORD_RETURN_RECEIVED"]);
 
 // ───────────────────────── Shared guards ─────────────────────────
 
@@ -83,7 +116,7 @@ function assertNoPendingDiscrepancy(s: LoadSnapshot) {
 }
 
 /** Load is free to advance: not closed, not on hold, not blocked by a discrepancy. */
-function assertOperable(s: LoadSnapshot) {
+export function assertOperable(s: LoadSnapshot) {
   assertNotClosed(s);
   assertNoHold(s);
   assertNoPendingDiscrepancy(s);
@@ -130,7 +163,7 @@ function nextPendingStep(s: LoadSnapshot, from: StepSnapshot): StepSnapshot | nu
   return s.steps.find((st) => st.position > from.position && st.status === "PENDING") ?? null;
 }
 
-function locationOf(s: LoadSnapshot): { stepId: string | null; location: string } {
+export function locationOf(s: LoadSnapshot): { stepId: string | null; location: string } {
   const st = currentStep(s);
   if (st) return { stepId: st.id, location: stepLabel(st) };
   const labels = {
@@ -140,6 +173,116 @@ function locationOf(s: LoadSnapshot): { stepId: string | null; location: string 
     OUT: "Fuera de planta",
   };
   return { stepId: null, location: labels[s.inventoryState] };
+}
+
+/** Adds REWORK_COMPLETED when the step being completed is the last step of the active rework. */
+function withReworkCompletion(s: LoadSnapshot, stepId: string, events: LoadEvent[]): LoadEvent[] {
+  if (s.activeRework && s.activeRework.lastStepId === stepId) {
+    events.push({ type: "REWORK_COMPLETED", payload: { reworkId: s.activeRework.id } });
+  }
+  return events;
+}
+
+function assertPositiveQty(q: number, max: number, what: string) {
+  if (!Number.isInteger(q) || q < 1) {
+    throw new DomainError(
+      "INVALID_INPUT",
+      `La cantidad de ${what} debe ser un entero mayor a cero.`,
+    );
+  }
+  if (q > max) {
+    throw new DomainError(
+      "INVALID_INPUT",
+      `La cantidad de ${what} (${q}) excede las ${max} piezas de la carga.`,
+    );
+  }
+}
+
+/**
+ * Rework route (BR-04): return to process X (a completed NORMAL step) and repeat X and every
+ * following step of the original frozen route, as NEW steps of kind REWORK.
+ */
+export function planReworkSteps(
+  s: LoadSnapshot,
+  returnToPosition: number,
+  firstPosition: number,
+  ctx: Ctx,
+): { target: StepSnapshot; newSteps: NewStep[] } {
+  const target = s.steps.find((st) => st.position === returnToPosition);
+  if (!target || target.kind !== "NORMAL" || target.status !== "COMPLETED") {
+    throw new DomainError(
+      "INVALID_INPUT",
+      "Elige un proceso ya completado de la ruta original como destino del retrabajo.",
+    );
+  }
+  const source = s.steps.filter((st) => st.kind === "NORMAL" && st.position >= target.position);
+  return {
+    target,
+    newSteps: source.map((st, i) => ({
+      stepId: ctx.newId(),
+      position: firstPosition + i,
+      processId: st.processId,
+      processCode: st.processCode,
+      processName: st.processName,
+      requiresQualitySeal: st.requiresQualitySeal,
+      targetMinutes: st.targetMinutes ?? null,
+    })),
+  };
+}
+
+export function assertReworkable(s: LoadSnapshot) {
+  assertOperable(s);
+  if (s.activeRework) {
+    throw new DomainError(
+      "INVALID_STATE",
+      `La carga ${s.code} ya está en retrabajo; termínalo primero.`,
+    );
+  }
+  if (!["PRODUCTION", "PRE_WAREHOUSE", "WAREHOUSE"].includes(s.inventoryState)) {
+    throw new DomainError("INVALID_STATE", `La carga ${s.code} no está en planta.`);
+  }
+  if (!s.steps.some((st) => st.kind === "NORMAL" && st.status === "COMPLETED")) {
+    throw new DomainError(
+      "INVALID_STATE",
+      `La carga ${s.code} no tiene procesos completados a los cuales regresar.`,
+    );
+  }
+}
+
+/** Scrap of `qty` pieces; reaching 0 leaves the load DEPLETED with quality SCRAP (history kept). */
+function scrapEvents(
+  s: LoadSnapshot,
+  qty: number,
+  rawReason: string,
+  holdId: string | null,
+  ctx: Ctx,
+): LoadEvent[] {
+  const reason = nonBlank(rawReason, "el motivo del scrap");
+  assertPositiveQty(qty, s.quantity, "scrap");
+  const { stepId, location } = locationOf(s);
+  const to = s.quantity - qty;
+  const events: LoadEvent[] = [
+    {
+      type: "SCRAP_RECORDED",
+      payload: {
+        scrapId: ctx.newId(),
+        quantity: qty,
+        from: s.quantity,
+        to,
+        reason,
+        stepId,
+        location,
+        holdId,
+      },
+    },
+  ];
+  if (to === 0) {
+    events.push({
+      type: "LOAD_DEPLETED",
+      payload: { stepId, processCode: currentStep(s)?.processCode ?? null, reason },
+    });
+  }
+  return events;
 }
 
 // ───────────────────────── Command handlers ─────────────────────────
@@ -171,6 +314,7 @@ const handlers: Handlers = {
           type: "PROCESS_COMPLETED",
           payload: { stepId: st.id, processCode: st.processCode },
         });
+        withReworkCompletion(s, st.id, events);
       }
       return events;
     },
@@ -334,13 +478,13 @@ const handlers: Handlers = {
     },
     run: (s) => {
       const st = currentStep(s)!;
-      return [
+      return withReworkCompletion(s, st.id, [
         {
           type: "QUALITY_SEALED",
           payload: { stepId: st.id, processCode: st.processCode, quantity: s.quantity },
         },
         { type: "PROCESS_COMPLETED", payload: { stepId: st.id, processCode: st.processCode } },
-      ];
+      ]);
     },
   },
 
@@ -509,6 +653,191 @@ const handlers: Handlers = {
       ];
     },
   },
+  RECORD_SCRAP: {
+    // A HOLD blocks normal scrap: resolving a HOLD to scrap is its own explicit action.
+    guard: (s) => {
+      assertOperable(s);
+      if (s.quantity < 1)
+        throw new DomainError("INVALID_STATE", `La carga ${s.code} no tiene piezas.`);
+    },
+    run: (s, cmd, _actor, ctx) => scrapEvents(s, cmd.quantity, cmd.reason, null, ctx),
+  },
+
+  RESOLVE_HOLD_TO_SCRAP: {
+    guard: (s) => {
+      assertNotClosed(s);
+      assertNoPendingDiscrepancy(s);
+      if (s.openHolds.length === 0) {
+        throw new DomainError("INVALID_STATE", `La carga ${s.code} no tiene HOLD abierto.`);
+      }
+    },
+    run: (s, cmd, _actor, ctx) => {
+      if (!s.openHolds.some((h) => h.id === cmd.holdId)) {
+        throw new DomainError(
+          "STALE_STATE",
+          "Ese HOLD ya fue liberado o no pertenece a esta carga.",
+        );
+      }
+      const reason = nonBlank(cmd.reason, "el motivo del scrap");
+      return [
+        {
+          type: "HOLD_RELEASED",
+          payload: { holdId: cmd.holdId, comment: reason, resolution: "SCRAP" },
+        },
+        ...scrapEvents(s, cmd.quantity, reason, cmd.holdId, ctx),
+      ];
+    },
+  },
+
+  START_REWORK: {
+    guard: (s) => assertReworkable(s),
+    run: (s, cmd, actor, ctx) => {
+      if (cmd.quantity !== s.quantity) {
+        throw new DomainError(
+          "INVALID_INPUT",
+          "Retrabajo parcial: se debe separar en una carga hija (usa la cantidad parcial).",
+        );
+      }
+      const reason = nonBlank(cmd.reason, "el motivo del retrabajo");
+      const maxPos = Math.max(...s.steps.map((st) => st.position));
+      const { target, newSteps } = planReworkSteps(s, cmd.returnToPosition, maxPos + 1, ctx);
+      const skipped = s.steps.filter((st) => st.status === "PENDING" || st.status === "IN_PROCESS");
+      return [
+        {
+          type: "REWORK_STARTED",
+          payload: {
+            reworkId: ctx.newId(),
+            quantity: s.quantity,
+            reason,
+            returnToPosition: target.position,
+            returnToProcessCode: target.processCode,
+            administrative: actor.role === "ADMIN",
+            skippedStepIds: skipped.map((st) => st.id),
+            newSteps,
+            fromLocation: locationOf(s).location,
+          },
+        },
+      ];
+    },
+  },
+
+  CORRECT_PART_NUMBER: {
+    // Identification fix is allowed even under HOLD: it does not advance the load.
+    guard: (s) => assertNotClosed(s),
+    run: (s, cmd) => {
+      if (cmd.toProductId === s.productId) {
+        throw new DomainError(
+          "INVALID_INPUT",
+          `La carga ya tiene el número de parte ${s.partNumber}.`,
+        );
+      }
+      if (!cmd.toProductActive) {
+        throw new DomainError(
+          "INVALID_INPUT",
+          `El número de parte ${cmd.toPartNumber} está inactivo.`,
+        );
+      }
+      return [
+        {
+          type: "PN_CORRECTED",
+          payload: {
+            from: s.partNumber,
+            to: cmd.toPartNumber,
+            fromProductId: s.productId,
+            toProductId: cmd.toProductId,
+            reason: nonBlank(cmd.reason, "el motivo de la corrección"),
+          },
+        },
+      ];
+    },
+  },
+
+  SHIP_QUANTITY: {
+    guard: (s) => {
+      assertOperable(s);
+      if (s.inventoryState !== "WAREHOUSE") {
+        throw new DomainError(
+          "INVALID_STATE",
+          `La carga ${s.code} no está en almacén; no se puede embarcar.`,
+        );
+      }
+    },
+    run: (s, cmd) => {
+      assertPositiveQty(cmd.quantity, s.quantity, "embarque");
+      return [
+        {
+          type: "SHIPMENT_COMPLETED",
+          payload: {
+            shipmentId: cmd.shipmentId,
+            shipmentNumber: cmd.shipmentNumber,
+            quantity: cmd.quantity,
+            from: s.quantity,
+            to: s.quantity - cmd.quantity,
+          },
+        },
+      ];
+    },
+  },
+
+  RECORD_RETURN_RECEIVED: {
+    // Informative event on the original load, which is usually CLOSED (fully shipped).
+    guard: (s) => {
+      if (s.shipmentState === "NOT_SHIPPED") {
+        throw new DomainError("INVALID_STATE", `La carga ${s.code} nunca se embarcó.`);
+      }
+    },
+    run: (_s, cmd) => [
+      {
+        type: "RETURN_RECEIVED",
+        payload: {
+          returnId: cmd.returnId,
+          returnLoadId: cmd.returnLoadId,
+          returnLoadCode: cmd.returnLoadCode,
+          shipmentNumber: cmd.shipmentNumber,
+          quantity: cmd.quantity,
+          reason: cmd.reason,
+        },
+      },
+    ],
+  },
+
+  DISPOSITION_RETURN: {
+    guard: (s) => {
+      assertNotClosed(s);
+      if (!s.pendingReturn) {
+        throw new DomainError(
+          "INVALID_STATE",
+          `La carga ${s.code} no es una devolución pendiente de disposición.`,
+        );
+      }
+    },
+    run: (s, cmd, _actor, ctx) => {
+      const r = s.pendingReturn!;
+      const note = nonBlank(cmd.note, "la nota de disposición");
+      const head: LoadEvent = {
+        type: "RETURN_DISPOSITIONED",
+        payload: { returnId: r.id, resolution: cmd.resolution, note },
+      };
+      if (cmd.resolution === "RESTOCK") {
+        // BR-26 (provisional): back to the normal gate — pre-warehouse → RCV → warehouse.
+        return [
+          head,
+          {
+            type: "HOLD_RELEASED",
+            payload: { holdId: r.holdId, comment: note, resolution: "RETURN_RESTOCK" },
+          },
+        ];
+      }
+      return [
+        head,
+        {
+          type: "HOLD_RELEASED",
+          payload: { holdId: r.holdId, comment: note, resolution: "SCRAP" },
+        },
+        ...scrapEvents(s, s.quantity, note, r.holdId, ctx),
+      ];
+    },
+  },
 };
 
 /**
@@ -535,7 +864,7 @@ export function handleLoadCommand(
 /** Commands this role could run right now (UI hint only; the server re-checks everything). */
 export function availableCommands(s: LoadSnapshot, actor: Pick<Actor, "role">): LoadCommandType[] {
   return (Object.keys(handlers) as LoadCommandType[]).filter((type) => {
-    if (!can(actor.role, COMMAND_ACTION[type])) return false;
+    if (INTERNAL.has(type) || !can(actor.role, COMMAND_ACTION[type])) return false;
     try {
       handlers[type].guard(s);
       return true;

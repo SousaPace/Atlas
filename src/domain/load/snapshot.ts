@@ -17,6 +17,7 @@ export type Ctx = { now: Date; newId: () => string };
 export type SealSnapshot = { userId: string; quantity: number; at: Date };
 
 export type StepSnapshot = {
+  targetMinutes?: number | null;
   id: string;
   position: number;
   processId: string;
@@ -54,6 +55,7 @@ export type LoadSnapshot = {
   code: string;
   revision: number;
   version: number;
+  productId: string;
   partNumber: string;
   shopOrderNumber: string;
   quantity: number;
@@ -65,7 +67,12 @@ export type LoadSnapshot = {
   steps: StepSnapshot[]; // ordered by position
   openHolds: HoldSnapshot[];
   pendingDiscrepancy: DiscrepancySnapshot | null;
+  /** RCV approved AFTER the latest rework started (a rework invalidates earlier approvals). */
   rcvApproved: boolean;
+  /** Rework in progress on this load: completes when its last step completes. */
+  activeRework: { id: string; lastStepId: string } | null;
+  /** Customer-return load still waiting for Quality's disposition (BR-14). */
+  pendingReturn: { id: string; holdId: string } | null;
 };
 
 export function currentStep(s: LoadSnapshot): StepSnapshot | null {
