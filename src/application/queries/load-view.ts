@@ -165,8 +165,9 @@ export async function getLoadView(
     isPendingReturn: !!s.pendingReturn,
     inRework: !!s.activeRework,
     // Return loads use the original's frozen route as reference (BR-28).
-    reworkTargets: (s.referenceRoute ?? s.steps.filter((st) => st.kind === "NORMAL" && st.status === "COMPLETED"))
-      .map((st) => ({ position: st.position, label: stepLabel(st) })),
+    reworkTargets: (
+      s.referenceRoute ?? s.steps.filter((st) => st.kind === "NORMAL" && st.status === "COMPLETED")
+    ).map((st) => ({ position: st.position, label: stepLabel(st) })),
     canPrintTicket: can(actor.role, "ticket.print") && canPrintTicket(actor.role, s),
     printCount: s.printCount,
     available: availableCommands(s, actor),

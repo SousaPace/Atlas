@@ -182,6 +182,22 @@ El QR y el Code 128 contienen **solo** el Load ID (`LOAD-000001`).
 Formatos de Load ID: `LOAD-000001`, hija de retrabajo `LOAD-000001-R1`, devolución
 `RETURN-LOAD-000001-R1`. El sufijo `-m1` en pantalla es solo la revisión por enlace.
 
+## Inventario físico mensual (Fase 6)
+
+Campañas independientes de los roles globales (ver `docs/DESIGN.md`, BR-15, BR-29, BR-30):
+
+1. **Admin** (`/admin/inventario-fisico`): crea la campaña, mantiene el catálogo de
+   localizaciones (con su alcance esperado), agrega localizaciones y asigna personas con
+   funciones temporales (Contador, Auditor, Validador, Corredor, …).
+2. **Abrir conteo** toma el corte inmutable de ATLAS. Quien tenga asignaciones ve el botón
+   **INVENTARIO FÍSICO** en `/piso`.
+3. **Contador** (`/inventario` → CONTAR): escanea, ve solo identidad (PN), captura piezas. Nunca
+   ve la cantidad del sistema ni diferencias.
+4. **Cerrar conteo** → **Auditor** concilia (sistema vs físico, duplicados, faltantes,
+   sobrantes, no registradas) → **Validador** valida cada localización.
+5. **Cerrar campaña** congela el resultado; el historial de exactitud por localización queda en
+   la lista de campañas. ATLAS no ajusta cantidades por el inventario.
+
 ## Deployment
 
 - Servidor Node 24 + PostgreSQL. `pnpm install && pnpm db:deploy && pnpm build && pnpm start`.

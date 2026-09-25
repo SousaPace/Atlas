@@ -29,13 +29,18 @@ export async function getShipment(db: PrismaClient, id: string) {
     include: {
       items: {
         orderBy: { addedAt: "asc" },
-        include: { load: { select: { quantity: true, inventoryState: true } }, returns: { select: { quantity: true } } },
+        include: {
+          load: { select: { quantity: true, inventoryState: true } },
+          returns: { select: { quantity: true } },
+        },
       },
     },
   });
   if (!s) return null;
   const users = await db.user.findMany({
-    where: { id: { in: [s.createdById, s.shippedById, s.cancelledById].filter((x): x is string => !!x) } },
+    where: {
+      id: { in: [s.createdById, s.shippedById, s.cancelledById].filter((x): x is string => !!x) },
+    },
     select: { id: true, displayName: true },
   });
   const name = (id: string | null) => users.find((u) => u.id === id)?.displayName ?? null;

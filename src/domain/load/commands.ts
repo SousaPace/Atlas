@@ -196,10 +196,17 @@ function assertNotReturnHold(s: LoadSnapshot, holdId: string) {
  * BR-27 print scope. CYCLE_COUNTER and ADMIN: any load. WAREHOUSE: customer-return loads and
  * material under its operation (pre-warehouse / warehouse).
  */
-export function canPrintTicket(role: Actor["role"], s: Pick<LoadSnapshot, "code" | "inventoryState">): boolean {
+export function canPrintTicket(
+  role: Actor["role"],
+  s: Pick<LoadSnapshot, "code" | "inventoryState">,
+): boolean {
   if (role === "ADMIN" || role === "CYCLE_COUNTER") return true;
   if (role === "WAREHOUSE") {
-    return s.code.startsWith("RETURN-") || s.inventoryState === "PRE_WAREHOUSE" || s.inventoryState === "WAREHOUSE";
+    return (
+      s.code.startsWith("RETURN-") ||
+      s.inventoryState === "PRE_WAREHOUSE" ||
+      s.inventoryState === "WAREHOUSE"
+    );
   }
   return false;
 }
@@ -699,7 +706,9 @@ const handlers: Handlers = {
       // BR-27: the history decides PRINT vs REPRINT; a reprint always needs a reason and
       // never creates a new load or Load ID.
       const reprint = s.printCount > 0;
-      const reason = reprint ? nonBlank(cmd.reason, "el motivo de la reimpresión") : optional(cmd.reason);
+      const reason = reprint
+        ? nonBlank(cmd.reason, "el motivo de la reimpresión")
+        : optional(cmd.reason);
       return [
         {
           type: "TICKET_PRINTED",

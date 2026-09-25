@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { requireUser } from "@/app/lib/session";
 import { can } from "@/domain/permissions";
+import { prisma } from "@/infrastructure/db/prisma";
 import { AppHeader } from "@/ui/app-header";
 import { ScanToLoad } from "./scan-to-load";
 
@@ -10,6 +11,11 @@ export const metadata: Metadata = { title: "Piso" };
 export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
   const user = await requireUser();
   const { denied } = await searchParams;
+  // Temporary inventory functions are independent of the global role.
+  const hasInventoryWork =
+    (await prisma.inventoryAssignment.count({
+      where: { userId: user.userId, campaign: { status: { in: ["COUNTING", "RECONCILING"] } } },
+    })) > 0;
   return (
     <>
       <AppHeader user={user} />
@@ -27,6 +33,14 @@ export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
         </p>
         {/* Role modules: one big button each, no menus to hunt through on a phone */}
         <div className="grid gap-2">
+          {hasInventoryWork && (
+            <Link
+              href="/inventario"
+              className="flex h-16 items-center justify-center rounded border-2 border-ok bg-ok-bg text-lg font-black text-ok"
+            >
+              INVENTARIO FÍSICO
+            </Link>
+          )}
           {can(user.role, "load.link") && (
             <Link
               href="/piso/enlace"

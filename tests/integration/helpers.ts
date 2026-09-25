@@ -20,7 +20,8 @@ export async function resetDb(db: PrismaClient) {
   );
   const seqs = await db.$queryRaw<{ sequencename: string }[]>`
     SELECT sequencename FROM pg_sequences WHERE schemaname = 'public'`;
-  for (const q of seqs) await db.$executeRawUnsafe(`ALTER SEQUENCE "${q.sequencename}" RESTART WITH 1`);
+  for (const q of seqs)
+    await db.$executeRawUnsafe(`ALTER SEQUENCE "${q.sequencename}" RESTART WITH 1`);
 }
 
 export type Fixture = {

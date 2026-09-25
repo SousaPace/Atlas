@@ -123,10 +123,22 @@ enum ReworkStatus {
   CANCELLED
 }
 
-enum BlindCountStatus {
-  OPEN
-  CLOSED
-  RECONCILED
+/// Monthly physical inventory campaign (Phase 6). Forward-only lifecycle, driven by ADMIN.
+enum InventoryCampaignStatus {
+  DRAFT // setup: locations and assignments
+  COUNTING // blind counting open; system cut-off snapshot taken on entry
+  RECONCILING // counting closed; auditors review, validators validate
+  CLOSED // historical, immutable
+}
+
+/// Temporary function inside ONE campaign location. Not a global role.
+enum InventoryFunction {
+  COUNTER
+  AUDITOR
+  VALIDATOR
+  RUNNER
+  TAG_COLLECTOR
+  COORDINATOR
 }
 
 enum TargetPeriod {
@@ -147,7 +159,8 @@ model User {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  sessions Session[]
+  sessions             Session[]
+  inventoryAssignments InventoryAssignment[]
 
   @@map("app_user")
 }
@@ -247,17 +260,21 @@ model ShopOrder {
   @@map("shop_order")
 }
 
-model InventorySection {
-  id             String   @id @default(uuid()) @db.Uuid
-  code           String   @unique
-  name           String
-  referenceImage String?  @map("reference_image")
-  active         Boolean  @default(true)
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+/// Physical location master (e.g. "AD20 ALMACÉN FG"). The optional scope says which ATLAS
+/// material is EXPECTED here, so reconciliation can flag loads counted in another location.
+model InventoryLocation {
+  id              String           @id @default(uuid()) @db.Uuid
+  code            String           @unique
+  name            String
+  referenceImage  String?          @map("reference_image")
+  processCodes    String[]         @default([]) @map("process_codes")
+  inventoryStates InventoryState[] @default([]) @map("inventory_states")
+  active          Boolean          @default(true)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  sessions BlindCountSession[]
+  campaigns InventoryCampaignLocation[]
 
-  @@map("inventory_section")
+  @@map("inventory_location")
 }
 
 model ProductionTarget {
@@ -307,21 +324,22 @@ model Load {
   routeVersion ProductRouteVersion @relation(fields: [routeVersionId], references: [id])
   currentStep  LoadRouteStep?      @relation("CurrentStep", fields: [currentStepId], references: [id])
 
-  steps          LoadRouteStep[]       @relation("LoadSteps")
-  events         LoadEvent[]
-  seals          Seal[]
-  holds          Hold[]
-  discrepancies  QuantityDiscrepancy[]
-  rcvReviews     RcvReview[]
-  reworks        Rework[]              @relation("ReworkLoad")
-  reworkChildren Rework[]              @relation("ReworkParent")
-  scraps         ScrapRecord[]
-  parentLinks    LoadLineage[]         @relation("LineageChild")
-  childLinks     LoadLineage[]         @relation("LineageParent")
-  shipmentItems  ShipmentItem[]
-  returnsOf      CustomerReturn[]      @relation("ReturnOriginal")
-  returnedAs     CustomerReturn?       @relation("ReturnResulting")
-  countEntries   BlindCountEntry[]
+  steps              LoadRouteStep[]         @relation("LoadSteps")
+  events             LoadEvent[]
+  seals              Seal[]
+  holds              Hold[]
+  discrepancies      QuantityDiscrepancy[]
+  rcvReviews         RcvReview[]
+  reworks            Rework[]                @relation("ReworkLoad")
+  reworkChildren     Rework[]                @relation("ReworkParent")
+  scraps             ScrapRecord[]
+  parentLinks        LoadLineage[]           @relation("LineageChild")
+  childLinks         LoadLineage[]           @relation("LineageParent")
+  shipmentItems      ShipmentItem[]
+  returnsOf          CustomerReturn[]        @relation("ReturnOriginal")
+  returnedAs         CustomerReturn?         @relation("ReturnResulting")
+  inventoryCounts    InventoryCount[]
+  inventorySnapshots InventorySnapshotLine[]
 
   @@index([productId])
   @@index([shopOrderId])
@@ -582,37 +600,135 @@ model CustomerReturn {
 
 // ───────────────────────── Blind inventory ─────────────────────────
 
-model BlindCountSession {
-  id         String           @id @default(uuid()) @db.Uuid
-  sectionId  String           @map("section_id") @db.Uuid
-  status     BlindCountStatus @default(OPEN)
-  openedById String           @map("opened_by_id") @db.Uuid
-  openedAt   DateTime         @default(now()) @map("opened_at") @db.Timestamptz(6)
-  closedById String?          @map("closed_by_id") @db.Uuid
-  closedAt   DateTime?        @map("closed_at") @db.Timestamptz(6)
+model InventoryCampaign {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  name                String
+  notes               String?
+  status              InventoryCampaignStatus @default(DRAFT)
+  createdById         String                  @map("created_by_id") @db.Uuid
+  createdAt           DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  countingStartedById String?                 @map("counting_started_by_id") @db.Uuid
+  countingStartedAt   DateTime?               @map("counting_started_at") @db.Timestamptz(6)
+  countingClosedById  String?                 @map("counting_closed_by_id") @db.Uuid
+  countingClosedAt    DateTime?               @map("counting_closed_at") @db.Timestamptz(6)
+  closedById          String?                 @map("closed_by_id") @db.Uuid
+  closedAt            DateTime?               @map("closed_at") @db.Timestamptz(6)
+  /// Frozen result metrics written at CLOSED (accuracy per location, totals).
+  summary             Json?
 
-  section InventorySection  @relation(fields: [sectionId], references: [id])
-  entries BlindCountEntry[]
+  locations   InventoryCampaignLocation[]
+  assignments InventoryAssignment[]
+  counts      InventoryCount[]
+  snapshot    InventorySnapshotLine[]
+  resolutions InventoryResolution[]
 
-  @@map("blind_count_session")
+  @@map("inventory_campaign")
 }
 
-model BlindCountEntry {
-  id                String   @id @default(uuid()) @db.Uuid
-  sessionId         String   @map("session_id") @db.Uuid
-  loadId            String?  @map("load_id") @db.Uuid
-  scannedCode       String   @map("scanned_code")
-  countedQty        Int      @map("counted_qty")
-  /// Captured server-side at count time. NEVER returned to the counting operator.
-  systemQtySnapshot Int?     @map("system_qty_snapshot")
-  countedById       String   @map("counted_by_id") @db.Uuid
-  countedAt         DateTime @default(now()) @map("counted_at") @db.Timestamptz(6)
+model InventoryCampaignLocation {
+  id             String    @id @default(uuid()) @db.Uuid
+  campaignId     String    @map("campaign_id") @db.Uuid
+  locationId     String    @map("location_id") @db.Uuid
+  validatedById  String?   @map("validated_by_id") @db.Uuid
+  validatedAt    DateTime? @map("validated_at") @db.Timestamptz(6)
+  validationNote String?   @map("validation_note")
 
-  session BlindCountSession @relation(fields: [sessionId], references: [id])
-  load    Load?             @relation(fields: [loadId], references: [id])
+  campaign    InventoryCampaign     @relation(fields: [campaignId], references: [id])
+  location    InventoryLocation     @relation(fields: [locationId], references: [id])
+  assignments InventoryAssignment[]
+  counts      InventoryCount[]
+  resolutions InventoryResolution[]
 
-  @@unique([sessionId, scannedCode])
-  @@map("blind_count_entry")
+  @@unique([campaignId, locationId])
+  @@map("inventory_campaign_location")
+}
+
+/// Temporary assignment of a user to a function in a campaign location (several per function allowed).
+model InventoryAssignment {
+  id                 String            @id @default(uuid()) @db.Uuid
+  campaignId         String            @map("campaign_id") @db.Uuid
+  campaignLocationId String            @map("campaign_location_id") @db.Uuid
+  userId             String            @map("user_id") @db.Uuid
+  function           InventoryFunction
+  assignedById       String            @map("assigned_by_id") @db.Uuid
+  assignedAt         DateTime          @default(now()) @map("assigned_at") @db.Timestamptz(6)
+
+  campaign         InventoryCampaign         @relation(fields: [campaignId], references: [id])
+  campaignLocation InventoryCampaignLocation @relation(fields: [campaignLocationId], references: [id])
+  user             User                      @relation(fields: [userId], references: [id])
+
+  @@unique([campaignLocationId, userId, function])
+  @@index([userId])
+  @@map("inventory_assignment")
+}
+
+/// ATLAS system quantities frozen when counting starts (cut-off). Append-only.
+model InventorySnapshotLine {
+  id             String         @id @default(uuid()) @db.Uuid
+  campaignId     String         @map("campaign_id") @db.Uuid
+  loadId         String         @map("load_id") @db.Uuid
+  loadCode       String         @map("load_code")
+  partNumber     String         @map("part_number")
+  quantity       Int
+  loadVersion    Int            @map("load_version")
+  processCode    String?        @map("process_code")
+  inventoryState InventoryState @map("inventory_state")
+  unitPrice      Decimal        @map("unit_price") @db.Decimal(14, 4)
+  takenAt        DateTime       @map("taken_at") @db.Timestamptz(6)
+
+  campaign InventoryCampaign @relation(fields: [campaignId], references: [id])
+  load     Load              @relation(fields: [loadId], references: [id])
+
+  @@unique([campaignId, loadId])
+  @@map("inventory_snapshot_line")
+}
+
+/// One blind capture. Never edited or deleted; a counter may VOID their own capture (with reason)
+/// while counting is open. systemQtyAtCount is stored for audit but NEVER sent to the counter.
+model InventoryCount {
+  id                 String    @id @default(uuid()) @db.Uuid
+  campaignId         String    @map("campaign_id") @db.Uuid
+  campaignLocationId String    @map("campaign_location_id") @db.Uuid
+  loadId             String?   @map("load_id") @db.Uuid // null = unregistered / unreadable
+  scannedCode        String    @map("scanned_code")
+  partNumberNote     String?   @map("part_number_note")
+  notes              String?
+  countedQty         Int       @map("counted_qty")
+  systemQtyAtCount   Int?      @map("system_qty_at_count")
+  loadVersionAtCount Int?      @map("load_version_at_count")
+  countedById        String    @map("counted_by_id") @db.Uuid
+  countedAt          DateTime  @default(now()) @map("counted_at") @db.Timestamptz(6)
+  voidedById         String?   @map("voided_by_id") @db.Uuid
+  voidedAt           DateTime? @map("voided_at") @db.Timestamptz(6)
+  voidReason         String?   @map("void_reason")
+
+  campaign         InventoryCampaign         @relation(fields: [campaignId], references: [id])
+  campaignLocation InventoryCampaignLocation @relation(fields: [campaignLocationId], references: [id])
+  load             Load?                     @relation(fields: [loadId], references: [id])
+
+  @@index([campaignId, loadId])
+  @@index([campaignLocationId])
+  @@map("inventory_count")
+}
+
+/// Auditor decision for one reconciliation line (a load, or an unregistered capture).
+/// Append-only: the latest decision for a line wins; earlier ones stay as history.
+model InventoryResolution {
+  id                 String   @id @default(uuid()) @db.Uuid
+  campaignId         String   @map("campaign_id") @db.Uuid
+  campaignLocationId String   @map("campaign_location_id") @db.Uuid
+  lineKey            String   @map("line_key") // "load:<id>" or "count:<id>"
+  validCountId       String?  @map("valid_count_id") @db.Uuid
+  physicalQty        Int      @map("physical_qty")
+  note               String
+  resolvedById       String   @map("resolved_by_id") @db.Uuid
+  resolvedAt         DateTime @default(now()) @map("resolved_at") @db.Timestamptz(6)
+
+  campaign         InventoryCampaign         @relation(fields: [campaignId], references: [id])
+  campaignLocation InventoryCampaignLocation @relation(fields: [campaignLocationId], references: [id])
+
+  @@index([campaignId, lineKey])
+  @@map("inventory_resolution")
 }
 
 // ───────────────────────── History, audit, idempotency ─────────────────────────

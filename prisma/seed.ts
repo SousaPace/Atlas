@@ -93,12 +93,14 @@ async function main() {
     await publishProductRoute(deps, admin, { clientActionId: randomUUID(), partNumber, processCodes: route });
   }
 
-  await db.inventorySection.createMany({
+  // Physical inventory locations (MOCK scopes: which ATLAS material is expected in each).
+  await db.inventoryLocation.createMany({
     data: [
-      { code: "A1", name: "Pasillo A · Rack 1" },
-      { code: "A2", name: "Pasillo A · Rack 2" },
-      { code: "PA", name: "Pre-almacén" },
-      { code: "EMB", name: "Andén de embarque" },
+      { code: "DC01", name: "INYECTADO", processCodes: ["100"] },
+      { code: "AD13", name: "ACABADO Y GRANALLA", processCodes: ["150", "200"] },
+      { code: "AD32", name: "MAQUINADO", processCodes: ["300", "400"] },
+      { code: "AD29", name: "ALMACÉN MAQUINADO", processCodes: ["500", "600", "700", "900"] },
+      { code: "AD20", name: "ALMACÉN FG", inventoryStates: ["PRE_WAREHOUSE", "WAREHOUSE"] },
     ],
   });
 
@@ -235,6 +237,25 @@ async function main() {
   // Two fresh boxes of the same PN at 100, ready to be linked on the floor.
   await create("AL-9902-E", "SO-240111", 60);
   await create("AL-9902-E", "SO-240111", 45);
+
+  // Demo monthly inventory campaign in preparation. Functions are temporary per location and
+  // independent of the global role (e.g. a forklift driver counts, Quality audits).
+  const campaign = await db.inventoryCampaign.create({
+    data: { name: "Inventario Septiembre 2026", createdById: admin.userId, notes: "Demo (MOCK)" },
+  });
+  const plan: [string, Actor, Actor, Actor][] = [
+    ["DC01", fork, qa, rcv],
+    ["AD20", wh, qa, rcv],
+  ];
+  for (const [code, counter, auditor, validator] of plan) {
+    const loc = await db.inventoryLocation.findUniqueOrThrow({ where: { code } });
+    const cl = await db.inventoryCampaignLocation.create({ data: { campaignId: campaign.id, locationId: loc.id } });
+    for (const [who, fn] of [[counter, "COUNTER"], [auditor, "AUDITOR"], [validator, "VALIDATOR"]] as const) {
+      await db.inventoryAssignment.create({
+        data: { campaignId: campaign.id, campaignLocationId: cl.id, userId: who.userId, function: fn, assignedById: admin.userId },
+      });
+    }
+  }
 
   const summary = await db.load.findMany({
     orderBy: { code: "asc" },

@@ -229,7 +229,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | 3 ✅ | Admin: dashboard, buscador global, inventario, ficha de carga, timeline | consultas con tests de integración + e2e laptop/tablet |
 | 4 ✅ | Piso: login por turno, scanner (HID con/sin Enter, cámara), acciones por rol | adelantado en Fase 2; e2e en viewport móvil |
 | 5 ✅ | Enlace, hold, retrabajo, scrap, embarques, devoluciones, corrección de PN | dominio + integración + e2e (teléfono y laptop) |
-| 6 | Inventario ciego | |
+| 6 ✅ | Inventario físico por campañas (conteo ciego, conciliación, validación, historial) | dominio + integración + e2e |
 | 7 | Estadísticas | |
 | 8 | Configuración (productos, rutas versionadas, procesos, precios, metas, usuarios, parámetros) | |
 | 9 | Hardening | |
@@ -266,16 +266,19 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-26 | **Devolución que vuelve a inventario pasa por RCV:** devolución → carga de devolución (HOLD) → disposición de Calidad → pre-almacén → **RCV** → almacén. Nunca aparece como inventario disponible antes. Si RCV rechaza: HOLD (BR-12). Vínculos conservados: carga original, embarque, ShipmentItem, cantidad, motivo, disposición. El HOLD automático de la devolución **solo** se resuelve con la disposición (no con "liberar HOLD" ni "HOLD a scrap"). |
 | BR-27 | **Impresión:** crear carga ≠ imprimir. Permisos: **Cycle Counter** (cualquier carga), **Warehouse** (devoluciones y material en pre-almacén/almacén), **Admin** (cualquiera). Quality/Forklift/RCV no imprimen. El servidor decide PRINT vs **REPRINT** (según historial); la reimpresión exige **motivo**, nunca crea otra carga ni otro Load ID. Auditoría `TICKET_PRINT` / `TICKET_REPRINT` con Load ID, usuario, timestamp y motivo. |
 | BR-28 | **Un retrabajo abierto a la vez** por carga, y **nunca con HOLD abierto** (total o parcial). Primero se resuelve la situación actual. Una **devolución** puede ir a retrabajo por disposición (`REWORK`), **como la carga de devolución**, usando la ruta congelada de la carga original como referencia; la original nunca se reabre. (Interpretación: el retrabajo de una carga hija es de la hija; el padre puede separar otra hija si él mismo no tiene retrabajo ni HOLD abiertos.) |
+| BR-15 | **Inventario físico = verificación, no ajuste.** Una diferencia (sistema 500, físico 487 → −13) se registra y concilia; ATLAS **nunca** modifica cantidades por el inventario. Cualquier corrección posterior se hace con los flujos operativos auditados. El resultado de cada campaña se conserva para medir precisión y detectar localizaciones con discrepancias recurrentes. |
+| BR-29 | **Inventario mensual por campañas**, independiente de los roles globales. ADMIN crea la campaña, agrega localizaciones (catálogo con alcance esperado: procesos y/o etapas) y asigna personas por localización con **funciones temporales**: CONTADOR, AUDITOR, VALIDADOR, CORREDOR, recolección de marbetes, coordinación (varias personas por función). Ciclo: Preparación → Conteo (se toma el **corte** de ATLAS) → Conciliación → Cerrada. **CONTADOR** captura a ciegas (nunca ve sistema ni diferencia). **AUDITOR** concilia línea por línea; **VALIDADOR** valida la localización (todas las líneas con diferencia/alerta conciliadas); **ADMIN** supervisa todo. Quien fue contador de una localización (asignado o con capturas) no audita ni valida esa localización. Capturas inmutables (solo anulación propia con motivo mientras el conteo está abierto). |
+| BR-30 | **Duplicados:** se conservan todas las capturas, no se bloquean ni reemplazan, y **no se suman**. Misma localización → "posible doble conteo"; distinta → "posible error de ubicación". El Auditor elige la captura válida o la cantidad verificada. También se marcan: fuera de su localización, cambió durante el conteo, creada después del corte, inactiva en ATLAS, código desconocido, no contada (faltante). |
 | BR-16 | Almacén es una etapa posterior a la ruta (pre-almacén → RCV → almacén), no un paso de la ruta. RCV aplica a toda carga antes de almacén (requisito del documento maestro). |
 
 ### 8.2 BUSINESS RULE REQUIRED (pendientes)
 
 | ID | Situación | Comportamiento provisional (sin inventar regla) |
 | -- | --------- | ------------------------------------------------ |
+| BR-31 | **Canal lateral del conteo ciego:** un Contador con rol global (p. ej. Calidad o Cycle Counter) puede abrir la ficha de piso de una carga y ver su cantidad mientras la campaña está en conteo. ¿Se oculta la cantidad en todas las pantallas para quien es Contador durante el conteo, o basta con la disciplina operativa (normalmente la operación se detiene durante el inventario)? | Hoy la pantalla de conteo no revela cantidades; las fichas de piso sí (sin cambios). |
 | BR-19 | ¿Se requiere alguna validación adicional para entrar a almacén cuando la ruta no incluye 900? | Sólo aplica lo general: ruta completa + pre-almacén + RCV. |
 | BR-06c | ¿Qué acciones siguen permitidas con HOLD abierto (scrap, retrabajo)? | Bloquea todo excepto consultar, liberar y colocar otro HOLD. |
 | BR-09 | ¿Alguien marca "inicio de proceso" o el tiempo se mide desde la llegada al paso? | Se registra llegada (movimiento) y completado (sello). No hay acción "iniciar". |
-| BR-15 | Inventario ciego con diferencia: ¿ajuste automático o manual autorizado? | Nunca automático (Fase 6). |
 | BR-21 | ¿ADMIN puede dar sellos CC/Quality o crear cargas? | No (sólo los roles nombrados). |
 
 ## 9. Deuda técnica conocida

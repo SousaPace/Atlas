@@ -193,7 +193,11 @@ export type LoadEventPayloads = {
     partNumber: string;
     shopOrderNumber: string;
   };
-  RETURN_DISPOSITIONED: { returnId: string; resolution: "RESTOCK" | "SCRAP" | "REWORK"; note: string };
+  RETURN_DISPOSITIONED: {
+    returnId: string;
+    resolution: "RESTOCK" | "SCRAP" | "REWORK";
+    note: string;
+  };
   /** BR-23: quantity reached 0. Terminal. */
   LOAD_DEPLETED: { stepId: string | null; processCode: string | null; reason: string };
   WAREHOUSE_ENTERED: { from: "Pre-almacén"; to: "Almacén" };

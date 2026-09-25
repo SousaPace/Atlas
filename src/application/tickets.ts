@@ -16,7 +16,12 @@ import type { Deps } from "./deps";
 export type TicketInfo = TicketData & { version: number; alreadyPrinted: boolean };
 
 /** Data printed on the ticket. "Impreso por" is whoever prints it now. */
-export async function getTicketInfo(db: PrismaClient, rawCode: string, actor: Actor, now = new Date()) {
+export async function getTicketInfo(
+  db: PrismaClient,
+  rawCode: string,
+  actor: Actor,
+  now = new Date(),
+) {
   assertCan(actor.role, "ticket.print");
   const code = parseScannedCode(rawCode);
   if (!code) return null;

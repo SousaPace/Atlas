@@ -17,6 +17,9 @@ export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
           <Link href="/admin/inventario" className={link}>
             Inventario
           </Link>
+          <Link href="/admin/inventario-fisico" className={link}>
+            Inventario físico
+          </Link>
           <span className={`${link} cursor-not-allowed text-ink-3`} title="Fase 7">
             Estadísticas
           </span>
