@@ -16,7 +16,9 @@ export default async function NewTicketPage() {
       description: true,
       routeVersions: {
         where: { isCurrent: true },
-        select: { steps: { orderBy: { sequence: "asc" }, select: { process: { select: { code: true } } } } },
+        select: {
+          steps: { orderBy: { sequence: "asc" }, select: { process: { select: { code: true } } } },
+        },
       },
     },
   });
@@ -26,8 +28,8 @@ export default async function NewTicketPage() {
       <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 p-4">
         <h1 className="text-2xl font-black">Crear ticket</h1>
         <p className="text-sm text-ink-2">
-          Crea una carga nueva con la ruta vigente del número de parte y genera su ticket. La ruta queda congelada
-          para esta carga.
+          Crea una carga nueva con la ruta vigente del número de parte y genera su ticket. La ruta
+          queda congelada para esta carga.
         </p>
         <CreateTicketForm
           products={products.map((p) => ({

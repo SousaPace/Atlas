@@ -8,7 +8,7 @@ export async function login(page: Page, username: string) {
   await page.fill('input[name="username"]', username);
   await page.fill('input[name="password"]', PASSWORD);
   await page.click("button:has-text('Entrar')");
-  await page.waitForURL(/\/piso/);
+  await page.waitForURL(/\/(piso|admin)/);
 }
 
 /** Separate browser context per operator (different devices on the floor). */

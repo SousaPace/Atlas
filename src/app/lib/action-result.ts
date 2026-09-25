@@ -2,7 +2,10 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { isDomainError, type DomainErrorCode } from "@/domain/errors";
 
-export type ActionError = { code: DomainErrorCode | "UNAUTHENTICATED" | "INTERNAL"; message: string };
+export type ActionError = {
+  code: DomainErrorCode | "UNAUTHENTICATED" | "INTERNAL";
+  message: string;
+};
 export type ActionResult<T> = { ok: true; data: T } | { ok: false; error: ActionError };
 
 /**
@@ -33,5 +36,8 @@ export async function runAction<T>(name: string, fn: () => Promise<T>): Promise<
 
 export const UNAUTHENTICATED: ActionResult<never> = {
   ok: false,
-  error: { code: "UNAUTHENTICATED", message: "Tu sesión terminó (cambio de turno). Inicia sesión de nuevo." },
+  error: {
+    code: "UNAUTHENTICATED",
+    message: "Tu sesión terminó (cambio de turno). Inicia sesión de nuevo.",
+  },
 };

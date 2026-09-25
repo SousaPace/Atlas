@@ -14,10 +14,14 @@ export async function createLoadAction(request: unknown): Promise<ActionResult<C
   return runAction("createLoad", () => createLoadUseCase({ db: prisma }, toActor(user), request));
 }
 
-export async function browserPrintAction(request: unknown): Promise<ActionResult<LoadCommandResult>> {
+export async function browserPrintAction(
+  request: unknown,
+): Promise<ActionResult<LoadCommandResult>> {
   const user = await getSessionUser();
   if (!user) return UNAUTHENTICATED;
-  return runAction("browserPrint", () => recordBrowserPrint({ db: prisma }, toActor(user), request));
+  return runAction("browserPrint", () =>
+    recordBrowserPrint({ db: prisma }, toActor(user), request),
+  );
 }
 
 export async function zebraPrintAction(request: unknown): Promise<ActionResult<LoadCommandResult>> {

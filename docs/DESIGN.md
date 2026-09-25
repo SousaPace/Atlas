@@ -224,10 +224,10 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | Fase | Contenido | Criterio de "terminado" |
 | ---- | --------- | ----------------------- |
 | 0 | Bootstrap: Next, Prisma, PG, Vitest, lint, README | ✅ app levanta, health `db: up`, lint/typecheck/tests verdes |
-| 1 | Schema + migraciones + triggers; dominio (estados, eventos, permisos, rutas congeladas, sellos, guards); executor con idempotencia y locking | tests de dominio + integración (duplicado, concurrencia, ruta congelada) |
-| 2 | Flujo principal: crear carga → ticket → escanear → sellos → mover → … → RCV → almacén | flujo completo probado end-to-end contra BD |
-| 3 | Admin: dashboard, buscador global, inventario, ficha de carga, timeline | |
-| 4 | Piso: login persistente, scanner (HID con/sin Enter, cámara), acciones por rol | probado en viewport móvil |
+| 1 ✅ | Schema + migraciones + triggers; dominio (estados, eventos, permisos, rutas congeladas, sellos, guards); executor con idempotencia y locking | tests de dominio + integración (duplicado, concurrencia, ruta congelada) |
+| 2 ✅ | Flujo principal: crear carga → ticket → escanear → sellos → mover → … → RCV → almacén | flujo completo probado end-to-end contra BD |
+| 3 ✅ | Admin: dashboard, buscador global, inventario, ficha de carga, timeline | consultas con tests de integración + e2e laptop/tablet |
+| 4 ✅ | Piso: login por turno, scanner (HID con/sin Enter, cámara), acciones por rol | adelantado en Fase 2; e2e en viewport móvil |
 | 5 | Enlace, hold, retrabajo, scrap, embarques, devoluciones | |
 | 6 | Inventario ciego | |
 | 7 | Estadísticas | |

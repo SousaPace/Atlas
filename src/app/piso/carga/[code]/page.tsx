@@ -6,12 +6,15 @@ import { parseScannedCode } from "@/domain/ids";
 import { prisma } from "@/infrastructure/db/prisma";
 import { AppHeader } from "@/ui/app-header";
 import { formatDateTime, formatQty } from "@/ui/format";
+import { IconBlock, IconStop } from "@/ui/icons";
 import { requirementText } from "@/ui/requirement-text";
 import { StatusBadge } from "@/ui/status-badge";
 import { ScanToLoad } from "../../scan-to-load";
-import { LoadActions } from "./load-actions";
+import { LoadActions } from "@/ui/load-actions";
 
-export async function generateMetadata({ params }: PageProps<"/piso/carga/[code]">): Promise<Metadata> {
+export async function generateMetadata({
+  params,
+}: PageProps<"/piso/carga/[code]">): Promise<Metadata> {
   const { code } = await params;
   return { title: parseScannedCode(code) ?? "Carga" };
 }
@@ -33,7 +36,10 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
       <>
         <AppHeader user={user} />
         <main className="mx-auto flex w-full max-w-xl flex-col gap-4 p-4">
-          <p role="alert" className="rounded border-2 border-hold bg-hold-bg p-4 text-lg font-bold text-hold">
+          <p
+            role="alert"
+            className="rounded border-2 border-hold bg-hold-bg p-4 text-lg font-bold text-hold"
+          >
             No existe la carga “{decodeURIComponent(code)}”. Revisa el ticket y escanea de nuevo.
           </p>
           <ScanToLoad label="Escanear otra carga" />
@@ -58,7 +64,9 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
             <dt className="text-ink-3">SO</dt>
             <dd className="font-bold">{view.shopOrderNumber}</dd>
             <dt className="text-ink-3">Proceso</dt>
-            <dd className="font-bold">{view.currentStep?.label ?? locationLabel(view.inventoryState)}</dd>
+            <dd className="font-bold">
+              {view.currentStep?.label ?? locationLabel(view.inventoryState)}
+            </dd>
           </dl>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-5xl font-black">{formatQty(view.quantity)}</span>
@@ -68,7 +76,9 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
 
         {view.openHolds.map((h) => (
           <section key={h.id} className="rounded border-2 border-hold bg-hold-bg p-3 text-hold">
-            <p className="text-lg font-black">⛔ HOLD: {h.reason}</p>
+            <p className="flex items-center gap-2 text-lg font-black">
+              <IconStop /> HOLD: {h.reason}
+            </p>
             {h.comment && <p className="font-semibold">{h.comment}</p>}
             <p className="text-sm">
               {h.location} · {h.by} · {formatDateTime(h.at)}
@@ -79,13 +89,14 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
         {view.pendingDiscrepancy && (
           <section className="rounded border-2 border-hold bg-hold-bg p-3 text-hold">
             <p className="text-lg font-black">
-              ■ BLOQUEADA: aumento pendiente {view.pendingDiscrepancy.previousQty} →{" "}
+              <IconBlock className="mr-1 align-[-0.1em]" />
+              BLOQUEADA: aumento pendiente {view.pendingDiscrepancy.previousQty} →{" "}
               {view.pendingDiscrepancy.proposedQty}
             </p>
             <p className="font-semibold">Motivo: {view.pendingDiscrepancy.reason}</p>
             <p className="text-sm">
-              Solicitado por {view.pendingDiscrepancy.by} · {formatDateTime(view.pendingDiscrepancy.at)} · Espera
-              aprobación de Admin
+              Solicitado por {view.pendingDiscrepancy.by} ·{" "}
+              {formatDateTime(view.pendingDiscrepancy.at)} · Espera aprobación de Admin
             </p>
           </section>
         )}
@@ -97,7 +108,9 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
         <LoadActions view={view} />
 
         <details className="rounded border border-line bg-panel p-3">
-          <summary className="cursor-pointer font-bold">Ruta ({view.steps.length} procesos)</summary>
+          <summary className="cursor-pointer font-bold">
+            Ruta ({view.steps.length} procesos)
+          </summary>
           <ol className="mt-2 flex flex-col gap-1">
             {view.steps.map((s) => {
               const st = STEP_STATUS[s.status];
@@ -105,10 +118,17 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
                 <li key={s.position} className={`flex flex-wrap items-baseline gap-x-2 ${st.cls}`}>
                   <span aria-label={st.label}>{st.icon}</span>
                   <span>{s.label}</span>
-                  {s.kind === "REWORK" && <span className="text-xs font-bold text-warn">RETRABAJO</span>}
+                  {s.kind === "REWORK" && (
+                    <span className="text-xs font-bold text-warn">RETRABAJO</span>
+                  )}
                   <span className="text-xs text-ink-3">
-                    {s.cycle ? `CC: ${s.cycle.by} (${s.cycle.quantity})` : s.status === "PENDING" ? "" : "CC pendiente"}
-                    {s.requiresQualitySeal && (s.quality ? ` · Calidad: ${s.quality.by}` : " · Calidad pendiente")}
+                    {s.cycle
+                      ? `CC: ${s.cycle.by} (${s.cycle.quantity})`
+                      : s.status === "PENDING"
+                        ? ""
+                        : "CC pendiente"}
+                    {s.requiresQualitySeal &&
+                      (s.quality ? ` · Calidad: ${s.quality.by}` : " · Calidad pendiente")}
                   </span>
                 </li>
               );
@@ -128,5 +148,12 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
 }
 
 function locationLabel(inv: string): string {
-  return { PRE_WAREHOUSE: "Pre-almacén", WAREHOUSE: "Almacén", OUT: "Fuera de planta", PRODUCTION: "Producción" }[inv] ?? inv;
+  return (
+    {
+      PRE_WAREHOUSE: "Pre-almacén",
+      WAREHOUSE: "Almacén",
+      OUT: "Fuera de planta",
+      PRODUCTION: "Producción",
+    }[inv] ?? inv
+  );
 }

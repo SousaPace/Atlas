@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { parseScannedCode } from "@/domain/ids";
+import { IconCamera } from "./icons";
 
 /**
  * Accepts load codes from:
@@ -23,7 +24,13 @@ type Props = {
   disabled?: boolean;
 };
 
-export function ScanInput({ onScan, label = "Escanear carga", hideLabel, autoFocus = true, disabled }: Props) {
+export function ScanInput({
+  onScan,
+  label = "Escanear carga",
+  hideLabel,
+  autoFocus = true,
+  disabled,
+}: Props) {
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [camera, setCamera] = useState(false);
@@ -99,11 +106,15 @@ export function ScanInput({ onScan, label = "Escanear carga", hideLabel, autoFoc
           onClick={() => setCamera(true)}
           className="h-12 rounded border-2 border-brand font-bold text-brand"
         >
-          📷 Usar cámara
+          <IconCamera className="mr-2 align-[-0.1em]" />
+          Usar cámara
         </button>
       )}
       {error && (
-        <p role="alert" className="rounded border-2 border-hold bg-hold-bg p-2 font-semibold text-hold">
+        <p
+          role="alert"
+          className="rounded border-2 border-hold bg-hold-bg p-2 font-semibold text-hold"
+        >
           {error}
         </p>
       )}
@@ -127,12 +138,22 @@ function useCameraSupport() {
   const [ok, setOk] = useState(false);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- browser-only capability check
-    setOk("BarcodeDetector" in window && !!navigator.mediaDevices?.getUserMedia && window.isSecureContext);
+    setOk(
+      "BarcodeDetector" in window &&
+        !!navigator.mediaDevices?.getUserMedia &&
+        window.isSecureContext,
+    );
   }, []);
   return ok;
 }
 
-function CameraScanner({ onDetect, onClose }: { onDetect: (v: string) => void; onClose: () => void }) {
+function CameraScanner({
+  onDetect,
+  onClose,
+}: {
+  onDetect: (v: string) => void;
+  onClose: () => void;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
 

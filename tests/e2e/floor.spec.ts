@@ -94,14 +94,14 @@ test("HOLD by Cycle Counter blocks; only Quality/Admin can release", async ({ pa
   await scan(page, "LOAD-000010");
   await act(page, "PONER EN HOLD", { "Motivo del HOLD": "Rebaba excesiva" });
   await expectRegistered(page);
-  await expect(page.getByText("⛔ HOLD: Rebaba excesiva")).toBeVisible();
+  await expect(page.getByText("HOLD: Rebaba excesiva")).toBeVisible();
   await expect(page.getByRole("button", { name: /LIBERAR/ })).toHaveCount(0);
 
   const qa = await operator(browser, "calidad1", test.info().project.use);
   await scan(qa, "LOAD-000010");
   await act(qa, "LIBERAR HOLD: Rebaba excesiva", { Comentario: "Revisado con muestra" });
   await expectRegistered(qa);
-  await expect(qa.getByText("⛔ HOLD")).toHaveCount(0);
+  await expect(qa.getByText(/^HOLD:/)).toHaveCount(0);
 });
 
 test("CC takes a load to zero: it becomes VACÍA and stays in the system", async ({ page }) => {
@@ -125,7 +125,7 @@ test("RCV rejects with reason → HOLD; warehouse cannot enter", async ({ page, 
   await scan(page, "LOAD-000003");
   await act(page, "RECHAZAR EN RCV", { "Motivo del rechazo": "Caja rota" });
   await expectRegistered(page);
-  await expect(page.getByText("⛔ HOLD: Rechazo RCV: Caja rota")).toBeVisible();
+  await expect(page.getByText("HOLD: Rechazo RCV: Caja rota")).toBeVisible();
   const wh = await operator(browser, "almacen1", test.info().project.use);
   await scan(wh, "LOAD-000003");
   await expect(wh.getByRole("button", { name: /ALMACÉN/ })).toHaveCount(0);

@@ -20,7 +20,8 @@ export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
         <h1 className="text-3xl font-black">ESCANEAR CARGA</h1>
         <ScanToLoad hideLabel />
         <p className="text-sm text-ink-3">
-          Escanea el QR o el código de barras del ticket, o escribe el número de carga y presiona IR.
+          Escanea el QR o el código de barras del ticket, o escribe el número de carga y presiona
+          IR.
         </p>
       </main>
     </>

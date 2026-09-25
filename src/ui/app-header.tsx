@@ -17,6 +17,11 @@ export function AppHeader({ user }: { user: SessionUser }) {
         <span className="hidden sm:inline">TRAZABILIDAD</span>
       </Link>
       <nav className="hidden gap-3 text-sm font-semibold md:flex">
+        {can(user.role, "admin.view") && (
+          <Link href="/admin" className="underline-offset-4 hover:underline">
+            Admin
+          </Link>
+        )}
         <Link href="/piso" className="underline-offset-4 hover:underline">
           Piso
         </Link>
@@ -28,13 +33,13 @@ export function AppHeader({ user }: { user: SessionUser }) {
       </nav>
       <div className="ml-auto min-w-0 truncate text-right text-sm leading-tight">
         <span className="font-bold">{user.displayName}</span>
-        <span className="opacity-80">
-          {" "}
-          · {ROLE_LABELS[user.role]} · hasta {formatTime(user.expiresAt)}
-        </span>
+        <span className="opacity-80"> · hasta {formatTime(user.expiresAt)}</span>
+        <span className="hidden opacity-80 sm:inline"> · {ROLE_LABELS[user.role]}</span>
       </div>
       <form action={logoutAction}>
-        <button className="h-9 rounded border border-white/60 px-2 text-xs font-bold hover:bg-white/10">Salir</button>
+        <button className="h-9 rounded border border-white/60 px-2 text-xs font-bold hover:bg-white/10">
+          Salir
+        </button>
       </form>
     </header>
   );

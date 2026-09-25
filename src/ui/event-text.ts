@@ -1,0 +1,88 @@
+import { EVENT_LABELS, type LoadEventPayloads, type LoadEventType } from "@/domain/events";
+
+const fmt = (n: number) => new Intl.NumberFormat("es-MX").format(n);
+const signed = (n: number) => (n > 0 ? `+${fmt(n)}` : fmt(n));
+
+/**
+ * Human sentence for a stored event (timeline, activity feed). Unknown/legacy payloads fall back
+ * to the label so old history always renders.
+ */
+export function describeEvent(type: string, payload: unknown): { title: string; detail: string } {
+  const title = EVENT_LABELS[type as LoadEventType] ?? type;
+  try {
+    return { title, detail: detail(type as LoadEventType, payload as never) };
+  } catch {
+    return { title, detail: "" };
+  }
+}
+
+function detail<T extends LoadEventType>(type: T, p: LoadEventPayloads[T]): string {
+  switch (type) {
+    case "LOAD_CREATED": {
+      const q = p as LoadEventPayloads["LOAD_CREATED"];
+      return `${q.partNumber} · SO ${q.shopOrderNumber} · ${fmt(q.quantity)} pzs · ruta ${q.route.map((r) => r.processCode).join(" → ")}`;
+    }
+    case "SHOP_ORDER_PN_DIFFERS": {
+      const q = p as LoadEventPayloads["SHOP_ORDER_PN_DIFFERS"];
+      return `SO ${q.shopOrderNumber} ya tenía cargas de ${q.otherPartNumbers.join(", ")}; esta es ${q.partNumber}`;
+    }
+    case "TICKET_PRINTED": {
+      const q = p as LoadEventPayloads["TICKET_PRINTED"];
+      return `${q.reprint ? "Reimpresión" : "Primera impresión"} · ${q.format}`;
+    }
+    case "CYCLE_SEALED":
+    case "QUALITY_SEALED": {
+      const q = p as LoadEventPayloads["CYCLE_SEALED"];
+      return `Proceso ${q.processCode} · ${fmt(q.quantity)} pzs`;
+    }
+    case "PROCESS_COMPLETED":
+      return `Proceso ${(p as LoadEventPayloads["PROCESS_COMPLETED"]).processCode}`;
+    case "PROCESS_MOVED":
+    case "PRE_WAREHOUSE_ENTERED":
+    case "WAREHOUSE_ENTERED": {
+      // Events recorded before BR-22 labels existed: destination is implied by the event type.
+      const implied: Record<string, string | undefined> = {
+        PRE_WAREHOUSE_ENTERED: "Pre-almacén",
+        WAREHOUSE_ENTERED: "Almacén",
+      };
+      const q = p as {
+        from?: string;
+        to?: string;
+        fromProcessCode?: string;
+        toProcessCode?: string;
+      };
+      const from =
+        q.from ?? q.fromProcessCode ?? (type === "WAREHOUSE_ENTERED" ? "Pre-almacén" : "?");
+      return `${from} → ${q.to ?? q.toProcessCode ?? implied[type] ?? "?"}`;
+    }
+    case "VALIDATION_CANCELLED":
+      return `Motivo: ${(p as LoadEventPayloads["VALIDATION_CANCELLED"]).reason}`;
+    case "QUANTITY_ADJUSTED": {
+      const q = p as LoadEventPayloads["QUANTITY_ADJUSTED"];
+      const why = q.cause === "INCREASE_APPROVED" ? "aumento aprobado" : "conteo CC";
+      return `${fmt(q.from)} → ${fmt(q.to)} (${signed(q.delta)}) · ${why}${q.processCode ? ` · proceso ${q.processCode}` : ""}${q.reason ? ` · ${q.reason}` : ""}`;
+    }
+    case "QUANTITY_INCREASE_REQUESTED": {
+      const q = p as LoadEventPayloads["QUANTITY_INCREASE_REQUESTED"];
+      return `${fmt(q.from)} → ${fmt(q.proposed)} (${signed(q.delta)}) · ${q.reason}`;
+    }
+    case "QUANTITY_INCREASE_REJECTED": {
+      const q = p as LoadEventPayloads["QUANTITY_INCREASE_REJECTED"];
+      return `Se conserva ${fmt(q.from)} (propuesto ${fmt(q.proposed)}) · ${q.note}`;
+    }
+    case "HOLD_CREATED": {
+      const q = p as LoadEventPayloads["HOLD_CREATED"];
+      return `${q.reason} · ${q.location}${q.comment ? ` · ${q.comment}` : ""}`;
+    }
+    case "HOLD_RELEASED":
+      return (p as LoadEventPayloads["HOLD_RELEASED"]).comment;
+    case "RCV_APPROVED":
+      return (p as LoadEventPayloads["RCV_APPROVED"]).comment ?? "";
+    case "RCV_REJECTED":
+      return `Motivo: ${(p as LoadEventPayloads["RCV_REJECTED"]).reason}`;
+    case "LOAD_DEPLETED":
+      return `Motivo: ${(p as LoadEventPayloads["LOAD_DEPLETED"]).reason}`;
+    default:
+      return "";
+  }
+}

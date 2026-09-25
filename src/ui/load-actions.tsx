@@ -6,7 +6,7 @@ import type { LoadView } from "@/application/queries/load-view";
 import type { LoadCommand, LoadCommandType } from "@/domain/load/commands";
 import { formatQty } from "@/ui/format";
 import { uuidv4 } from "@/ui/uuid";
-import { loadCommandAction } from "../../actions";
+import { loadCommandAction } from "@/app/piso/actions";
 
 type Tone = "primary" | "danger" | "neutral";
 
@@ -95,7 +95,12 @@ function actionsFor(view: LoadView): ActionDef[] {
         tone: "primary",
         fields: ["note"],
         check: (v) => (v.note.trim() ? null : "Escribe una nota de resolución."),
-        build: (v) => ({ type: "RESOLVE_INCREASE", discrepancyId: d.id, approve: true, note: v.note }),
+        build: (v) => ({
+          type: "RESOLVE_INCREASE",
+          discrepancyId: d.id,
+          approve: true,
+          note: v.note,
+        }),
         confirmText: () => `La cantidad cambiará de ${d.previousQty} a ${d.proposedQty}.`,
       },
       {
@@ -105,7 +110,12 @@ function actionsFor(view: LoadView): ActionDef[] {
         tone: "danger",
         fields: ["note"],
         check: (v) => (v.note.trim() ? null : "Escribe una nota de resolución."),
-        build: (v) => ({ type: "RESOLVE_INCREASE", discrepancyId: d.id, approve: false, note: v.note }),
+        build: (v) => ({
+          type: "RESOLVE_INCREASE",
+          discrepancyId: d.id,
+          approve: false,
+          note: v.note,
+        }),
         confirmText: () => `Se conserva la cantidad de ${d.previousQty}.`,
       },
     );
@@ -120,15 +130,21 @@ function actionsFor(view: LoadView): ActionDef[] {
       reasonLabel: "Motivo (obligatorio si aumenta o queda en 0)",
       check: (v) => {
         const n = Number(v.quantity);
-        if (v.quantity === "" || !Number.isInteger(n) || n < 0) return "Captura la cantidad física (0 o más).";
+        if (v.quantity === "" || !Number.isInteger(n) || n < 0)
+          return "Captura la cantidad física (0 o más).";
         if (n === q) return "Es la misma cantidad del sistema: usa CONFIRMAR.";
         if ((n > q || n === 0) && !v.reason.trim()) return "Escribe el motivo.";
         return null;
       },
-      build: (v) => ({ type: "CHANGE_QUANTITY", newQuantity: Number(v.quantity), reason: v.reason || null }),
+      build: (v) => ({
+        type: "CHANGE_QUANTITY",
+        newQuantity: Number(v.quantity),
+        reason: v.reason || null,
+      }),
       confirmText: (v) => {
         const n = Number(v.quantity);
-        if (n === 0) return `La carga quedará VACÍA (0). Pérdida de ${formatQty(q)} piezas. Ya no podrá continuar.`;
+        if (n === 0)
+          return `La carga quedará VACÍA (0). Pérdida de ${formatQty(q)} piezas. Ya no podrá continuar.`;
         if (n > q)
           return `Aumento ${formatQty(q)} → ${formatQty(n)} (+${formatQty(n - q)}). NO se aplica todavía: la carga quedará BLOQUEADA hasta que Admin apruebe.`;
         return `${formatQty(q)} → ${formatQty(n)}: pérdida de ${formatQty(q - n)} piezas en ${step}. Después debes CONFIRMAR.`;
@@ -229,13 +245,20 @@ export function LoadActions({ view }: { view: LoadView }) {
         if (res.ok) {
           actionId.current = null;
           setOpen(null);
-          setOutcome({ kind: "success", message: `${def.label.replace(/\s+/g, " ")} — registrado.` });
+          setOutcome({
+            kind: "success",
+            message: `${def.label.replace(/\s+/g, " ")} — registrado.`,
+          });
           router.refresh();
         } else if (res.error.code === "UNAUTHENTICATED") {
           router.push("/login?expired=1");
         } else {
           actionId.current = null; // a rejected action is final; a new attempt is a new action
-          setOutcome({ kind: "error", message: res.error.message, stale: res.error.code === "STALE_STATE" });
+          setOutcome({
+            kind: "error",
+            message: res.error.message,
+            stale: res.error.code === "STALE_STATE",
+          });
         }
       } catch {
         // Network failure: we don't know if it reached the server. Retrying with the SAME id is safe.
@@ -247,7 +270,9 @@ export function LoadActions({ view }: { view: LoadView }) {
   return (
     <section className="flex flex-col gap-2" aria-live="polite">
       {outcome?.kind === "success" && (
-        <p className="rounded border-2 border-ok bg-ok-bg p-3 text-lg font-bold text-ok">✓ {outcome.message}</p>
+        <p className="rounded border-2 border-ok bg-ok-bg p-3 text-lg font-bold text-ok">
+          ✓ {outcome.message}
+        </p>
       )}
       {outcome?.kind === "error" && (
         <div role="alert" className="rounded border-2 border-hold bg-hold-bg p-3 text-hold">
@@ -267,9 +292,15 @@ export function LoadActions({ view }: { view: LoadView }) {
       )}
       {outcome?.kind === "network" && (
         <div role="alert" className="rounded border-2 border-warn bg-warn-bg p-3 text-warn">
-          <p className="text-lg font-bold">Sin respuesta del servidor. No sabemos si se registró.</p>
+          <p className="text-lg font-bold">
+            Sin respuesta del servidor. No sabemos si se registró.
+          </p>
           <p className="text-sm">Reintentar es seguro: no se duplicará.</p>
-          <button onClick={send} disabled={pending} className="mt-2 h-12 w-full rounded bg-warn font-bold text-white">
+          <button
+            onClick={send}
+            disabled={pending}
+            className="mt-2 h-12 w-full rounded bg-warn font-bold text-white"
+          >
             {pending ? "Reintentando…" : "REINTENTAR"}
           </button>
         </div>
@@ -286,7 +317,9 @@ export function LoadActions({ view }: { view: LoadView }) {
                 inputMode="numeric"
                 pattern="[0-9]*"
                 value={values.quantity}
-                onChange={(e) => setValues({ ...values, quantity: e.target.value.replace(/\D/g, "") })}
+                onChange={(e) =>
+                  setValues({ ...values, quantity: e.target.value.replace(/\D/g, "") })
+                }
                 className="h-16 rounded border-2 border-ink px-3 text-3xl font-black"
               />
             </label>
@@ -359,7 +392,7 @@ export function LoadActions({ view }: { view: LoadView }) {
             <button
               key={d.key}
               onClick={() => openAction(d)}
-              className={`rounded px-3 text-left font-black ${i === 0 ? "h-20 text-xl" : "h-14 text-base"} ${TONE[d.tone]}`}
+              className={`rounded px-3 py-2 text-left font-black break-words ${i === 0 ? "min-h-20 text-xl" : "min-h-14 text-base"} ${TONE[d.tone]}`}
             >
               {d.label}
             </button>

@@ -37,13 +37,16 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
               <h1 className="font-mono text-2xl font-black">{info.loadCode}</h1>
               {info.alreadyPrinted && (
                 <p className="rounded border-2 border-warn bg-warn-bg p-2 text-sm font-semibold text-warn">
-                  Este ticket ya se imprimió antes: la nueva impresión quedará registrada como REIMPRESIÓN.
+                  Este ticket ya se imprimió antes: la nueva impresión quedará registrada como
+                  REIMPRESIÓN.
                 </p>
               )}
               <PrintControls
                 loadCode={info.loadCode}
                 version={info.version}
-                networkPrinter={printing.mode === "NETWORK_ZPL" && printing.host ? printing.host : null}
+                networkPrinter={
+                  printing.mode === "NETWORK_ZPL" && printing.host ? printing.host : null
+                }
               />
               <a
                 href={`/api/tickets/${info.loadCode}/zpl`}
@@ -55,8 +58,8 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
                 Crear otro ticket
               </Link>
               <p className="text-xs text-ink-3">
-                Formato 100 × 150 mm vertical (la Zebra 105SLPlus imprime máximo 104 mm de ancho). En el diálogo de
-                impresión elige la Zebra, escala 100 % y sin márgenes.
+                Formato 100 × 150 mm vertical (la Zebra 105SLPlus imprime máximo 104 mm de ancho).
+                En el diálogo de impresión elige la Zebra, escala 100 % y sin márgenes.
               </p>
             </div>
           </div>

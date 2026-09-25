@@ -59,7 +59,10 @@ export function CreateTicketForm({ products }: { products: Product[] }) {
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4 rounded border-2 border-ink bg-panel p-4">
+    <form
+      onSubmit={submit}
+      className="flex flex-col gap-4 rounded border-2 border-ink bg-panel p-4"
+    >
       <label className="flex flex-col gap-1 font-semibold">
         Número de parte
         <select
@@ -123,16 +126,25 @@ export function CreateTicketForm({ products }: { products: Product[] }) {
         </span>
       </label>
       {error && (
-        <p role="alert" className="rounded border-2 border-hold bg-hold-bg p-3 font-semibold text-hold">
+        <p
+          role="alert"
+          className="rounded border-2 border-hold bg-hold-bg p-3 font-semibold text-hold"
+        >
           {error}
         </p>
       )}
       {network && (
-        <p role="alert" className="rounded border-2 border-warn bg-warn-bg p-3 font-semibold text-warn">
+        <p
+          role="alert"
+          className="rounded border-2 border-warn bg-warn-bg p-3 font-semibold text-warn"
+        >
           Sin respuesta del servidor. Presiona CREAR otra vez: es seguro, no se duplicará la carga.
         </p>
       )}
-      <button disabled={pending} className="h-16 rounded bg-ok text-xl font-black text-white disabled:opacity-60">
+      <button
+        disabled={pending}
+        className="h-16 rounded bg-ok text-xl font-black text-white disabled:opacity-60"
+      >
         {pending ? "CREANDO…" : "CREAR CARGA Y TICKET"}
       </button>
     </form>

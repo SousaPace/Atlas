@@ -5,7 +5,11 @@ import { useRef, useState, useTransition } from "react";
 import { uuidv4 } from "@/ui/uuid";
 import { browserPrintAction, zebraPrintAction } from "../actions";
 
-export function PrintControls(props: { loadCode: string; version: number; networkPrinter: string | null }) {
+export function PrintControls(props: {
+  loadCode: string;
+  version: number;
+  networkPrinter: string | null;
+}) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -28,12 +32,18 @@ export function PrintControls(props: { loadCode: string; version: number; networ
           return;
         }
         actionId.current = null;
-        setMsg({ ok: true, text: kind === "browser" ? "Impresión registrada." : "Enviado a la Zebra y registrado." });
+        setMsg({
+          ok: true,
+          text: kind === "browser" ? "Impresión registrada." : "Enviado a la Zebra y registrado.",
+        });
         router.refresh();
         // Print only after the server confirmed the record.
         if (kind === "browser") setTimeout(() => window.print(), 50);
       } catch {
-        setMsg({ ok: false, text: "Sin respuesta del servidor. Intenta de nuevo (no se duplicará)." });
+        setMsg({
+          ok: false,
+          text: "Sin respuesta del servidor. Intenta de nuevo (no se duplicará).",
+        });
       }
     });
   }

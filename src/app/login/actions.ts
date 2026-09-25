@@ -14,7 +14,10 @@ const schema = z.object({
 });
 
 export async function loginAction(_prev: LoginState, form: FormData): Promise<LoginState> {
-  const parsed = schema.safeParse({ username: form.get("username"), password: form.get("password") });
+  const parsed = schema.safeParse({
+    username: form.get("username"),
+    password: form.get("password"),
+  });
   if (!parsed.success) return { error: "Captura usuario y contraseña." };
   const h = await headers();
   const result = await login(prisma, {

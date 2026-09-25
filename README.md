@@ -57,6 +57,10 @@ CREATE DATABASE trazabilidad_test OWNER trazabilidad;
 | `SEED_PASSWORD`     | Opcional. Contraseña de los usuarios del seed (default `planta123`) |
 | `INSECURE_COOKIES`  | Solo para despliegues en HTTP sin TLS (ver Deployment)             |
 
+> **WSL con el repo en `/mnt/c`:** los cambios de archivos no generan eventos y el servidor de
+> desarrollo no recarga. Opciones: mover el repo a `~/` (recomendado) o arrancar con polling:
+> `NEXT_WATCH_POLL_MS=1000 pnpm dev` (usa más CPU).
+
 ## Comandos
 
 ```bash

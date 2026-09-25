@@ -32,5 +32,5 @@ export async function requirePermission(action: Action): Promise<SessionUser> {
 }
 
 export function homeFor(user: Pick<SessionUser, "role">): string {
-  return user.role === "ADMIN" ? "/piso" : "/piso"; // /admin arrives in phase 3
+  return user.role === "ADMIN" ? "/admin" : "/piso";
 }

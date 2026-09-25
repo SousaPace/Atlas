@@ -1,0 +1,356 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { getLoadDetail } from "@/application/queries/admin";
+import { getLoadView } from "@/application/queries/load-view";
+import { requirePermission } from "@/app/lib/session";
+import { parseScannedCode } from "@/domain/ids";
+import { ROLE_LABELS, type Role } from "@/domain/states";
+import { prisma } from "@/infrastructure/db/prisma";
+import { describeEvent } from "@/ui/event-text";
+import { formatDateTime, formatMinutes, formatQty, minutesBetween } from "@/ui/format";
+import { IconStop } from "@/ui/icons";
+import { LoadActions } from "@/ui/load-actions";
+import { requirementText } from "@/ui/requirement-text";
+import { Section } from "@/ui/section";
+import { StatusBadge } from "@/ui/status-badge";
+
+export async function generateMetadata({
+  params,
+}: PageProps<"/admin/cargas/[code]">): Promise<Metadata> {
+  const { code } = await params;
+  return { title: parseScannedCode(code) ?? "Carga" };
+}
+
+const AXIS_LABELS: Record<string, Record<string, string>> = {
+  workflow: {
+    IN_PROCESS: "En proceso",
+    WAITING: "Esperando movimiento",
+    ROUTE_COMPLETED: "Ruta completa",
+    CLOSED: "Cerrada",
+    DEPLETED: "Vacía (0)",
+  },
+  quality: { OK: "OK", HOLD: "HOLD", REWORK: "Retrabajo", SCRAP: "Scrap" },
+  inventory: {
+    PRODUCTION: "Producción",
+    PRE_WAREHOUSE: "Pre-almacén",
+    WAREHOUSE: "Almacén",
+    OUT: "Fuera de planta",
+  },
+  shipment: {
+    NOT_SHIPPED: "No embarcada",
+    PARTIALLY_SHIPPED: "Embarque parcial",
+    SHIPPED: "Embarcada",
+  },
+};
+const AXIS_TITLES = {
+  workflow: "Flujo",
+  quality: "Calidad",
+  inventory: "Inventario",
+  shipment: "Embarque",
+};
+const STEP_STATUS: Record<string, string> = {
+  PENDING: "○ Pendiente",
+  IN_PROCESS: "▶ Actual",
+  COMPLETED: "✓ Completado",
+  SKIPPED: "– Omitido",
+};
+
+export default async function LoadDetailPage({ params }: PageProps<"/admin/cargas/[code]">) {
+  const user = await requirePermission("admin.view");
+  const { code } = await params;
+  const [d, view] = await Promise.all([
+    getLoadDetail(prisma, decodeURIComponent(code)),
+    getLoadView(prisma, decodeURIComponent(code), user),
+  ]);
+  if (!d || !view) {
+    return (
+      <p className="rounded border-2 border-hold bg-hold-bg p-3 font-bold text-hold">
+        No existe la carga “{decodeURIComponent(code)}”.
+      </p>
+    );
+  }
+  const th = "px-2 py-1 text-left text-xs uppercase tracking-wide text-ink-2";
+  const td = "px-2 py-1 align-top";
+
+  return (
+    <>
+      {/* Header */}
+      <section className="flex flex-wrap items-start gap-x-8 gap-y-2 rounded border-2 border-ink bg-panel p-3">
+        <div>
+          <div className="flex items-center gap-3">
+            <h1 className="font-mono text-3xl font-black">{d.displayCode}</h1>
+            <StatusBadge status={d.status} size="lg" />
+          </div>
+          <p className="text-sm text-ink-2">
+            Creada {formatDateTime(d.createdAt)} por {d.createdBy} · ruta v{d.routeVersion}{" "}
+            (congelada) · versión {d.version}
+          </p>
+        </div>
+        <dl className="grid grid-cols-[auto_auto] gap-x-3 text-sm">
+          <dt className="text-ink-2">PN</dt>
+          <dd className="font-bold">
+            {d.partNumber} <span className="font-normal text-ink-2">{d.description}</span>
+          </dd>
+          <dt className="text-ink-2">Shop Order</dt>
+          <dd className="font-bold">{d.shopOrder}</dd>
+          <dt className="text-ink-2">Proceso</dt>
+          <dd className="font-bold">
+            {view.currentStep?.label ?? AXIS_LABELS.inventory[d.states.inventory]}
+          </dd>
+        </dl>
+        <div>
+          <div className="text-xs font-bold uppercase text-ink-2">Cantidad actual</div>
+          <div className="text-4xl font-black">{formatQty(d.quantity)}</div>
+        </div>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-sm">
+          {(Object.keys(AXIS_TITLES) as (keyof typeof AXIS_TITLES)[]).map((k) => (
+            <div key={k} className="contents">
+              <dt className="text-ink-2">{AXIS_TITLES[k]}</dt>
+              <dd className="font-bold">{AXIS_LABELS[k][d.states[k]] ?? d.states[k]}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      <div className="grid gap-3 xl:grid-cols-[1fr_24rem]">
+        <div className="flex flex-col gap-3">
+          <Section title="Ruta congelada y sellos" count={d.steps.length}>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b-2 border-ink">
+                  <th className={th}>#</th>
+                  <th className={th}>Proceso</th>
+                  <th className={th}>Estado</th>
+                  <th className={th}>Llegada</th>
+                  <th className={th}>Tiempo / objetivo</th>
+                  <th className={th}>Cycle Counter</th>
+                  <th className={th}>Calidad</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.steps.map((s) => {
+                  const mins = minutesBetween(s.arrivedAt, s.completedAt);
+                  const over = mins !== null && s.targetMinutes !== null && mins > s.targetMinutes;
+                  const cycle = s.seals.find((x) => x.type === "CYCLE");
+                  const quality = s.seals.find((x) => x.type === "QUALITY");
+                  return (
+                    <tr
+                      key={s.position}
+                      className={`border-b border-line ${s.isCurrent ? "bg-wait-bg" : ""}`}
+                    >
+                      <td className={td}>{s.position}</td>
+                      <td className={`${td} font-bold`}>
+                        {s.label}
+                        {s.kind === "REWORK" && (
+                          <span className="ml-1 text-xs text-warn">RETRABAJO</span>
+                        )}
+                      </td>
+                      <td className={td}>{STEP_STATUS[s.status]}</td>
+                      <td className={`${td} whitespace-nowrap`}>
+                        {s.arrivedAt ? formatDateTime(s.arrivedAt) : "—"}
+                      </td>
+                      <td className={`${td} ${over ? "font-bold text-hold" : ""}`}>
+                        {mins !== null ? formatMinutes(mins) : "—"}
+                        {s.targetMinutes ? ` / ${formatMinutes(s.targetMinutes)}` : ""}
+                        {over && " ▲"}
+                      </td>
+                      <td className={td}>
+                        {cycle ? (
+                          <>
+                            ✓ {cycle.by} · {formatQty(cycle.quantity)} pzs
+                            <div className="text-xs text-ink-2">{formatDateTime(cycle.at)}</div>
+                          </>
+                        ) : s.status === "PENDING" || s.status === "SKIPPED" ? (
+                          "—"
+                        ) : (
+                          <span className="font-bold text-hold">Pendiente</span>
+                        )}
+                      </td>
+                      <td className={td}>
+                        {!s.requiresQualitySeal ? (
+                          <span className="text-ink-3">No aplica</span>
+                        ) : quality ? (
+                          <>
+                            ✓ {quality.by}
+                            <div className="text-xs text-ink-2">{formatDateTime(quality.at)}</div>
+                          </>
+                        ) : s.status === "PENDING" ? (
+                          "—"
+                        ) : (
+                          <span className="font-bold text-hold">Pendiente</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </Section>
+
+          <Section title="Historial (inmutable)" count={d.timeline.length}>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b-2 border-ink">
+                  <th className={th}>Fecha</th>
+                  <th className={th}>Evento</th>
+                  <th className={th}>Detalle</th>
+                  <th className={th}>Usuario</th>
+                  <th className={th}>v</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...d.timeline].reverse().map((e) => {
+                  const t = describeEvent(e.type, e.payload);
+                  return (
+                    <tr key={e.id} className="border-b border-line">
+                      <td className={`${td} whitespace-nowrap text-ink-2`}>
+                        {formatDateTime(e.at)}
+                      </td>
+                      <td className={`${td} font-bold whitespace-nowrap`}>{t.title}</td>
+                      <td className={td}>{t.detail}</td>
+                      <td className={`${td} whitespace-nowrap`}>
+                        {e.actor}
+                        {e.actorRole && (
+                          <div className="text-xs text-ink-2">
+                            {ROLE_LABELS[e.actorRole as Role]}
+                          </div>
+                        )}
+                      </td>
+                      <td className={`${td} text-ink-3`}>{e.version}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </Section>
+        </div>
+
+        <div className="flex flex-col gap-3">
+          <Section title="Acciones de administrador">
+            <div className="p-1">
+              <p className="mb-2 rounded border-l-4 border-wait bg-wait-bg p-2 text-sm font-bold text-wait">
+                {requirementText(view.requirement)}
+              </p>
+              <LoadActions view={view} />
+            </div>
+          </Section>
+
+          <Section
+            title="HOLDs"
+            count={d.holds.length}
+            tone={d.holds.some((h) => !h.releasedAt) ? "hold" : "neutral"}
+          >
+            {d.holds.length === 0 && (
+              <p className="p-2 text-sm text-ink-3">Nunca ha estado en HOLD.</p>
+            )}
+            <ul className="divide-y divide-line text-sm">
+              {d.holds.map((h) => (
+                <li key={h.id} className="p-2">
+                  <div className="font-bold">
+                    {h.releasedAt ? (
+                      "Liberado · "
+                    ) : (
+                      <span className="text-hold">
+                        <IconStop className="mr-1 align-[-0.1em]" />
+                        ABIERTO ·{" "}
+                      </span>
+                    )}
+                    {h.reason}
+                  </div>
+                  {h.comment && <div>{h.comment}</div>}
+                  <div className="text-xs text-ink-2">
+                    Colocó {h.by} · {formatDateTime(h.at)} · {h.location}
+                  </div>
+                  {h.releasedAt && (
+                    <div className="text-xs text-ink-2">
+                      Liberó {h.releasedBy} · {formatDateTime(h.releasedAt)} · {h.releaseComment}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Section>
+
+          <Section title="Discrepancias de cantidad" count={d.discrepancies.length}>
+            {d.discrepancies.length === 0 && (
+              <p className="p-2 text-sm text-ink-3">Sin solicitudes de aumento.</p>
+            )}
+            <ul className="divide-y divide-line text-sm">
+              {d.discrepancies.map((x) => (
+                <li key={x.id} className="p-2">
+                  <div className="font-bold">
+                    {x.previousQty} → {x.proposedQty} ·{" "}
+                    {
+                      { PENDING: "PENDIENTE", APPROVED: "Aprobado", REJECTED: "Rechazado" }[
+                        x.status
+                      ]
+                    }
+                  </div>
+                  <div>{x.reason}</div>
+                  <div className="text-xs text-ink-2">
+                    Solicitó {x.by} · {formatDateTime(x.at)}
+                  </div>
+                  {x.resolvedAt && (
+                    <div className="text-xs text-ink-2">
+                      Resolvió {x.resolvedBy} · {formatDateTime(x.resolvedAt)} · {x.note}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Section>
+
+          <Section title="RCV" count={d.rcv.length}>
+            {d.rcv.length === 0 && <p className="p-2 text-sm text-ink-3">Sin revisiones de RCV.</p>}
+            <ul className="divide-y divide-line text-sm">
+              {d.rcv.map((r, i) => (
+                <li key={i} className="p-2">
+                  <b className={r.decision === "REJECTED" ? "text-hold" : "text-ok"}>
+                    {r.decision === "APPROVED" ? "✓ Aprobado" : "✕ Rechazado"}
+                  </b>{" "}
+                  {r.reason ?? r.comment ?? ""}
+                  <div className="text-xs text-ink-2">
+                    {r.by} · {formatDateTime(r.at)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Section>
+
+          <Section title="Genealogía (enlaces)">
+            {d.lineage.parents.length === 0 && d.lineage.children.length === 0 ? (
+              <p className="p-2 text-sm text-ink-3">Carga original: sin enlaces.</p>
+            ) : (
+              <ul className="p-2 text-sm">
+                {d.lineage.parents.map((l, i) => (
+                  <li key={`p${i}`}>
+                    ← recibió {formatQty(l.quantity)} pzs de{" "}
+                    <Link
+                      href={`/admin/cargas/${l.code}`}
+                      className="font-mono text-wait underline"
+                    >
+                      {l.code}
+                    </Link>{" "}
+                    ({l.kind})
+                  </li>
+                ))}
+                {d.lineage.children.map((l, i) => (
+                  <li key={`c${i}`}>
+                    → aportó {formatQty(l.quantity)} pzs a{" "}
+                    <Link
+                      href={`/admin/cargas/${l.code}`}
+                      className="font-mono text-wait underline"
+                    >
+                      {l.code}
+                    </Link>{" "}
+                    ({l.kind})
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+        </div>
+      </div>
+    </>
+  );
+}

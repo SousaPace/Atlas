@@ -30,7 +30,10 @@ export function LoginForm() {
         />
       </label>
       {state.error && (
-        <p role="alert" className="rounded border-2 border-hold bg-hold-bg p-3 font-semibold text-hold">
+        <p
+          role="alert"
+          className="rounded border-2 border-hold bg-hold-bg p-3 font-semibold text-hold"
+        >
           {state.error}
         </p>
       )}

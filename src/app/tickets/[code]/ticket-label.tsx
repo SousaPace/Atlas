@@ -1,4 +1,8 @@
-import { TICKET_MM as L, shopOrderCaption, type TicketData } from "@/infrastructure/printing/ticket-layout";
+import {
+  TICKET_MM as L,
+  shopOrderCaption,
+  type TicketData,
+} from "@/infrastructure/printing/ticket-layout";
 import { code128Svg, qrSvg } from "@/infrastructure/printing/svg";
 
 const mm = (v: number) => `${v}mm`;
@@ -25,7 +29,12 @@ export function TicketLabel({ t }: { t: TicketData }) {
     >
       <div
         className="absolute [&>svg]:h-full [&>svg]:w-full"
-        style={{ top: mm(L.qr.top), left: mm((L.width - L.qr.size) / 2), width: mm(L.qr.size), height: mm(L.qr.size) }}
+        style={{
+          top: mm(L.qr.top),
+          left: mm((L.width - L.qr.size) / 2),
+          width: mm(L.qr.size),
+          height: mm(L.qr.size),
+        }}
         dangerouslySetInnerHTML={{ __html: qrSvg(t.loadCode) }}
       />
       {text(L.shopOrder.top, L.shopOrder.height, 800, shopOrderCaption(t.shopOrderNumber))}
@@ -41,7 +50,12 @@ export function TicketLabel({ t }: { t: TicketData }) {
         dangerouslySetInnerHTML={{ __html: barcode }}
       />
       {text(L.loadId.top, L.loadId.height, 900, t.loadCode)}
-      {text(L.printedBy.top, L.printedBy.height, 400, `Impreso por ${t.printedBy} · ${t.printedAt}`)}
+      {text(
+        L.printedBy.top,
+        L.printedBy.height,
+        400,
+        `Impreso por ${t.printedBy} · ${t.printedAt}`,
+      )}
     </div>
   );
 }
