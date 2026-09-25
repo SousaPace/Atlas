@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { DomainError } from "../errors";
+import { createLoad } from "./create";
+import { CC, QA, ROUTE_WITH_900, step, testCtx } from "../testing/fixtures";
+
+const base = {
+  sequence: 42,
+  product: { id: "p", partNumber: "PN-1", active: true },
+  shopOrderNumber: " SO-1 ",
+  quantity: 150,
+  route: { versionId: "rv-1", steps: ROUTE_WITH_900 },
+};
+
+describe("createLoad", () => {
+  it("formats code, freezes route copy and starts at step 1", () => {
+    const { state, events, frozenSteps } = createLoad(base, CC, testCtx());
+    expect(state.code).toBe("LOAD-000042");
+    expect(state.shopOrderNumber).toBe("SO-1");
+    expect(frozenSteps.map((s) => s.processCode)).toEqual(["100", "200", "300", "900"]);
+    expect(frozenSteps.map((s) => s.requiresQualitySeal)).toEqual([false, false, false, true]);
+    expect(state.currentStepId).toBe(frozenSteps[0].id);
+    expect(frozenSteps[0].status).toBe("IN_PROCESS");
+    expect(events[0].type).toBe("LOAD_CREATED");
+  });
+
+  it("frozen route is a copy: mutating the template afterwards does not change the load", () => {
+    const template = [step(1, "100", "Inyección"), step(2, "200", "Granallado")];
+    const { frozenSteps } = createLoad({ ...base, route: { versionId: "rv", steps: template } }, CC, testCtx());
+    template[1].processName = "RENOMBRADO";
+    template.push(step(3, "900", "Inspección", true));
+    expect(frozenSteps.map((s) => s.processName)).toEqual(["Inyección", "Granallado"]);
+  });
+
+  it("orders by sequence regardless of input order", () => {
+    const route = [step(30, "300", "C"), step(10, "100", "A"), step(20, "200", "B")];
+    const { frozenSteps } = createLoad({ ...base, route: { versionId: "rv", steps: route } }, CC, testCtx());
+    expect(frozenSteps.map((s) => [s.position, s.processCode])).toEqual([[1, "100"], [2, "200"], [3, "300"]]);
+  });
+
+  it("only Cycle Counter creates loads (BR-08)", () => {
+    expect(() => createLoad(base, QA, testCtx())).toThrow(DomainError);
+  });
+
+  it.each([
+    [{ quantity: 0 }, "INVALID_INPUT"],
+    [{ quantity: 1.5 }, "INVALID_INPUT"],
+    [{ shopOrderNumber: "  " }, "INVALID_INPUT"],
+    [{ product: { id: "p", partNumber: "PN", active: false } }, "INVALID_STATE"],
+    [{ route: { versionId: "rv", steps: [] } }, "INVALID_STATE"],
+  ])("rejects invalid input %o", (patch, code) => {
+    try {
+      createLoad({ ...base, ...patch }, CC, testCtx());
+      throw new Error("should fail");
+    } catch (e) {
+      expect((e as DomainError).code).toBe(code);
+    }
+  });
+});
