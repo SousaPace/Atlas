@@ -73,6 +73,10 @@ export type LoadSnapshot = {
   activeRework: { id: string; lastStepId: string } | null;
   /** Customer-return load still waiting for Quality's disposition (BR-14). */
   pendingReturn: { id: string; holdId: string } | null;
+  /** Times the ticket was printed (0 = next print is the first, otherwise a REPRINT). */
+  printCount: number;
+  /** Customer-return loads only: the original load's frozen NORMAL route, used as rework reference. */
+  referenceRoute: StepSnapshot[] | null;
 };
 
 export function currentStep(s: LoadSnapshot): StepSnapshot | null {

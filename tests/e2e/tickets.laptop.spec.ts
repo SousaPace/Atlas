@@ -47,3 +47,31 @@ test("ZPL endpoint requires permission", async ({ page }) => {
   const res = await page.request.get("/api/tickets/LOAD-000001/zpl");
   expect(res.status()).toBe(403);
 });
+
+test("reprint requires a reason and is audited as TICKET_REPRINT (BR-27)", async ({ page }) => {
+  await login(page, "admin");
+  await page.goto("/tickets/LOAD-000002"); // printed once by the seed
+  await expect(page.getByText(/es una REIMPRESIÓN/)).toBeVisible();
+  await page.evaluate(() => (window.print = () => {}));
+  await page.getByRole("button", { name: "REIMPRIMIR" }).click();
+  await expect(page.getByText("Escribe el motivo de la reimpresión.")).toBeVisible();
+  await page.getByLabel(/Motivo de la reimpresión/).fill("Etiqueta dañada");
+  await page.getByRole("button", { name: "REIMPRIMIR" }).click();
+  await expect(page.getByText("Impresión registrada.")).toBeVisible();
+  const rows = await sql<{ action: string; reason: string }>(
+    `SELECT action, metadata->'print'->>'reason' AS reason FROM audit_log
+      WHERE action = 'TICKET_REPRINT' AND metadata->>'code' = 'LOAD-000002'`,
+  );
+  expect(rows).toEqual([{ action: "TICKET_REPRINT", reason: "Etiqueta dañada" }]);
+  expect(
+    (await sql("SELECT count(*)::int AS n FROM load WHERE code LIKE 'LOAD-000002%'"))[0].n,
+  ).toBe(1);
+});
+
+test("warehouse prints returns but not production loads (BR-27)", async ({ page }) => {
+  await login(page, "almacen1");
+  await page.goto("/tickets/LOAD-000011");
+  await expect(page.getByText(/Tu rol no imprime el ticket de LOAD-000011/)).toBeVisible();
+  await page.goto("/tickets/RETURN-LOAD-000001-R1");
+  await expect(page.getByLabel("Ticket RETURN-LOAD-000001-R1")).toBeVisible();
+});

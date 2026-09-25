@@ -47,15 +47,16 @@ export const loadCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("DISPOSITION_RETURN"),
-    resolution: z.enum(["RESTOCK", "SCRAP"]),
+    resolution: z.enum(["RESTOCK", "SCRAP", "REWORK"]),
     note: text(500),
+    returnToPosition: z.number().int().min(1).nullish(),
   }),
   z.object({ type: z.literal("ENTER_WAREHOUSE") }),
   z.object({
     type: z.literal("RECORD_TICKET_PRINT"),
     copies: z.number().int().min(1).max(10),
     format: text(40),
-    reprint: z.boolean(),
+    reason: text(500).nullish(),
   }),
 ]) satisfies z.ZodType<LoadCommand>;
 
@@ -157,12 +158,20 @@ export async function runLoadCommandInTx(
   }
   const before = await readLoadSnapshot(tx, locked.id);
   const decision = handleLoadCommand(before, input.command, actor, ctx);
+  const first = decision.events[0];
+  // BR-27: print and reprint are distinct audit actions.
+  const action =
+    first?.type === "TICKET_PRINTED"
+      ? first.payload.reprint
+        ? "TICKET_REPRINT"
+        : "TICKET_PRINT"
+      : input.command.type;
   const eventIds = await persistDecision(tx, {
     before,
     after: decision.state,
     events: decision.events,
     actor,
-    action: input.command.type,
+    action,
     clientActionId: input.clientActionId,
     now: ctx.now,
   });

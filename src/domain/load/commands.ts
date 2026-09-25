@@ -24,7 +24,8 @@ export type LoadCommand =
   | { type: "APPROVE_RCV"; comment?: string | null }
   | { type: "REJECT_RCV"; reason: string }
   | { type: "ENTER_WAREHOUSE" }
-  | { type: "RECORD_TICKET_PRINT"; copies: number; format: string; reprint: boolean }
+  /** Print vs reprint is decided by the server from the load history (BR-27). */
+  | { type: "RECORD_TICKET_PRINT"; copies: number; format: string; reason?: string | null }
   | { type: "RECORD_SCRAP"; quantity: number; reason: string }
   | { type: "RESOLVE_HOLD_TO_SCRAP"; holdId: string; quantity: number; reason: string }
   | { type: "START_REWORK"; quantity: number; reason: string; returnToPosition: number }
@@ -46,7 +47,13 @@ export type LoadCommand =
       quantity: number;
       reason: string;
     }
-  | { type: "DISPOSITION_RETURN"; resolution: "RESTOCK" | "SCRAP"; note: string };
+  | {
+      type: "DISPOSITION_RETURN";
+      resolution: "RESTOCK" | "SCRAP" | "REWORK";
+      note: string;
+      /** REWORK only: process of the ORIGINAL load's frozen route to return to (BR-28). */
+      returnToPosition?: number | null;
+    };
 
 export type LoadCommandType = LoadCommand["type"];
 
@@ -175,6 +182,37 @@ export function locationOf(s: LoadSnapshot): { stepId: string | null; location: 
   return { stepId: null, location: labels[s.inventoryState] };
 }
 
+/** The automatic HOLD of a customer return is resolved only through its disposition. */
+function assertNotReturnHold(s: LoadSnapshot, holdId: string) {
+  if (s.pendingReturn?.holdId === holdId) {
+    throw new DomainError(
+      "INVALID_STATE",
+      "Esta retención es de devolución: se resuelve con la disposición de la devolución.",
+    );
+  }
+}
+
+/**
+ * BR-27 print scope. CYCLE_COUNTER and ADMIN: any load. WAREHOUSE: customer-return loads and
+ * material under its operation (pre-warehouse / warehouse).
+ */
+export function canPrintTicket(role: Actor["role"], s: Pick<LoadSnapshot, "code" | "inventoryState">): boolean {
+  if (role === "ADMIN" || role === "CYCLE_COUNTER") return true;
+  if (role === "WAREHOUSE") {
+    return s.code.startsWith("RETURN-") || s.inventoryState === "PRE_WAREHOUSE" || s.inventoryState === "WAREHOUSE";
+  }
+  return false;
+}
+
+function assertTicketScope(s: LoadSnapshot, actor: Pick<Actor, "role">) {
+  if (!canPrintTicket(actor.role, s)) {
+    throw new DomainError(
+      "FORBIDDEN",
+      `Almacén solo imprime tickets de devoluciones y de material en pre-almacén o almacén. ${s.code} está en producción.`,
+    );
+  }
+}
+
 /** Adds REWORK_COMPLETED when the step being completed is the last step of the active rework. */
 function withReworkCompletion(s: LoadSnapshot, stepId: string, events: LoadEvent[]): LoadEvent[] {
   if (s.activeRework && s.activeRework.lastStepId === stepId) {
@@ -208,14 +246,18 @@ export function planReworkSteps(
   firstPosition: number,
   ctx: Ctx,
 ): { target: StepSnapshot; newSteps: NewStep[] } {
-  const target = s.steps.find((st) => st.position === returnToPosition);
-  if (!target || target.kind !== "NORMAL" || target.status !== "COMPLETED") {
+  // A customer-return load has no route of its own: it uses the ORIGINAL load's frozen route
+  // (all of whose processes were already done) as reference (BR-28).
+  const reference = s.referenceRoute;
+  const pool = reference ?? s.steps;
+  const target = pool.find((st) => st.position === returnToPosition);
+  if (!target || target.kind !== "NORMAL" || (!reference && target.status !== "COMPLETED")) {
     throw new DomainError(
       "INVALID_INPUT",
       "Elige un proceso ya completado de la ruta original como destino del retrabajo.",
     );
   }
-  const source = s.steps.filter((st) => st.kind === "NORMAL" && st.position >= target.position);
+  const source = pool.filter((st) => st.kind === "NORMAL" && st.position >= target.position);
   return {
     target,
     newSteps: source.map((st, i) => ({
@@ -289,7 +331,7 @@ function scrapEvents(
 
 type Handler<C extends LoadCommand> = {
   /** State preconditions (not input validation). Used for both execution and UI availability. */
-  guard: (s: LoadSnapshot) => void;
+  guard: (s: LoadSnapshot, actor: Pick<Actor, "role">) => void;
   run: (s: LoadSnapshot, cmd: C, actor: Actor, ctx: Ctx) => LoadEvent[];
 };
 
@@ -553,11 +595,17 @@ const handlers: Handlers = {
 
   RELEASE_HOLD: {
     guard: (s) => {
-      if (s.openHolds.length === 0) {
-        throw new DomainError("INVALID_STATE", `La carga ${s.code} no tiene HOLD abierto.`);
+      if (!s.openHolds.some((h) => h.id !== s.pendingReturn?.holdId)) {
+        throw new DomainError(
+          "INVALID_STATE",
+          s.pendingReturn
+            ? "Esta retención es de devolución: se resuelve con la disposición de la devolución."
+            : `La carga ${s.code} no tiene HOLD abierto.`,
+        );
       }
     },
     run: (s, cmd) => {
+      assertNotReturnHold(s, cmd.holdId);
       if (!s.openHolds.some((h) => h.id === cmd.holdId)) {
         throw new DomainError(
           "STALE_STATE",
@@ -600,7 +648,7 @@ const handlers: Handlers = {
   // BR-12: a rejection never routes the load back automatically (the cause is unknown).
   // It places a HOLD that Quality/Admin resolve; the load cannot enter the warehouse meanwhile.
   REJECT_RCV: {
-    guard: (s) => handlers.APPROVE_RCV.guard(s),
+    guard: (s, actor) => handlers.APPROVE_RCV.guard(s, actor),
     run: (s, cmd, _actor, ctx) => {
       const reason = nonBlank(cmd.reason, "el motivo del rechazo");
       const { stepId, location } = locationOf(s);
@@ -640,15 +688,22 @@ const handlers: Handlers = {
   },
 
   RECORD_TICKET_PRINT: {
-    guard: (s) => assertNotClosed(s),
-    run: (_s, cmd) => {
+    guard: (s, actor) => {
+      assertNotClosed(s);
+      assertTicketScope(s, actor);
+    },
+    run: (s, cmd) => {
       if (!Number.isInteger(cmd.copies) || cmd.copies < 1 || cmd.copies > 10) {
         throw new DomainError("INVALID_INPUT", "Número de copias inválido (1 a 10).");
       }
+      // BR-27: the history decides PRINT vs REPRINT; a reprint always needs a reason and
+      // never creates a new load or Load ID.
+      const reprint = s.printCount > 0;
+      const reason = reprint ? nonBlank(cmd.reason, "el motivo de la reimpresión") : optional(cmd.reason);
       return [
         {
           type: "TICKET_PRINTED",
-          payload: { copies: cmd.copies, format: cmd.format, reprint: cmd.reprint },
+          payload: { copies: cmd.copies, format: cmd.format, reprint, reason },
         },
       ];
     },
@@ -667,11 +722,17 @@ const handlers: Handlers = {
     guard: (s) => {
       assertNotClosed(s);
       assertNoPendingDiscrepancy(s);
-      if (s.openHolds.length === 0) {
-        throw new DomainError("INVALID_STATE", `La carga ${s.code} no tiene HOLD abierto.`);
+      if (!s.openHolds.some((h) => h.id !== s.pendingReturn?.holdId)) {
+        throw new DomainError(
+          "INVALID_STATE",
+          s.pendingReturn
+            ? "Esta retención es de devolución: se resuelve con la disposición de la devolución."
+            : `La carga ${s.code} no tiene HOLD abierto.`,
+        );
       }
     },
     run: (s, cmd, _actor, ctx) => {
+      assertNotReturnHold(s, cmd.holdId);
       if (!s.openHolds.some((h) => h.id === cmd.holdId)) {
         throw new DomainError(
           "STALE_STATE",
@@ -818,8 +879,36 @@ const handlers: Handlers = {
         type: "RETURN_DISPOSITIONED",
         payload: { returnId: r.id, resolution: cmd.resolution, note },
       };
+      if (cmd.resolution === "REWORK") {
+        // BR-28: the RETURN load itself runs the rework (the original is never reopened).
+        if (!cmd.returnToPosition) {
+          throw new DomainError("INVALID_INPUT", "Elige el proceso al que regresa el retrabajo.");
+        }
+        const { target, newSteps } = planReworkSteps(s, cmd.returnToPosition, 1, ctx);
+        return [
+          head,
+          {
+            type: "HOLD_RELEASED",
+            payload: { holdId: r.holdId, comment: note, resolution: "RETURN_REWORK" },
+          },
+          {
+            type: "REWORK_STARTED",
+            payload: {
+              reworkId: ctx.newId(),
+              quantity: s.quantity,
+              reason: note,
+              returnToPosition: target.position,
+              returnToProcessCode: target.processCode,
+              administrative: false,
+              skippedStepIds: [],
+              newSteps,
+              fromLocation: locationOf(s).location,
+            },
+          },
+        ];
+      }
       if (cmd.resolution === "RESTOCK") {
-        // BR-26 (provisional): back to the normal gate — pre-warehouse → RCV → warehouse.
+        // BR-26: back to the normal gate — pre-warehouse → RCV → warehouse.
         return [
           head,
           {
@@ -852,7 +941,7 @@ export function handleLoadCommand(
 ): Decision {
   assertCan(actor.role, COMMAND_ACTION[cmd.type]);
   const handler = handlers[cmd.type] as Handler<LoadCommand>;
-  handler.guard(s);
+  handler.guard(s, actor);
   const events = handler.run(s, cmd, actor, ctx);
   const state = events.reduce(
     (acc, e) => evolve(acc, e, { at: ctx.now, actorId: actor.userId }),
@@ -866,7 +955,7 @@ export function availableCommands(s: LoadSnapshot, actor: Pick<Actor, "role">): 
   return (Object.keys(handlers) as LoadCommandType[]).filter((type) => {
     if (INTERNAL.has(type) || !can(actor.role, COMMAND_ACTION[type])) return false;
     try {
-      handlers[type].guard(s);
+      handlers[type].guard(s, actor);
       return true;
     } catch {
       return false;
@@ -882,7 +971,7 @@ export function blockedReason(
 ): string | null {
   try {
     assertCan(actor.role, COMMAND_ACTION[type]);
-    handlers[type].guard(s);
+    handlers[type].guard(s, actor);
     return null;
   } catch (e) {
     return e instanceof DomainError ? e.message : "Operación no disponible.";

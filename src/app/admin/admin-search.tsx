@@ -28,7 +28,8 @@ export function AdminSearch({ initial = "" }: { initial?: string }) {
           const v = e.target.value;
           setQ(v);
           if (timer.current) clearTimeout(timer.current);
-          if (/^\s*(RETURN\W?)?LOAD\W?\d{6,}(\W?R\d+)*\s*$/i.test(v)) timer.current = setTimeout(() => go(v), 150);
+          if (/^\s*(RETURN\W?)?LOAD\W?\d{6,}(\W?R\d+)*\s*$/i.test(v))
+            timer.current = setTimeout(() => go(v), 150);
         }}
         placeholder="Buscar: LOAD-000123, SO, PN o escanear…"
         className="h-9 w-80 rounded border-2 border-ink bg-white px-2 font-mono text-sm"

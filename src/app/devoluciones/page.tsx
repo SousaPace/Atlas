@@ -10,7 +10,12 @@ import { ReturnForm } from "./return-form";
 export const metadata: Metadata = { title: "Devoluciones" };
 
 const REASON = { RMA: "RMA", PHYSICAL_EXCHANGE: "Cambio físico", OTHER: "Otro" } as const;
-const RES = { PENDING: "PENDIENTE", RESTOCK: "A inventario", SCRAP: "Scrap" } as const;
+const RES = {
+  PENDING: "PENDIENTE",
+  RESTOCK: "A inventario (vía RCV)",
+  SCRAP: "Scrap",
+  REWORK: "Retrabajo",
+} as const;
 
 export default async function ReturnsPage() {
   const user = await requirePermission("return.register");

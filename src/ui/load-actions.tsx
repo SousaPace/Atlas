@@ -40,7 +40,14 @@ type FormValues = {
   returnTo: string;
   partNumber: string;
 };
-const EMPTY: FormValues = { quantity: "", reason: "", comment: "", note: "", returnTo: "", partNumber: "" };
+const EMPTY: FormValues = {
+  quantity: "",
+  reason: "",
+  comment: "",
+  note: "",
+  returnTo: "",
+  partNumber: "",
+};
 
 type Outcome =
   | { kind: "success"; message: string }
@@ -222,7 +229,31 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
         fields: ["note"],
         check: (v) => (v.note.trim() ? null : "Escribe la nota de disposición."),
         build: (v) => ({ type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: v.note }),
-        confirmText: () => "Se libera el HOLD de devolución; la carga pasa por RCV antes de entrar a almacén.",
+        confirmText: () =>
+          "Se libera el HOLD de devolución; la carga pasa por RCV antes de entrar a almacén.",
+      },
+      {
+        key: "ret-rework",
+        type: "DISPOSITION_RETURN",
+        label: "DEVOLUCIÓN: MANDAR A RETRABAJO",
+        tone: "neutral",
+        fields: ["returnTo", "note"],
+        check: (v) =>
+          !v.returnTo
+            ? "Elige el proceso al que regresa."
+            : v.note.trim()
+              ? null
+              : "Escribe la nota de disposición.",
+        build: (v) => ({
+          type: "DISPOSITION_RETURN",
+          resolution: "REWORK",
+          note: v.note,
+          returnToPosition: Number(v.returnTo),
+        }),
+        confirmText: (v) => {
+          const to = view.reworkTargets.find((t) => String(t.position) === v.returnTo)?.label ?? "";
+          return `Esta carga de devolución (no la original) regresa a ${to} y repite los procesos siguientes; después pre-almacén → RCV → almacén.`;
+        },
       },
       {
         key: "ret-scrap",
@@ -232,7 +263,8 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
         fields: ["note"],
         check: (v) => (v.note.trim() ? null : "Escribe la nota de disposición."),
         build: (v) => ({ type: "DISPOSITION_RETURN", resolution: "SCRAP", note: v.note }),
-        confirmText: () => `Las ${formatQty(q)} piezas devueltas se registran como SCRAP. La carga queda vacía.`,
+        confirmText: () =>
+          `Las ${formatQty(q)} piezas devueltas se registran como SCRAP. La carga queda vacía.`,
       },
     );
   }
@@ -254,7 +286,12 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
       },
       build: () => ({ type: "START_REWORK", quantity: 0, reason: "", returnToPosition: 0 }),
       submit: (v, base) =>
-        reworkAction({ ...base, quantity: Number(v.quantity), reason: v.reason, returnToPosition: Number(v.returnTo) }),
+        reworkAction({
+          ...base,
+          quantity: Number(v.quantity),
+          reason: v.reason,
+          returnToPosition: Number(v.returnTo),
+        }),
       confirmText: (v) => {
         const n = Number(v.quantity);
         const to = view.reworkTargets.find((t) => String(t.position) === v.returnTo)?.label ?? "";
@@ -298,7 +335,12 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
           if (!Number.isInteger(n) || n < 1 || n > q) return `Captura una cantidad entre 1 y ${q}.`;
           return v.reason.trim() ? null : "Escribe el motivo.";
         },
-        build: (v) => ({ type: "RESOLVE_HOLD_TO_SCRAP", holdId: h.id, quantity: Number(v.quantity), reason: v.reason }),
+        build: (v) => ({
+          type: "RESOLVE_HOLD_TO_SCRAP",
+          holdId: h.id,
+          quantity: Number(v.quantity),
+          reason: v.reason,
+        }),
         confirmText: (v) =>
           `Se libera el HOLD “${h.reason}” mandando ${formatQty(Number(v.quantity))} piezas a SCRAP (queda auditado).`,
       });
@@ -315,7 +357,13 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
         if (v.partNumber === view.partNumber) return "Es el mismo número de parte.";
         return v.reason.trim() ? null : "Escribe el motivo.";
       },
-      build: () => ({ type: "CORRECT_PART_NUMBER", toProductId: "", toPartNumber: "", toProductActive: true, reason: "" }),
+      build: () => ({
+        type: "CORRECT_PART_NUMBER",
+        toProductId: "",
+        toPartNumber: "",
+        toProductActive: true,
+        reason: "",
+      }),
       submit: (v, base) => correctPnAction({ ...base, partNumber: v.partNumber, reason: v.reason }),
       confirmText: (v) =>
         `${view.partNumber} → ${v.partNumber}. La ruta congelada NO cambia; queda registrado el PN anterior.`,
@@ -329,7 +377,13 @@ const TONE: Record<Tone, string> = {
   neutral: "bg-white text-ink border-2 border-ink",
 };
 
-export function LoadActions({ view, partNumbers = [] }: { view: LoadView; partNumbers?: string[] }) {
+export function LoadActions({
+  view,
+  partNumbers = [],
+}: {
+  view: LoadView;
+  partNumbers?: string[];
+}) {
   const router = useRouter();
   const [open, setOpen] = useState<ActionDef | null>(null);
   const [values, setValues] = useState<FormValues>(EMPTY);

@@ -27,7 +27,7 @@ export type LoadEventPayloads = {
     partNumber: string;
     otherPartNumbers: string[];
   };
-  TICKET_PRINTED: { copies: number; format: string; reprint: boolean };
+  TICKET_PRINTED: { copies: number; format: string; reprint: boolean; reason?: string | null };
   CYCLE_SEALED: { stepId: string; processCode: string; quantity: number };
   QUALITY_SEALED: { stepId: string; processCode: string; quantity: number };
   PROCESS_COMPLETED: { stepId: string; processCode: string };
@@ -78,7 +78,7 @@ export type LoadEventPayloads = {
     holdId: string;
     comment: string;
     /** How the hold ended. Absent on events recorded before phase 5 (= RELEASED). */
-    resolution?: "RELEASED" | "SCRAP" | "RETURN_RESTOCK";
+    resolution?: "RELEASED" | "SCRAP" | "RETURN_RESTOCK" | "RETURN_REWORK";
   };
   PRE_WAREHOUSE_ENTERED: {
     fromStepId: string;
@@ -193,7 +193,7 @@ export type LoadEventPayloads = {
     partNumber: string;
     shopOrderNumber: string;
   };
-  RETURN_DISPOSITIONED: { returnId: string; resolution: "RESTOCK" | "SCRAP"; note: string };
+  RETURN_DISPOSITIONED: { returnId: string; resolution: "RESTOCK" | "SCRAP" | "REWORK"; note: string };
   /** BR-23: quantity reached 0. Terminal. */
   LOAD_DEPLETED: { stepId: string | null; processCode: string | null; reason: string };
   WAREHOUSE_ENTERED: { from: "Pre-almacén"; to: "Almacén" };

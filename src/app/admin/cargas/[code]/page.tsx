@@ -348,9 +348,12 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                   Disposición:{" "}
                   <b>
                     {
-                      { PENDING: "PENDIENTE", RESTOCK: "Regresa a inventario", SCRAP: "Scrap" }[
-                        d.returnInfo.resolution
-                      ]
+                      {
+                        PENDING: "PENDIENTE",
+                        RESTOCK: "Regresa a inventario (vía RCV)",
+                        SCRAP: "Scrap",
+                        REWORK: "Retrabajo",
+                      }[d.returnInfo.resolution]
                     }
                   </b>
                   {d.returnInfo.resolutionNote && ` · ${d.returnInfo.resolutionNote}`}

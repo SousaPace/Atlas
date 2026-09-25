@@ -35,7 +35,17 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
         select: { id: true, status: true, startedAt: true, requestedAt: true },
         orderBy: { requestedAt: "asc" },
       },
-      returnedAs: { select: { id: true, holdId: true, resolution: true } },
+      returnedAs: {
+        select: {
+          id: true,
+          holdId: true,
+          resolution: true,
+          originalLoad: {
+            select: { steps: { where: { kind: "NORMAL" }, orderBy: { position: "asc" } } },
+          },
+        },
+      },
+      _count: { select: { events: { where: { type: "TICKET_PRINTED" } } } },
     },
   });
 
@@ -104,6 +114,23 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
     activeRework: active && activeLast ? { id: active.id, lastStepId: activeLast.id } : null,
     pendingReturn:
       ret && ret.resolution === "PENDING" && ret.holdId ? { id: ret.id, holdId: ret.holdId } : null,
+    printCount: load._count.events,
+    referenceRoute: ret
+      ? ret.originalLoad.steps.map((st) => ({
+          id: st.id,
+          position: st.position,
+          processId: st.processId,
+          processCode: st.processCodeSnapshot,
+          processName: st.processNameSnapshot,
+          requiresQualitySeal: st.requiresQualitySeal,
+          targetMinutes: st.targetMinutesSnapshot,
+          kind: st.kind,
+          status: st.status,
+          arrivedAt: st.arrivedAt,
+          completedAt: st.completedAt,
+          seals: {},
+        }))
+      : null,
   };
 }
 
@@ -433,7 +460,13 @@ export async function persistDecision(
       entityId: before.id,
       before: json(stateSummary(before)),
       after: json(stateSummary(after)),
-      metadata: json({ code: before.code, events: events.map((e) => e.type), role: actor.role }),
+      metadata: json({
+        code: before.code,
+        events: events.map((e) => e.type),
+        role: actor.role,
+        // Print audit carries PRINT/REPRINT and the mandatory reprint reason (BR-27).
+        ...(events[0]?.type === "TICKET_PRINTED" ? { print: events[0].payload } : {}),
+      }),
       clientActionId: input.clientActionId,
       createdAt: now,
     },

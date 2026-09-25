@@ -61,9 +61,8 @@ function remainingRoute(s: LoadSnapshot, from: StepSnapshot): string {
  * B keeps its Load ID and gets revision+1 (LOAD-000002-m1); A keeps its ID and history and is
  * CLOSED only if emptied. Partial take from A is allowed (BR-03).
  *
- * BR-25 (provisional, conservative): both loads must be in production at the same process,
- * in the same validation state (both unvalidated, or both completed), with the same remaining
- * frozen route, and neither in rework.
+ * BR-25 (V1, no exceptions): both loads in production, same PN, same process, same validation
+ * state, same remaining frozen route; none on HOLD, in rework, in the warehouse or shipped.
  */
 export function linkLoads(
   source: LoadSnapshot,
@@ -268,6 +267,8 @@ export function splitForRework(
     rcvApproved: false,
     activeRework: null,
     pendingReturn: null,
+    printCount: 0,
+    referenceRoute: null,
   };
   const childEvents: LoadEvent[] = [
     {
@@ -409,6 +410,9 @@ export function receiveReturn(
     rcvApproved: false,
     activeRework: null,
     pendingReturn: { id: input.returnId, holdId },
+    printCount: 0,
+    // The returned pieces went through the original's frozen route: rework reference (BR-28).
+    referenceRoute: original.steps.filter((st) => st.kind === "NORMAL"),
   };
   const created = apply(
     initialState,

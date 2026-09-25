@@ -11,7 +11,7 @@ import { ROLE_LABELS, type Role } from "./states";
 export const PERMISSIONS = {
   "load.view": ["ADMIN", "CYCLE_COUNTER", "QUALITY", "FORKLIFT", "WAREHOUSE", "RCV"],
   "load.create": ["CYCLE_COUNTER"], // BR-08
-  "ticket.print": ["CYCLE_COUNTER"], // BR-08
+  "ticket.print": ["CYCLE_COUNTER", "WAREHOUSE", "ADMIN"], // BR-27 (scope per role in the domain)
   "cycle.confirm": ["CYCLE_COUNTER"], // BR-07
   "cycle.changeQuantity": ["CYCLE_COUNTER"], // BR-07
   "cycle.cancel": ["CYCLE_COUNTER"], // BR-07
@@ -41,7 +41,7 @@ export type Action = keyof typeof PERMISSIONS;
 export const ACTION_LABELS: Record<Action, string> = {
   "load.view": "consultar cargas",
   "load.create": "crear cargas",
-  "ticket.print": "imprimir tickets",
+  "ticket.print": "imprimir o reimprimir tickets",
   "cycle.confirm": "confirmar conteo (sello Cycle Counter)",
   "cycle.changeQuantity": "cambiar cantidad",
   "cycle.cancel": "cancelar validación",

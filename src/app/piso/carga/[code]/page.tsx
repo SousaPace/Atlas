@@ -107,6 +107,15 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
 
         <LoadActions view={view} />
 
+        {view.canPrintTicket && (
+          <Link
+            href={`/tickets/${view.code}`}
+            className="flex h-14 items-center justify-center rounded border-2 border-ink text-lg font-bold"
+          >
+            {view.printCount > 0 ? "REIMPRIMIR TICKET" : "IMPRIMIR TICKET"}
+          </Link>
+        )}
+
         <details className="rounded border border-line bg-panel p-3">
           <summary className="cursor-pointer font-bold">
             Ruta ({view.steps.length} procesos)

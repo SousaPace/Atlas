@@ -1,5 +1,11 @@
 import { parseScannedCode, displayLoadCode } from "@/domain/ids";
-import { availableCommands, blockedReason, type LoadCommandType } from "@/domain/load/commands";
+import {
+  availableCommands,
+  blockedReason,
+  canPrintTicket,
+  type LoadCommandType,
+} from "@/domain/load/commands";
+import { can } from "@/domain/permissions";
 import { currentStep, stepLabel, type Actor } from "@/domain/load/snapshot";
 import {
   displayStatus,
@@ -55,6 +61,8 @@ export type LoadView = {
   inRework: boolean;
   /** Completed NORMAL steps a rework can return to. */
   reworkTargets: { position: number; label: string }[];
+  canPrintTicket: boolean;
+  printCount: number;
   available: LoadCommandType[];
   /** Why the main requirement cannot be done by this user (null if it can). */
   mainBlockedReason: string | null;
@@ -156,9 +164,11 @@ export async function getLoadView(
     rcvApproved: s.rcvApproved,
     isPendingReturn: !!s.pendingReturn,
     inRework: !!s.activeRework,
-    reworkTargets: s.steps
-      .filter((st) => st.kind === "NORMAL" && st.status === "COMPLETED")
+    // Return loads use the original's frozen route as reference (BR-28).
+    reworkTargets: (s.referenceRoute ?? s.steps.filter((st) => st.kind === "NORMAL" && st.status === "COMPLETED"))
       .map((st) => ({ position: st.position, label: stepLabel(st) })),
+    canPrintTicket: can(actor.role, "ticket.print") && canPrintTicket(actor.role, s),
+    printCount: s.printCount,
     available: availableCommands(s, actor),
     mainBlockedReason: mainCmd ? blockedReason(s, mainCmd, actor) : null,
   };

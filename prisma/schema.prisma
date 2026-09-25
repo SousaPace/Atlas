@@ -99,7 +99,8 @@ enum ShipmentStatus {
 enum HoldResolution {
   RELEASED // material continues
   SCRAP // explicit hold resolution to scrap
-  RETURN_RESTOCK // customer return approved back to inventory (BR-26 provisional)
+  RETURN_RESTOCK // customer return goes back to inventory through RCV (BR-26)
+  RETURN_REWORK // customer return goes to a rework route (BR-28)
 }
 
 enum ReturnReason {
@@ -112,6 +113,7 @@ enum ReturnResolution {
   PENDING
   SCRAP
   RESTOCK
+  REWORK // BR-28: the return load itself runs a rework route (original never reopened)
 }
 
 enum ReworkStatus {

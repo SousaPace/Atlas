@@ -147,8 +147,10 @@ El QR y el Code 128 contienen **solo** el Load ID (`LOAD-000001`).
   la etiqueta de 15 × 10 cm se alimenta en vertical. QR arriba (~64 mm), Code 128 abajo (~92 mm
   de ancho). No se imprime cantidad, descripción ni estación.
 - **IMPRIMIR** registra el evento `TICKET_PRINTED` en el servidor y después abre el diálogo de
-  impresión del navegador (driver Zebra de Windows; escala 100 %, sin márgenes). Si ya se había
-  impreso, queda como reimpresión.
+  impresión del navegador (driver Zebra de Windows; escala 100 %, sin márgenes).
+- Quién imprime (BR-27): Cycle Counter y Admin cualquier carga; Almacén devoluciones y material
+  en pre-almacén/almacén. Si el ticket ya se imprimió, es **REIMPRESIÓN**: exige motivo, no crea
+  otra carga ni otro Load ID y queda auditada como `TICKET_REPRINT`.
 - **ZPL**: `GET /api/tickets/LOAD-000001/zpl` (con sesión y permiso). El QR va como bitmap
   `^GFA` porque `^BQ` nativo no pasa de ~26 mm. Los datos del usuario se sanean para que no puedan
   inyectar comandos ZPL.

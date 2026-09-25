@@ -110,6 +110,8 @@ export function createLoad(input: CreateLoadInput, actor: Actor, ctx: Ctx): Crea
     rcvApproved: false,
     activeRework: null,
     pendingReturn: null,
+    printCount: 0,
+    referenceRoute: null,
   };
 
   const events: LoadEvent[] = [

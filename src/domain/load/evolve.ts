@@ -21,7 +21,6 @@ export function evolve(
     case "RETURN_DISPOSITIONED": // the accompanying HOLD_RELEASED/SCRAP events change state
     case "SHOP_ORDER_PN_DIFFERS":
     case "RCV_REJECTED": // the accompanying HOLD_CREATED blocks the load
-    case "TICKET_PRINTED":
     case "VALIDATION_CANCELLED":
       return s;
 
@@ -123,6 +122,9 @@ export function evolve(
         quantity: e.payload.to,
         qualityState: e.payload.to === 0 ? "SCRAP" : s.qualityState,
       };
+
+    case "TICKET_PRINTED":
+      return { ...s, printCount: s.printCount + 1 };
 
     case "PN_CORRECTED":
       return { ...s, partNumber: e.payload.to, productId: e.payload.toProductId };

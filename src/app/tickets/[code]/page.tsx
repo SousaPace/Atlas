@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getTicketInfo } from "@/application/tickets";
 import { requirePermission, toActor } from "@/app/lib/session";
+import { isDomainError } from "@/domain/errors";
 import { getConfig } from "@/infrastructure/config/system-config";
 import { prisma } from "@/infrastructure/db/prisma";
 import { AppHeader } from "@/ui/app-header";
@@ -14,14 +15,25 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
   const user = await requirePermission("ticket.print");
   const { code } = await params;
   const { nueva } = await searchParams;
-  const info = await getTicketInfo(prisma, decodeURIComponent(code), toActor(user));
+  let info: Awaited<ReturnType<typeof getTicketInfo>> = null;
+  let denied: string | null = null;
+  try {
+    info = await getTicketInfo(prisma, decodeURIComponent(code), toActor(user));
+  } catch (e) {
+    if (!isDomainError(e)) throw e;
+    denied = e.message; // BR-27 scope
+  }
   const printing = await getConfig(prisma, "printing");
 
   return (
     <>
       <AppHeader user={user} />
       <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 p-4 print:m-0 print:block print:p-0">
-        {!info ? (
+        {denied ? (
+          <p className="rounded border-2 border-hold bg-hold-bg p-4 font-bold text-hold">
+            {denied}
+          </p>
+        ) : !info ? (
           <p className="rounded border-2 border-hold bg-hold-bg p-4 font-bold text-hold">
             No existe la carga “{decodeURIComponent(code)}”.
           </p>
@@ -37,8 +49,8 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
               <h1 className="font-mono text-2xl font-black">{info.loadCode}</h1>
               {info.alreadyPrinted && (
                 <p className="rounded border-2 border-warn bg-warn-bg p-2 text-sm font-semibold text-warn">
-                  Este ticket ya se imprimió antes: la nueva impresión quedará registrada como
-                  REIMPRESIÓN.
+                  Este ticket ya se imprimió: la nueva impresión es una REIMPRESIÓN (mismo Load ID,
+                  no crea otra carga) y requiere motivo.
                 </p>
               )}
               <PrintControls
@@ -47,6 +59,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
                 networkPrinter={
                   printing.mode === "NETWORK_ZPL" && printing.host ? printing.host : null
                 }
+                alreadyPrinted={info.alreadyPrinted}
               />
               <a
                 href={`/api/tickets/${info.loadCode}/zpl`}

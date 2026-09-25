@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DomainError } from "@/domain/errors";
 import { parseScannedCode } from "@/domain/ids";
+import { canPrintTicket, type LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
 import { assertCan } from "@/domain/permissions";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -15,12 +16,7 @@ import type { Deps } from "./deps";
 export type TicketInfo = TicketData & { version: number; alreadyPrinted: boolean };
 
 /** Data printed on the ticket. "Impreso por" is whoever prints it now. */
-export async function getTicketInfo(
-  db: PrismaClient,
-  rawCode: string,
-  actor: Actor,
-  now = new Date(),
-) {
+export async function getTicketInfo(db: PrismaClient, rawCode: string, actor: Actor, now = new Date()) {
   assertCan(actor.role, "ticket.print");
   const code = parseScannedCode(rawCode);
   if (!code) return null;
@@ -29,12 +25,20 @@ export async function getTicketInfo(
     select: {
       code: true,
       version: true,
+      inventoryState: true,
       product: { select: { partNumber: true } },
       shopOrder: { select: { number: true } },
       _count: { select: { events: { where: { type: "TICKET_PRINTED" } } } },
     },
   });
   if (!load) return null;
+  // BR-27 scope: e.g. WAREHOUSE prints returns and material under its operation only.
+  if (!canPrintTicket(actor.role, load)) {
+    throw new DomainError(
+      "FORBIDDEN",
+      `Tu rol no imprime el ticket de ${load.code} (está en ${load.inventoryState === "PRODUCTION" ? "producción" : load.inventoryState}).`,
+    );
+  }
   const { timeZone } = await getConfig(db, "shifts");
   return {
     loadCode: load.code,
@@ -51,6 +55,8 @@ export const printRequestSchema = z.object({
   clientActionId: z.uuid(),
   loadCode: z.string().min(1).max(40),
   expectedVersion: z.number().int().min(1),
+  /** Mandatory when the ticket was already printed (REPRINT); checked in the domain. */
+  reason: z.string().trim().max(500).nullish(),
 });
 
 /** Records that the ticket was sent to the browser print dialog. */
@@ -58,14 +64,18 @@ export async function recordBrowserPrint(deps: Deps, actor: Actor, raw: unknown)
   const req = printRequestSchema.parse(raw);
   const info = await getTicketInfo(deps.db, req.loadCode, actor);
   if (!info) throw new DomainError("NOT_FOUND", "No existe la carga.");
+  // Typed on purpose: the use-case input is `unknown`, so this is where the compiler checks it.
+  const command: LoadCommand = {
+    type: "RECORD_TICKET_PRINT",
+    copies: 1,
+    format: "BROWSER_100x150",
+    reason: req.reason ?? null,
+  };
   return executeLoadCommand(deps, actor, {
-    ...req,
-    command: {
-      type: "RECORD_TICKET_PRINT",
-      copies: 1,
-      format: "BROWSER_100x150",
-      reprint: info.alreadyPrinted,
-    },
+    clientActionId: req.clientActionId,
+    loadCode: req.loadCode,
+    expectedVersion: req.expectedVersion,
+    command,
   });
 }
 
@@ -88,6 +98,10 @@ export async function printOnNetworkZebra(
   }
   const info = await getTicketInfo(deps.db, req.loadCode, actor);
   if (!info) throw new DomainError("NOT_FOUND", "No existe la carga.");
+  if (info.alreadyPrinted && !req.reason?.trim()) {
+    // Validate before touching the printer: a reprint needs its reason (BR-27).
+    throw new DomainError("INVALID_INPUT", "Falta capturar el motivo de la reimpresión.");
+  }
   const printer = deps.printerFactory(cfg.host, cfg.port);
   try {
     await printer.send(buildTicketZpl(info, { dpi: cfg.dpi, darkness: cfg.darkness }));
@@ -98,13 +112,17 @@ export async function printOnNetworkZebra(
       `No se pudo enviar a la impresora ${printer.name}. Revisa que esté encendida y conectada.`,
     );
   }
+  // Typed on purpose: the use-case input is `unknown`, so this is where the compiler checks it.
+  const command: LoadCommand = {
+    type: "RECORD_TICKET_PRINT",
+    copies: 1,
+    format: `ZPL_${cfg.dpi}DPI`,
+    reason: req.reason ?? null,
+  };
   return executeLoadCommand(deps, actor, {
-    ...req,
-    command: {
-      type: "RECORD_TICKET_PRINT",
-      copies: 1,
-      format: `ZPL_${cfg.dpi}DPI`,
-      reprint: info.alreadyPrinted,
-    },
+    clientActionId: req.clientActionId,
+    loadCode: req.loadCode,
+    expectedVersion: req.expectedVersion,
+    command,
   });
 }

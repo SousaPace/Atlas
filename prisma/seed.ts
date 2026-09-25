@@ -116,7 +116,7 @@ async function main() {
     tick(25);
     const r = await createLoadUseCase(deps, cc, { clientActionId: randomUUID(), partNumber, shopOrderNumber, quantity });
     tick(3);
-    await run(cc, r.code, { type: "RECORD_TICKET_PRINT", copies: 1, format: "BROWSER_100x150", reprint: false });
+    await run(cc, r.code, { type: "RECORD_TICKET_PRINT", copies: 1, format: "BROWSER_100x150" });
     return r.code;
   }
   async function run(who: Actor, code: string, command: LoadCommand) {
