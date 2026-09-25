@@ -1,0 +1,23 @@
+/**
+ * Runs a command with DATABASE_URL pointed at TEST_DATABASE_URL.
+ * Usage: tsx scripts/with-test-db.ts prisma migrate deploy
+ */
+import "dotenv/config";
+import { spawnSync } from "node:child_process";
+
+const testUrl = process.env.TEST_DATABASE_URL;
+if (!testUrl) {
+  console.error("TEST_DATABASE_URL is not set");
+  process.exit(1);
+}
+const [cmd, ...args] = process.argv.slice(2);
+if (!cmd) {
+  console.error("Usage: tsx scripts/with-test-db.ts <command> [...args]");
+  process.exit(1);
+}
+const result = spawnSync(cmd, args, {
+  stdio: "inherit",
+  env: { ...process.env, DATABASE_URL: testUrl },
+  shell: process.platform === "win32",
+});
+process.exit(result.status ?? 1);
