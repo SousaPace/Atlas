@@ -26,17 +26,22 @@ async function create(quantity = 150) {
   });
 }
 
-function exec(
+/** Runs a command as if the operator just loaded a fresh screen (unless a version is given). */
+async function exec(
   who: Actor,
   loadCode: string,
   command: LoadCommand,
   extra: { clientActionId?: string; expectedVersion?: number } = {},
 ) {
+  const expectedVersion =
+    extra.expectedVersion ??
+    (await db.load.findUnique({ where: { code: loadCode } }))?.version ??
+    1;
   return executeLoadCommand(deps, who, {
     clientActionId: extra.clientActionId ?? id(),
     loadCode,
     command,
-    expectedVersion: extra.expectedVersion,
+    expectedVersion,
   });
 }
 
@@ -163,8 +168,19 @@ describe("idempotency (client_action_id)", () => {
   it("same action sent twice does not duplicate events", async () => {
     const { code } = await create();
     const clientActionId = id();
-    const first = await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" }, { clientActionId });
-    const second = await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" }, { clientActionId });
+    // a retry resends exactly the same request, including the version the screen showed
+    const first = await exec(
+      fx.users.cc,
+      code,
+      { type: "CONFIRM_CYCLE" },
+      { clientActionId, expectedVersion: 1 },
+    );
+    const second = await exec(
+      fx.users.cc,
+      code,
+      { type: "CONFIRM_CYCLE" },
+      { clientActionId, expectedVersion: 1 },
+    );
     expect(first.replayed).toBe(false);
     expect(second.replayed).toBe(true);
     expect(second.version).toBe(first.version);
@@ -177,7 +193,7 @@ describe("idempotency (client_action_id)", () => {
     const clientActionId = id();
     const results = await Promise.all(
       Array.from({ length: 5 }, () =>
-        exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" }, { clientActionId }),
+        exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" }, { clientActionId, expectedVersion: 1 }),
       ),
     );
     expect(results.filter((r) => !r.replayed)).toHaveLength(1);
@@ -225,34 +241,63 @@ describe("concurrency", () => {
   it("two Cycle Counters confirming at the same time → exactly one seal", async () => {
     const { code } = await create();
     const results = await Promise.allSettled([
-      exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" }),
-      exec(fx.users.cc2, code, { type: "CONFIRM_CYCLE" }),
+      exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" }, { expectedVersion: 1 }),
+      exec(fx.users.cc2, code, { type: "CONFIRM_CYCLE" }, { expectedVersion: 1 }),
     ]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     const rejected = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
-    expect((rejected.reason as DomainError).code).toBe("SEAL_DUPLICATE");
+    expect((rejected.reason as DomainError).code).toBe("STALE_STATE");
     expect(await db.seal.count()).toBe(1);
     expect((await db.load.findUniqueOrThrow({ where: { code } })).version).toBe(2);
   });
 
-  it("many mixed concurrent operations leave a consistent state", async () => {
+  it("operators acting on the same screen: exactly one wins, the rest must refresh", async () => {
     const { code } = await create();
     const { cc, cc2, qa, fork } = fx.users;
-    await Promise.allSettled([
-      exec(cc, code, { type: "CONFIRM_CYCLE" }),
-      exec(cc2, code, { type: "CONFIRM_CYCLE" }),
-      exec(fork, code, { type: "MOVE" }),
-      exec(fork, code, { type: "MOVE" }),
-      exec(qa, code, { type: "PLACE_HOLD", reason: "revisión" }),
+    const v1 = { expectedVersion: 1 };
+    const results = await Promise.allSettled([
+      exec(cc, code, { type: "CONFIRM_CYCLE" }, v1),
+      exec(cc2, code, { type: "CONFIRM_CYCLE" }, v1),
+      exec(fork, code, { type: "MOVE" }, v1),
+      exec(qa, code, { type: "PLACE_HOLD", reason: "revisión" }, v1),
     ]);
+    const ok = results.filter((r) => r.status === "fulfilled");
+    expect(ok.length).toBeLessThanOrEqual(1); // MOVE can never succeed at v1 (no seal yet)
+    for (const r of results) {
+      if (r.status === "rejected") {
+        expect(["STALE_STATE", "SEAL_MISSING"]).toContain((r.reason as DomainError).code);
+      }
+    }
     const load = await db.load.findUniqueOrThrow({ where: { code } });
-    const events = await db.loadEvent.findMany({ where: { loadId: load.id } });
-    // one version per successful command; events never share a version with another command
-    const versions = new Set(events.map((e) => e.loadVersion));
-    expect(Math.max(...versions)).toBe(load.version);
-    // only step 100 can be sealed, and at most once (a hold may have won the race first)
-    expect(await db.seal.count()).toBeLessThanOrEqual(1);
+    expect(load.version).toBe(1 + ok.length);
+    expect(
+      await db.loadEvent.count({ where: { loadId: load.id, loadVersion: { gt: 1 } } }),
+    ).toBeLessThanOrEqual(2);
     expect(await db.seal.count({ where: { routeStep: { position: { gt: 1 } } } })).toBe(0);
+  });
+
+  it("without a stale check, a late confirmation would seal the next step: required version prevents it", async () => {
+    const { code } = await create();
+    await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" }, { expectedVersion: 1 });
+    await exec(fx.users.fork, code, { type: "MOVE" }, { expectedVersion: 2 });
+    // cc2 still has the version-1 screen of step 100 open
+    await expectDomainError(
+      exec(fx.users.cc2, code, { type: "CONFIRM_CYCLE" }, { expectedVersion: 1 }),
+      "STALE_STATE",
+    );
+    expect(await db.seal.count()).toBe(1);
+  });
+
+  it("missing expectedVersion is rejected as invalid input", async () => {
+    const { code } = await create();
+    await expectDomainError(
+      executeLoadCommand(deps, fx.users.cc, {
+        clientActionId: id(),
+        loadCode: code,
+        command: { type: "CONFIRM_CYCLE" },
+      }),
+      "INVALID_INPUT",
+    );
   });
 
   it("acting on a stale screen (expectedVersion) is rejected", async () => {

@@ -44,8 +44,11 @@ export const loadCommandSchema = z.discriminatedUnion("type", [
 export const loadCommandRequestSchema = z.object({
   clientActionId: z.uuid(),
   loadCode: z.string().min(1).max(40),
-  /** Version the operator was looking at. Rejects actions based on a stale screen. */
-  expectedVersion: z.number().int().min(1).nullish(),
+  /**
+   * Version the operator was looking at (REQUIRED). Rejects actions based on a stale screen,
+   * e.g. a Cycle Counter confirming after a forklift already moved the load to the next step.
+   */
+  expectedVersion: z.number().int().min(1),
   command: loadCommandSchema,
 });
 
@@ -92,7 +95,7 @@ export async function executeLoadCommand(
         },
         async () => {
           const locked = await lockLoadByCode(tx, code);
-          if (req.expectedVersion != null && req.expectedVersion !== locked.version) {
+          if (req.expectedVersion !== locked.version) {
             throw new DomainError(
               "STALE_STATE",
               `La carga ${code} cambió mientras la veías. Revisa la información actualizada y confirma de nuevo.`,

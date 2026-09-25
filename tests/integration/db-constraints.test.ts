@@ -62,6 +62,7 @@ describe("append-only history", () => {
     await executeLoadCommand({ db }, fx.users.qa, {
       clientActionId: id(),
       loadCode: code,
+      expectedVersion: 1,
       command: { type: "PLACE_HOLD", reason: "Porosidad" },
     });
     await expect(db.$executeRawUnsafe(`DELETE FROM hold`)).rejects.toThrow(/IMMUTABLE_ROW/);

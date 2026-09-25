@@ -65,7 +65,7 @@ executeLoadCommand(cmd):
     INSERT client_action(client_action_id, …)           -- idempotencia (PK única)
       ON CONFLICT → devolver resultado ya guardado, sin re-ejecutar
     SELECT … FROM load WHERE id = $1 FOR UPDATE          -- serializa operaciones sobre la carga
-    si cmd.expectedVersion ≠ load.version → error "La carga cambió"   -- optimistic check
+    si cmd.expectedVersion ≠ load.version → error "La carga cambió"   -- OBLIGATORIO en todo comando
     snapshot = cargar agregado (carga + pasos + sellos + holds …)
     eventos  = domain.decide(snapshot, cmd, actor)        -- puede lanzar DomainError
     INSERT load_event(…, load_version = version+1 …)      -- UNIQUE(load_id, load_version)
