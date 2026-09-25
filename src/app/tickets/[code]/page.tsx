@@ -1,0 +1,67 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { getTicketInfo } from "@/application/tickets";
+import { requirePermission, toActor } from "@/app/lib/session";
+import { getConfig } from "@/infrastructure/config/system-config";
+import { prisma } from "@/infrastructure/db/prisma";
+import { AppHeader } from "@/ui/app-header";
+import { PrintControls } from "./print-controls";
+import { TicketLabel } from "./ticket-label";
+
+export const metadata: Metadata = { title: "Ticket" };
+
+export default async function TicketPage({ params, searchParams }: PageProps<"/tickets/[code]">) {
+  const user = await requirePermission("ticket.print");
+  const { code } = await params;
+  const { nueva } = await searchParams;
+  const info = await getTicketInfo(prisma, decodeURIComponent(code), toActor(user));
+  const printing = await getConfig(prisma, "printing");
+
+  return (
+    <>
+      <AppHeader user={user} />
+      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 p-4 print:m-0 print:block print:p-0">
+        {!info ? (
+          <p className="rounded border-2 border-hold bg-hold-bg p-4 font-bold text-hold">
+            No existe la carga “{decodeURIComponent(code)}”.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-6 md:flex-row md:items-start print:block">
+            <TicketLabel t={info} />
+            <div className="flex flex-1 flex-col gap-3 print:hidden">
+              {nueva && (
+                <p className="rounded border-2 border-ok bg-ok-bg p-3 text-lg font-bold text-ok">
+                  ✓ Carga {info.loadCode} creada. Imprime su ticket.
+                </p>
+              )}
+              <h1 className="font-mono text-2xl font-black">{info.loadCode}</h1>
+              {info.alreadyPrinted && (
+                <p className="rounded border-2 border-warn bg-warn-bg p-2 text-sm font-semibold text-warn">
+                  Este ticket ya se imprimió antes: la nueva impresión quedará registrada como REIMPRESIÓN.
+                </p>
+              )}
+              <PrintControls
+                loadCode={info.loadCode}
+                version={info.version}
+                networkPrinter={printing.mode === "NETWORK_ZPL" && printing.host ? printing.host : null}
+              />
+              <a
+                href={`/api/tickets/${info.loadCode}/zpl`}
+                className="text-sm font-semibold text-wait underline"
+              >
+                Descargar ZPL ({printing.dpi} dpi)
+              </a>
+              <Link href="/tickets/nuevo" className="text-sm font-semibold text-wait underline">
+                Crear otro ticket
+              </Link>
+              <p className="text-xs text-ink-3">
+                Formato 100 × 150 mm vertical (la Zebra 105SLPlus imprime máximo 104 mm de ancho). En el diálogo de
+                impresión elige la Zebra, escala 100 % y sin márgenes.
+              </p>
+            </div>
+          </div>
+        )}
+      </main>
+    </>
+  );
+}

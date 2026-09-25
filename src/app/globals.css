@@ -1,26 +1,75 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/*
+ * Industrial theme: light, high contrast (plant lighting, cheap phone screens), few colors.
+ * Status colors are ALWAYS paired with text + icon (see ui/status-badge).
+ */
+@theme {
+  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "Roboto Mono", Consolas, monospace;
+
+  --color-ink: #0f1419;
+  --color-ink-2: #3d4650;
+  --color-ink-3: #6b7580;
+  --color-line: #cfd5db;
+  --color-panel: #ffffff;
+  --color-canvas: #eef1f4;
+  --color-brand: #12324f;
+  --color-brand-ink: #ffffff;
+
+  --color-ok: #0f6b2f;
+  --color-ok-bg: #dcf2e3;
+  --color-hold: #b3121b;
+  --color-hold-bg: #fde2e2;
+  --color-warn: #8a4b00;
+  --color-warn-bg: #fdecc8;
+  --color-wait: #144f9e;
+  --color-wait-bg: #dde9fb;
+  --color-done: #2a3440;
+  --color-done-bg: #e3e7eb;
+  --color-mock: #7a2e00;
+  --color-mock-bg: #ffd166;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-wait);
+  outline-offset: 2px;
+}
+
+/* Remove number spinners: operators type counts on phones. */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+/* Ticket printing: a named page so only the label sheet uses the 100×150 mm format. */
+@page ticket {
+  size: 100mm 150mm;
+  margin: 0;
+}
+@media print {
+  body {
+    background: #fff;
+  }
+  .ticket-sheet {
+    page: ticket;
+    box-shadow: none !important;
+    border: 0 !important;
+    margin: 0 !important;
+  }
 }

@@ -1,0 +1,69 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useRef, useState, useTransition } from "react";
+import { uuidv4 } from "@/ui/uuid";
+import { browserPrintAction, zebraPrintAction } from "../actions";
+
+export function PrintControls(props: { loadCode: string; version: number; networkPrinter: string | null }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const actionId = useRef<string | null>(null);
+
+  function run(kind: "browser" | "zebra") {
+    const request = {
+      clientActionId: (actionId.current ??= uuidv4()),
+      loadCode: props.loadCode,
+      expectedVersion: props.version,
+    };
+    start(async () => {
+      try {
+        const res = await (kind === "browser" ? browserPrintAction : zebraPrintAction)(request);
+        if (!res.ok) {
+          actionId.current = null;
+          if (res.error.code === "UNAUTHENTICATED") return router.push("/login?expired=1");
+          setMsg({ ok: false, text: res.error.message });
+          if (res.error.code === "STALE_STATE") router.refresh();
+          return;
+        }
+        actionId.current = null;
+        setMsg({ ok: true, text: kind === "browser" ? "Impresión registrada." : "Enviado a la Zebra y registrado." });
+        router.refresh();
+        // Print only after the server confirmed the record.
+        if (kind === "browser") setTimeout(() => window.print(), 50);
+      } catch {
+        setMsg({ ok: false, text: "Sin respuesta del servidor. Intenta de nuevo (no se duplicará)." });
+      }
+    });
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <button
+        disabled={pending}
+        onClick={() => run("browser")}
+        className="h-16 rounded bg-brand text-xl font-black text-brand-ink disabled:opacity-60"
+      >
+        {pending ? "REGISTRANDO…" : "IMPRIMIR"}
+      </button>
+      {props.networkPrinter && (
+        <button
+          disabled={pending}
+          onClick={() => run("zebra")}
+          className="h-14 rounded border-2 border-brand text-lg font-bold text-brand disabled:opacity-60"
+        >
+          Enviar directo a Zebra ({props.networkPrinter})
+        </button>
+      )}
+      {msg && (
+        <p
+          role="status"
+          className={`rounded border-2 p-2 font-semibold ${msg.ok ? "border-ok bg-ok-bg text-ok" : "border-hold bg-hold-bg text-hold"}`}
+        >
+          {msg.text}
+        </p>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,371 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useRef, useState, useTransition } from "react";
+import type { LoadView } from "@/application/queries/load-view";
+import type { LoadCommand, LoadCommandType } from "@/domain/load/commands";
+import { formatQty } from "@/ui/format";
+import { uuidv4 } from "@/ui/uuid";
+import { loadCommandAction } from "../../actions";
+
+type Tone = "primary" | "danger" | "neutral";
+
+/** An action the operator can open, fill in and confirm. */
+type ActionDef = {
+  key: string;
+  type: LoadCommandType;
+  label: string;
+  tone: Tone;
+  /** What the confirmation panel asks for. */
+  fields?: ("quantity" | "reason" | "comment" | "note")[];
+  reasonLabel?: string;
+  build: (v: FormValues) => LoadCommand;
+  /** Validation shown before sending (server re-validates everything). */
+  check?: (v: FormValues) => string | null;
+  confirmText: (v: FormValues) => string;
+};
+
+type FormValues = { quantity: string; reason: string; comment: string; note: string };
+const EMPTY: FormValues = { quantity: "", reason: "", comment: "", note: "" };
+
+type Outcome =
+  | { kind: "success"; message: string }
+  | { kind: "error"; message: string; stale: boolean }
+  | { kind: "network" };
+
+function actionsFor(view: LoadView): ActionDef[] {
+  const has = (t: LoadCommandType) => view.available.includes(t);
+  const q = view.quantity;
+  const step = view.currentStep?.label ?? "";
+  const defs: ActionDef[] = [];
+
+  if (has("CONFIRM_CYCLE"))
+    defs.push({
+      key: "confirm",
+      type: "CONFIRM_CYCLE",
+      label: `CONFIRMAR ${formatQty(q)} PIEZAS`,
+      tone: "primary",
+      build: () => ({ type: "CONFIRM_CYCLE" }),
+      confirmText: () => `Confirmas que hay ${formatQty(q)} piezas físicas en ${step}.`,
+    });
+  if (has("SEAL_QUALITY"))
+    defs.push({
+      key: "quality",
+      type: "SEAL_QUALITY",
+      label: "DAR SELLO DE CALIDAD",
+      tone: "primary",
+      build: () => ({ type: "SEAL_QUALITY" }),
+      confirmText: () => `Sello de Calidad en ${step} (${formatQty(q)} piezas).`,
+    });
+  if (has("MOVE"))
+    defs.push({
+      key: "move",
+      type: "MOVE",
+      label: `MOVER A ${view.nextStepLabel?.toUpperCase() ?? "SIGUIENTE"}`,
+      tone: "primary",
+      build: () => ({ type: "MOVE" }),
+      confirmText: () => `Mover de ${step} a ${view.nextStepLabel}.`,
+    });
+  if (has("APPROVE_RCV"))
+    defs.push({
+      key: "rcv-ok",
+      type: "APPROVE_RCV",
+      label: "APROBAR RCV",
+      tone: "primary",
+      fields: ["comment"],
+      build: (v) => ({ type: "APPROVE_RCV", comment: v.comment || null }),
+      confirmText: () => `Aprobar RCV de ${formatQty(q)} piezas.`,
+    });
+  if (has("ENTER_WAREHOUSE"))
+    defs.push({
+      key: "wh",
+      type: "ENTER_WAREHOUSE",
+      label: "DAR ENTRADA A ALMACÉN",
+      tone: "primary",
+      build: () => ({ type: "ENTER_WAREHOUSE" }),
+      confirmText: () => `Entrada a almacén de ${formatQty(q)} piezas.`,
+    });
+  if (has("RESOLVE_INCREASE") && view.pendingDiscrepancy) {
+    const d = view.pendingDiscrepancy;
+    defs.push(
+      {
+        key: "inc-ok",
+        type: "RESOLVE_INCREASE",
+        label: `APROBAR AUMENTO ${d.previousQty} → ${d.proposedQty}`,
+        tone: "primary",
+        fields: ["note"],
+        check: (v) => (v.note.trim() ? null : "Escribe una nota de resolución."),
+        build: (v) => ({ type: "RESOLVE_INCREASE", discrepancyId: d.id, approve: true, note: v.note }),
+        confirmText: () => `La cantidad cambiará de ${d.previousQty} a ${d.proposedQty}.`,
+      },
+      {
+        key: "inc-no",
+        type: "RESOLVE_INCREASE",
+        label: "RECHAZAR AUMENTO",
+        tone: "danger",
+        fields: ["note"],
+        check: (v) => (v.note.trim() ? null : "Escribe una nota de resolución."),
+        build: (v) => ({ type: "RESOLVE_INCREASE", discrepancyId: d.id, approve: false, note: v.note }),
+        confirmText: () => `Se conserva la cantidad de ${d.previousQty}.`,
+      },
+    );
+  }
+  if (has("CHANGE_QUANTITY"))
+    defs.push({
+      key: "qty",
+      type: "CHANGE_QUANTITY",
+      label: "CAMBIAR CANTIDAD",
+      tone: "neutral",
+      fields: ["quantity", "reason"],
+      reasonLabel: "Motivo (obligatorio si aumenta o queda en 0)",
+      check: (v) => {
+        const n = Number(v.quantity);
+        if (v.quantity === "" || !Number.isInteger(n) || n < 0) return "Captura la cantidad física (0 o más).";
+        if (n === q) return "Es la misma cantidad del sistema: usa CONFIRMAR.";
+        if ((n > q || n === 0) && !v.reason.trim()) return "Escribe el motivo.";
+        return null;
+      },
+      build: (v) => ({ type: "CHANGE_QUANTITY", newQuantity: Number(v.quantity), reason: v.reason || null }),
+      confirmText: (v) => {
+        const n = Number(v.quantity);
+        if (n === 0) return `La carga quedará VACÍA (0). Pérdida de ${formatQty(q)} piezas. Ya no podrá continuar.`;
+        if (n > q)
+          return `Aumento ${formatQty(q)} → ${formatQty(n)} (+${formatQty(n - q)}). NO se aplica todavía: la carga quedará BLOQUEADA hasta que Admin apruebe.`;
+        return `${formatQty(q)} → ${formatQty(n)}: pérdida de ${formatQty(q - n)} piezas en ${step}. Después debes CONFIRMAR.`;
+      },
+    });
+  if (has("REJECT_RCV"))
+    defs.push({
+      key: "rcv-no",
+      type: "REJECT_RCV",
+      label: "RECHAZAR EN RCV",
+      tone: "danger",
+      fields: ["reason"],
+      reasonLabel: "Motivo del rechazo",
+      check: (v) => (v.reason.trim() ? null : "Escribe el motivo del rechazo."),
+      build: (v) => ({ type: "REJECT_RCV", reason: v.reason }),
+      confirmText: () => "La carga quedará en HOLD y no podrá entrar a almacén.",
+    });
+  if (has("PLACE_HOLD"))
+    defs.push({
+      key: "hold",
+      type: "PLACE_HOLD",
+      label: "PONER EN HOLD",
+      tone: "danger",
+      fields: ["reason", "comment"],
+      reasonLabel: "Motivo del HOLD",
+      check: (v) => (v.reason.trim() ? null : "Escribe el motivo del HOLD."),
+      build: (v) => ({ type: "PLACE_HOLD", reason: v.reason, comment: v.comment || null }),
+      confirmText: () => "La carga quedará bloqueada de inmediato.",
+    });
+  if (has("RELEASE_HOLD"))
+    for (const h of view.openHolds)
+      defs.push({
+        key: `release-${h.id}`,
+        type: "RELEASE_HOLD",
+        label: `LIBERAR HOLD: ${h.reason}`,
+        tone: "neutral",
+        fields: ["comment"],
+        check: (v) => (v.comment.trim() ? null : "Escribe el comentario de liberación."),
+        build: (v) => ({ type: "RELEASE_HOLD", holdId: h.id, comment: v.comment }),
+        confirmText: () => `Liberar el HOLD “${h.reason}”.`,
+      });
+  if (has("CANCEL_VALIDATION"))
+    defs.push({
+      key: "cancel",
+      type: "CANCEL_VALIDATION",
+      label: "NO PUEDO VALIDAR (CANCELAR)",
+      tone: "neutral",
+      fields: ["reason"],
+      reasonLabel: "Motivo",
+      check: (v) => (v.reason.trim() ? null : "Escribe el motivo."),
+      build: (v) => ({ type: "CANCEL_VALIDATION", reason: v.reason }),
+      confirmText: () => "No se modifica la carga; solo se registra el motivo.",
+    });
+  return defs;
+}
+
+const TONE: Record<Tone, string> = {
+  primary: "bg-ok text-white",
+  danger: "bg-hold text-white",
+  neutral: "bg-white text-ink border-2 border-ink",
+};
+
+export function LoadActions({ view }: { view: LoadView }) {
+  const router = useRouter();
+  const [open, setOpen] = useState<ActionDef | null>(null);
+  const [values, setValues] = useState<FormValues>(EMPTY);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [pending, startTransition] = useTransition();
+  // One id per intended action. Kept across network retries so the server can deduplicate.
+  const actionId = useRef<string | null>(null);
+
+  const defs = actionsFor(view);
+
+  function openAction(def: ActionDef) {
+    actionId.current = uuidv4();
+    setOpen(def);
+    setValues(EMPTY);
+    setFormError(null);
+    setOutcome(null);
+  }
+
+  function send() {
+    if (!open || pending) return;
+    const err = open.check?.(values) ?? null;
+    if (err) return setFormError(err);
+    setFormError(null);
+    const def = open;
+    const request = {
+      clientActionId: (actionId.current ??= uuidv4()),
+      loadCode: view.code,
+      expectedVersion: view.version,
+      command: def.build(values),
+    };
+    startTransition(async () => {
+      try {
+        const res = await loadCommandAction(request);
+        if (res.ok) {
+          actionId.current = null;
+          setOpen(null);
+          setOutcome({ kind: "success", message: `${def.label.replace(/\s+/g, " ")} — registrado.` });
+          router.refresh();
+        } else if (res.error.code === "UNAUTHENTICATED") {
+          router.push("/login?expired=1");
+        } else {
+          actionId.current = null; // a rejected action is final; a new attempt is a new action
+          setOutcome({ kind: "error", message: res.error.message, stale: res.error.code === "STALE_STATE" });
+        }
+      } catch {
+        // Network failure: we don't know if it reached the server. Retrying with the SAME id is safe.
+        setOutcome({ kind: "network" });
+      }
+    });
+  }
+
+  return (
+    <section className="flex flex-col gap-2" aria-live="polite">
+      {outcome?.kind === "success" && (
+        <p className="rounded border-2 border-ok bg-ok-bg p-3 text-lg font-bold text-ok">✓ {outcome.message}</p>
+      )}
+      {outcome?.kind === "error" && (
+        <div role="alert" className="rounded border-2 border-hold bg-hold-bg p-3 text-hold">
+          <p className="text-lg font-bold whitespace-pre-line">{outcome.message}</p>
+          {outcome.stale && (
+            <button
+              onClick={() => {
+                setOutcome(null);
+                router.refresh();
+              }}
+              className="mt-2 h-12 w-full rounded bg-hold font-bold text-white"
+            >
+              ACTUALIZAR INFORMACIÓN
+            </button>
+          )}
+        </div>
+      )}
+      {outcome?.kind === "network" && (
+        <div role="alert" className="rounded border-2 border-warn bg-warn-bg p-3 text-warn">
+          <p className="text-lg font-bold">Sin respuesta del servidor. No sabemos si se registró.</p>
+          <p className="text-sm">Reintentar es seguro: no se duplicará.</p>
+          <button onClick={send} disabled={pending} className="mt-2 h-12 w-full rounded bg-warn font-bold text-white">
+            {pending ? "Reintentando…" : "REINTENTAR"}
+          </button>
+        </div>
+      )}
+
+      {open ? (
+        <div className="flex flex-col gap-3 rounded border-2 border-ink bg-panel p-3">
+          <p className="text-lg font-black">{open.label}</p>
+          {open.fields?.includes("quantity") && (
+            <label className="flex flex-col gap-1 font-semibold">
+              Cantidad física contada
+              <input
+                autoFocus
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={values.quantity}
+                onChange={(e) => setValues({ ...values, quantity: e.target.value.replace(/\D/g, "") })}
+                className="h-16 rounded border-2 border-ink px-3 text-3xl font-black"
+              />
+            </label>
+          )}
+          {open.fields?.includes("reason") && (
+            <label className="flex flex-col gap-1 font-semibold">
+              {open.reasonLabel ?? "Motivo"}
+              <input
+                autoFocus={!open.fields.includes("quantity")}
+                value={values.reason}
+                maxLength={200}
+                onChange={(e) => setValues({ ...values, reason: e.target.value })}
+                className="h-14 rounded border-2 border-ink px-3 text-lg"
+              />
+            </label>
+          )}
+          {open.fields?.includes("comment") && (
+            <label className="flex flex-col gap-1 font-semibold">
+              Comentario
+              <textarea
+                value={values.comment}
+                maxLength={1000}
+                rows={2}
+                onChange={(e) => setValues({ ...values, comment: e.target.value })}
+                className="rounded border-2 border-ink p-2 text-lg"
+              />
+            </label>
+          )}
+          {open.fields?.includes("note") && (
+            <label className="flex flex-col gap-1 font-semibold">
+              Nota de resolución
+              <input
+                autoFocus
+                value={values.note}
+                maxLength={500}
+                onChange={(e) => setValues({ ...values, note: e.target.value })}
+                className="h-14 rounded border-2 border-ink px-3 text-lg"
+              />
+            </label>
+          )}
+          {(!open.check || !open.check(values)) && (
+            <p className="rounded bg-canvas p-2 font-semibold">{open.confirmText(values)}</p>
+          )}
+          {formError && <p className="font-bold text-hold">{formError}</p>}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() => setOpen(null)}
+              disabled={pending}
+              className="h-16 rounded border-2 border-ink text-lg font-bold"
+            >
+              VOLVER
+            </button>
+            <button
+              onClick={send}
+              disabled={pending}
+              className={`h-16 rounded text-lg font-black disabled:opacity-60 ${TONE[open.tone === "neutral" ? "primary" : open.tone]}`}
+            >
+              {pending ? "ENVIANDO…" : "CONFIRMAR"}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {defs.length === 0 && (
+            <p className="rounded border-2 border-line bg-panel p-3 font-semibold text-ink-2">
+              {view.mainBlockedReason ?? "No hay acciones disponibles para tu rol en esta carga."}
+            </p>
+          )}
+          {defs.map((d, i) => (
+            <button
+              key={d.key}
+              onClick={() => openAction(d)}
+              className={`rounded px-3 text-left font-black ${i === 0 ? "h-20 text-xl" : "h-14 text-base"} ${TONE[d.tone]}`}
+            >
+              {d.label}
+            </button>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}

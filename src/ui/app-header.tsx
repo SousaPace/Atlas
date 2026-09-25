@@ -1,0 +1,41 @@
+import Link from "next/link";
+import { logoutAction } from "@/app/login/actions";
+import { can } from "@/domain/permissions";
+import { ROLE_LABELS } from "@/domain/states";
+import type { SessionUser } from "@/infrastructure/auth/sessions";
+import { formatTime } from "./format";
+
+/**
+ * Always shows WHO is signed in and until when: shared floor devices must make this obvious.
+ * One compact row on phones; desktop-only links are hidden there.
+ */
+export function AppHeader({ user }: { user: SessionUser }) {
+  return (
+    <header className="flex h-12 items-center gap-3 bg-brand px-3 text-brand-ink print:hidden">
+      <Link href="/piso" className="text-sm font-black tracking-wider">
+        <span className="sm:hidden">TRZ</span>
+        <span className="hidden sm:inline">TRAZABILIDAD</span>
+      </Link>
+      <nav className="hidden gap-3 text-sm font-semibold md:flex">
+        <Link href="/piso" className="underline-offset-4 hover:underline">
+          Piso
+        </Link>
+        {can(user.role, "load.create") && (
+          <Link href="/tickets/nuevo" className="underline-offset-4 hover:underline">
+            Crear ticket
+          </Link>
+        )}
+      </nav>
+      <div className="ml-auto min-w-0 truncate text-right text-sm leading-tight">
+        <span className="font-bold">{user.displayName}</span>
+        <span className="opacity-80">
+          {" "}
+          · {ROLE_LABELS[user.role]} · hasta {formatTime(user.expiresAt)}
+        </span>
+      </div>
+      <form action={logoutAction}>
+        <button className="h-9 rounded border border-white/60 px-2 text-xs font-bold hover:bg-white/10">Salir</button>
+      </form>
+    </header>
+  );
+}
