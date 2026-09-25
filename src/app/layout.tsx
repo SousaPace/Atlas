@@ -3,9 +3,9 @@ import "./globals.css";
 import { DataModeBanner } from "@/ui/data-mode-banner";
 
 export const metadata: Metadata = {
-  title: { default: "Trazabilidad", template: "%s · Trazabilidad" },
-  description: "Trazabilidad e inventario de cargas de planta",
-  applicationName: "Trazabilidad",
+  title: { default: "ATLAS — Manufacturing Traceability", template: "%s · ATLAS" },
+  description: "ATLAS — Manufacturing Traceability: trazabilidad e inventario de cargas de planta",
+  applicationName: "ATLAS",
 };
 
 export const viewport: Viewport = {

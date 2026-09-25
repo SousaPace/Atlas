@@ -3,6 +3,7 @@ import { logoutAction } from "@/app/login/actions";
 import { can } from "@/domain/permissions";
 import { ROLE_LABELS } from "@/domain/states";
 import type { SessionUser } from "@/infrastructure/auth/sessions";
+import { AtlasMark } from "./brand";
 import { formatTime } from "./format";
 
 /**
@@ -12,9 +13,9 @@ import { formatTime } from "./format";
 export function AppHeader({ user }: { user: SessionUser }) {
   return (
     <header className="flex h-12 items-center gap-3 bg-brand px-3 text-brand-ink print:hidden">
-      <Link href="/piso" className="text-sm font-black tracking-wider">
-        <span className="sm:hidden">TRZ</span>
-        <span className="hidden sm:inline">TRAZABILIDAD</span>
+      <Link href="/" className="flex items-center gap-2" aria-label="ATLAS — inicio">
+        <AtlasMark size={30} />
+        <span className="hidden text-sm font-black tracking-[0.2em] sm:inline">ATLAS</span>
       </Link>
       <nav className="hidden gap-3 text-sm font-semibold md:flex">
         {can(user.role, "admin.view") && (

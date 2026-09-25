@@ -1,4 +1,4 @@
-# Diseño — Sistema de Trazabilidad de Planta
+# Diseño — ATLAS — Manufacturing Traceability
 
 Documento vivo. Registra decisiones de arquitectura, modelo de datos, invariantes y
 reglas de negocio pendientes (`BUSINESS RULE REQUIRED`).

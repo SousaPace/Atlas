@@ -14,5 +14,8 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!login|api/health|_next/static|_next/image|favicon.ico).*)"],
+  // Public, non-sensitive assets (brand artwork, app icons) must load on the login screen too.
+  matcher: [
+    "/((?!login|api/health|_next/static|_next/image|brand/|icon\\.png|apple-icon\\.png|favicon\\.ico).*)",
+  ],
 };

@@ -1,6 +1,7 @@
-# Trazabilidad de Planta
+# ATLAS — Manufacturing Traceability
 
-Sistema de trazabilidad e inventario de cargas para una planta de inyección de aluminio.
+**ATLAS** es el sistema de trazabilidad e inventario de cargas para una planta de inyección de
+aluminio.
 La trazabilidad se construye con **eventos inmutables**; el estado actual de cada carga se
 deriva/proyecta a partir de esos eventos.
 
@@ -120,6 +121,16 @@ src/
 tests/integration/      tests contra PostgreSQL real
 docs/                   diseño, decisiones y reglas de negocio
 ```
+
+## Branding
+
+El nombre del producto es **ATLAS — Manufacturing Traceability**. Arte oficial en
+`docs/branding/source/` (logo completo, isotipo "A" y wordmark). Las copias web en
+`public/brand/` y los íconos `src/app/icon.png` / `apple-icon.png` solo están recortadas y
+reducidas; nunca recoloreadas ni deformadas. El arte es azul marino sobre blanco: se coloca
+siempre sobre superficie clara (en el encabezado oscuro, el isotipo va sobre una placa blanca).
+Uso: logo completo en login; isotipo + "ATLAS" en el encabezado (solo isotipo en teléfono).
+Los nombres técnicos (base de datos `trazabilidad`, tablas, rutas) no cambian.
 
 ## Sesiones por turno
 
