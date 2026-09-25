@@ -368,6 +368,8 @@ const handlers: Handlers = {
               toStepId: next.id,
               fromProcessCode: from.processCode,
               toProcessCode: next.processCode,
+              from: stepLabel(from),
+              to: stepLabel(next),
             },
           },
         ];
@@ -375,7 +377,12 @@ const handlers: Handlers = {
       return [
         {
           type: "PRE_WAREHOUSE_ENTERED",
-          payload: { fromStepId: from.id, fromProcessCode: from.processCode },
+          payload: {
+            fromStepId: from.id,
+            fromProcessCode: from.processCode,
+            from: stepLabel(from),
+            to: "Pre-almacén",
+          },
         },
       ];
     },
@@ -485,7 +492,7 @@ const handlers: Handlers = {
         throw new DomainError("RCV_MISSING", `No puede entrar a almacén: falta aprobación de RCV.`);
       }
     },
-    run: () => [{ type: "WAREHOUSE_ENTERED", payload: {} }],
+    run: () => [{ type: "WAREHOUSE_ENTERED", payload: { from: "Pre-almacén", to: "Almacén" } }],
   },
 
   RECORD_TICKET_PRINT: {

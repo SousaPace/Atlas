@@ -241,6 +241,41 @@ describe("moving", () => {
     expect(currentStep(s)!.status).toBe("IN_PROCESS");
     expect(s.workflowState).toBe("IN_PROCESS");
   });
+
+  it("every move records origin and destination (BR-22)", () => {
+    let s = run(newLoad(), { type: "CONFIRM_CYCLE" }, CC);
+    const d = handleLoadCommand(s, { type: "MOVE" }, FORK, testCtx());
+    expect(d.events).toEqual([
+      {
+        type: "PROCESS_MOVED",
+        payload: expect.objectContaining({ from: "100 Inyección", to: "200 Granallado" }),
+      },
+    ]);
+    s = advanceToStep(newLoad(), "900");
+    s = run(s, { type: "CONFIRM_CYCLE" }, CC);
+    s = run(s, { type: "SEAL_QUALITY" }, QA);
+    const last = handleLoadCommand(s, { type: "MOVE" }, FORK, testCtx());
+    expect(last.events[0]).toMatchObject({
+      type: "PRE_WAREHOUSE_ENTERED",
+      payload: { from: "900 Inspección final", to: "Pre-almacén" },
+    });
+  });
+
+  it("FORKLIFT performs no validation of any kind (BR-22)", () => {
+    for (const t of [
+      "CONFIRM_CYCLE",
+      "CHANGE_QUANTITY",
+      "SEAL_QUALITY",
+      "APPROVE_RCV",
+      "REJECT_RCV",
+      "ENTER_WAREHOUSE",
+      "PLACE_HOLD",
+      "RELEASE_HOLD",
+      "RESOLVE_INCREASE",
+    ] as const) {
+      expect(availableCommands(newLoad(), FORK)).not.toContain(t);
+    }
+  });
 });
 
 describe("roles (server-side authorization in the domain)", () => {

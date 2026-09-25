@@ -254,6 +254,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-10 | **Shop Order**: captura manual o por escaneo. No está atado a un único PN; si se usa con otro PN se permite y se registra `SHOP_ORDER_PN_DIFFERS` (auditable). La identidad de trazabilidad es el Load ID. |
 | BR-23 | **Cantidad 0**: CC puede llevar la carga a 0 con motivo obligatorio. Queda `DEPLETED` (terminal), no se borra, conserva todo el historial y no puede continuar ni entrar a almacén. |
 | BR-24 | **FOB**: un embarque que salió es definitivo. No hay flujo de "reabrir embarque"; todo retorno pasa por devolución/RMA. |
+| BR-22 | **FORKLIFT** mueve físicamente la carga al siguiente proceso y a pre-almacén; no valida nada (ni CC, ni Quality, ni RCV). Flujo: CC valida → FORKLIFT mueve → siguiente proceso; al terminar la ruta: última validación → FORKLIFT a pre-almacén → RCV → almacén. Cada movimiento registra carga, origen, destino, usuario y timestamp. |
 | BR-16 | Almacén es una etapa posterior a la ruta (pre-almacén → RCV → almacén), no un paso de la ruta. RCV aplica a toda carga antes de almacén (requisito del documento maestro). |
 
 ### 8.2 BUSINESS RULE REQUIRED (pendientes)
@@ -269,7 +270,6 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-15 | Inventario ciego con diferencia: ¿ajuste automático o manual autorizado? | Nunca automático (Fase 6). |
 | BR-20 | ¿Quién ejecuta enlaces y quién solicita/autoriza retrabajos? | Pendiente (Fase 5). |
 | BR-21 | ¿ADMIN puede dar sellos CC/Quality o crear cargas? | No (sólo los roles nombrados). |
-| BR-22 | ¿**FORKLIFT** es quien mueve la carga al siguiente proceso y a pre-almacén? (La respuesta del 2026-09-25 trató FOB, registrada como BR-24.) | Se mantiene FORKLIFT como supuesto. |
 
 ## 9. Deuda técnica conocida
 

@@ -456,3 +456,17 @@ describe("business rules decided 2026-09-25", () => {
     });
   });
 });
+
+describe("BR-22: forklift moves are fully recorded", () => {
+  it("stores load, origin, destination, user and timestamp", async () => {
+    const { code, loadId } = await create();
+    await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
+    const before = new Date();
+    await exec(fx.users.fork, code, { type: "MOVE" });
+    const ev = await db.loadEvent.findFirstOrThrow({ where: { type: "PROCESS_MOVED" } });
+    expect(ev.loadId).toBe(loadId);
+    expect(ev.actorId).toBe(fx.users.fork.userId);
+    expect(ev.occurredAt.getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
+    expect(ev.payload).toMatchObject({ from: "100 Inyección", to: "200 Granallado" });
+  });
+});

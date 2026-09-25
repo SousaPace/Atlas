@@ -31,11 +31,14 @@ export type LoadEventPayloads = {
   CYCLE_SEALED: { stepId: string; processCode: string; quantity: number };
   QUALITY_SEALED: { stepId: string; processCode: string; quantity: number };
   PROCESS_COMPLETED: { stepId: string; processCode: string };
+  /** BR-22: physical move by FORKLIFT. Origin/destination kept as readable labels too. */
   PROCESS_MOVED: {
     fromStepId: string;
     toStepId: string;
     fromProcessCode: string;
     toProcessCode: string;
+    from: string;
+    to: string;
   };
   VALIDATION_CANCELLED: { stepId: string | null; reason: string };
   QUANTITY_ADJUSTED: {
@@ -72,12 +75,17 @@ export type LoadEventPayloads = {
     comment: string | null;
   };
   HOLD_RELEASED: { holdId: string; comment: string };
-  PRE_WAREHOUSE_ENTERED: { fromStepId: string; fromProcessCode: string };
+  PRE_WAREHOUSE_ENTERED: {
+    fromStepId: string;
+    fromProcessCode: string;
+    from: string;
+    to: "Pre-almacén";
+  };
   RCV_APPROVED: { rcvReviewId: string; comment: string | null };
   RCV_REJECTED: { rcvReviewId: string; reason: string; location: string };
   /** BR-23: quantity reached 0. Terminal. */
   LOAD_DEPLETED: { stepId: string | null; processCode: string | null; reason: string };
-  WAREHOUSE_ENTERED: Record<string, never>;
+  WAREHOUSE_ENTERED: { from: "Pre-almacén"; to: "Almacén" };
 };
 
 export type LoadEventType = keyof LoadEventPayloads;

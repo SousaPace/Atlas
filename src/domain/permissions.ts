@@ -17,7 +17,7 @@ export const PERMISSIONS = {
   "cycle.cancel": ["CYCLE_COUNTER"], // BR-07
   "quantity.resolveIncrease": ["ADMIN"], // BR-17 (V1)
   "quality.seal": ["QUALITY"], // BR-05
-  "load.move": ["FORKLIFT"], // BR-22 (assumed, pending confirmation)
+  "load.move": ["FORKLIFT"], // BR-22: only records the physical move; validates nothing
   "hold.place": ["CYCLE_COUNTER", "QUALITY", "ADMIN"], // BR-06
   "hold.release": ["QUALITY", "ADMIN"], // BR-06
   "rcv.approve": ["RCV"],
