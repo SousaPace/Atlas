@@ -15,12 +15,13 @@ export const PERMISSIONS = {
   "cycle.confirm": ["CYCLE_COUNTER"], // BR-07
   "cycle.changeQuantity": ["CYCLE_COUNTER"], // BR-07
   "cycle.cancel": ["CYCLE_COUNTER"], // BR-07
-  "quantity.resolveIncrease": [], // BR-17 — BUSINESS RULE REQUIRED
+  "quantity.resolveIncrease": ["ADMIN"], // BR-17 (V1)
   "quality.seal": ["QUALITY"], // BR-05
   "load.move": ["FORKLIFT"], // BR-22 (assumed, pending confirmation)
   "hold.place": ["CYCLE_COUNTER", "QUALITY", "ADMIN"], // BR-06
   "hold.release": ["QUALITY", "ADMIN"], // BR-06
   "rcv.approve": ["RCV"],
+  "rcv.reject": ["RCV"], // BR-12: rejection always places a HOLD
   "warehouse.enter": ["WAREHOUSE"],
   "load.link": [], // BR-20 — BUSINESS RULE REQUIRED
   "rework.request": [], // BR-20 — BUSINESS RULE REQUIRED
@@ -45,6 +46,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   "hold.place": "colocar HOLD",
   "hold.release": "liberar HOLD",
   "rcv.approve": "aprobar RCV",
+  "rcv.reject": "rechazar en RCV",
   "warehouse.enter": "dar entrada a almacén",
   "load.link": "enlazar cargas",
   "rework.request": "solicitar retrabajo",

@@ -5,7 +5,13 @@
 export const ROLES = ["ADMIN", "CYCLE_COUNTER", "QUALITY", "FORKLIFT", "WAREHOUSE", "RCV"] as const;
 export type Role = (typeof ROLES)[number];
 
-export const WORKFLOW_STATES = ["IN_PROCESS", "WAITING", "ROUTE_COMPLETED", "CLOSED"] as const;
+export const WORKFLOW_STATES = [
+  "IN_PROCESS",
+  "WAITING",
+  "ROUTE_COMPLETED",
+  "CLOSED",
+  "DEPLETED", // quantity reached 0 (BR-23): terminal, kept for traceability
+] as const;
 export type WorkflowState = (typeof WORKFLOW_STATES)[number];
 
 export const QUALITY_STATES = ["OK", "HOLD", "REWORK", "SCRAP"] as const;

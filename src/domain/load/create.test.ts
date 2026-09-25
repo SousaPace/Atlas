@@ -49,6 +49,24 @@ describe("createLoad", () => {
     ]);
   });
 
+  it("shop order used by other PNs is allowed and recorded (BR-10)", () => {
+    const { events, state } = createLoad(
+      { ...base, shopOrderOtherPartNumbers: ["PN-9", "PN-1", "PN-9"] },
+      CC,
+      testCtx(),
+    );
+    expect(state.partNumber).toBe("PN-1");
+    expect(events[1]).toEqual({
+      type: "SHOP_ORDER_PN_DIFFERS",
+      payload: { shopOrderNumber: "SO-1", partNumber: "PN-1", otherPartNumbers: ["PN-9"] },
+    });
+  });
+
+  it("same PN under the same shop order emits nothing extra", () => {
+    const { events } = createLoad({ ...base, shopOrderOtherPartNumbers: ["PN-1"] }, CC, testCtx());
+    expect(events.map((e) => e.type)).toEqual(["LOAD_CREATED"]);
+  });
+
   it("only Cycle Counter creates loads (BR-08)", () => {
     expect(() => createLoad(base, QA, testCtx())).toThrow(DomainError);
   });

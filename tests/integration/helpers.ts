@@ -33,7 +33,7 @@ async function user(db: PrismaClient, username: string, role: Role): Promise<Act
   return { userId: u.id, role, displayName: username };
 }
 
-/** Users for every role, processes 100/200/300/900 and product PN-1001 with route 100→200→300→900. */
+/** Users for every role, processes 100/200/300/900, PN-1001 (100→200→300→900) and PN-2002 (100→200). */
 export async function seedBasics(db: PrismaClient): Promise<Fixture> {
   const users = {
     admin: await user(db, "admin", "ADMIN"),
@@ -59,6 +59,12 @@ export async function seedBasics(db: PrismaClient): Promise<Fixture> {
     clientActionId: randomUUID(),
     partNumber: "PN-1001",
     processCodes: ["100", "200", "300", "900"],
+  });
+  await db.product.create({ data: { partNumber: "PN-2002", description: "Tapa", unitPrice: "4" } });
+  await publishProductRoute({ db }, users.admin, {
+    clientActionId: randomUUID(),
+    partNumber: "PN-2002",
+    processCodes: ["100", "200"],
   });
   return { users, partNumber: "PN-1001" };
 }

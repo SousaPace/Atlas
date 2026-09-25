@@ -78,7 +78,7 @@ describe("Cycle Counter validation (BR-07)", () => {
     expectFail(newLoad(), { type: "CHANGE_QUANTITY", newQuantity: 160 }, CC, "INVALID_INPUT");
   });
 
-  it("nobody can resolve an increase until BR-17 is decided", () => {
+  it("only ADMIN resolves an increase (BR-17); Quality and CC cannot", () => {
     const s = run(newLoad(), { type: "CHANGE_QUANTITY", newQuantity: 160, reason: "x" }, CC);
     const cmd: LoadCommand = {
       type: "RESOLVE_INCREASE",
@@ -86,8 +86,46 @@ describe("Cycle Counter validation (BR-07)", () => {
       approve: true,
       note: "ok",
     };
-    for (const who of [ADMIN, QA, CC])
-      expectFail(s, cmd, who, "FORBIDDEN", /todavía no tiene un rol/);
+    for (const who of [QA, CC, FORK]) expectFail(s, cmd, who, "FORBIDDEN");
+  });
+
+  it("ADMIN approval updates quantity with history and unblocks", () => {
+    let s = run(newLoad(), { type: "CHANGE_QUANTITY", newQuantity: 160, reason: "sobrante" }, CC);
+    const d = handleLoadCommand(
+      s,
+      {
+        type: "RESOLVE_INCREASE",
+        discrepancyId: s.pendingDiscrepancy!.id,
+        approve: true,
+        note: "verificado",
+      },
+      ADMIN,
+      testCtx(),
+    );
+    expect(d.events[0]).toMatchObject({
+      type: "QUANTITY_ADJUSTED",
+      payload: { from: 150, to: 160, delta: 10, cause: "INCREASE_APPROVED" },
+    });
+    s = d.state;
+    expect(s.quantity).toBe(160);
+    expect(s.pendingDiscrepancy).toBeNull();
+    expect(availableCommands(s, CC)).toContain("CONFIRM_CYCLE");
+  });
+
+  it("ADMIN rejection keeps the previous quantity and unblocks", () => {
+    let s = run(newLoad(), { type: "CHANGE_QUANTITY", newQuantity: 160, reason: "sobrante" }, CC);
+    s = run(
+      s,
+      {
+        type: "RESOLVE_INCREASE",
+        discrepancyId: s.pendingDiscrepancy!.id,
+        approve: false,
+        note: "mal conteo",
+      },
+      ADMIN,
+    );
+    expect(s.quantity).toBe(150);
+    expect(s.pendingDiscrepancy).toBeNull();
   });
 
   it("same quantity via change is rejected (use Confirm)", () => {
@@ -110,6 +148,41 @@ describe("Cycle Counter validation (BR-07)", () => {
     );
     expect(d.events[0].type).toBe("VALIDATION_CANCELLED");
     expect({ ...d.state, version: before.version }).toEqual(before);
+  });
+});
+
+describe("quantity to zero (BR-23)", () => {
+  it("requires a reason", () => {
+    expectFail(newLoad(), { type: "CHANGE_QUANTITY", newQuantity: 0 }, CC, "INVALID_INPUT");
+  });
+
+  it("records the loss and leaves the load DEPLETED, not deleted", () => {
+    const d = handleLoadCommand(
+      newLoad(),
+      { type: "CHANGE_QUANTITY", newQuantity: 0, reason: "todas rotas" },
+      CC,
+      testCtx(),
+    );
+    expect(d.events.map((e) => e.type)).toEqual(["QUANTITY_ADJUSTED", "LOAD_DEPLETED"]);
+    expect(d.events[0].payload).toMatchObject({
+      from: 150,
+      to: 0,
+      delta: -150,
+      reason: "todas rotas",
+    });
+    expect(d.state.workflowState).toBe("DEPLETED");
+    expect(d.state.quantity).toBe(0);
+    expect(displayStatus(d.state)).toBe("DEPLETED");
+    expect(nextRequirement(d.state)).toEqual({ kind: "NONE" });
+  });
+
+  it("a depleted load cannot continue, be held, nor reach the warehouse", () => {
+    const s = run(newLoad(), { type: "CHANGE_QUANTITY", newQuantity: 0, reason: "x" }, CC);
+    expectFail(s, { type: "CONFIRM_CYCLE" }, CC, "LOAD_CLOSED", /vacía/);
+    expectFail(s, { type: "MOVE" }, FORK, "LOAD_CLOSED");
+    expectFail(s, { type: "PLACE_HOLD", reason: "x" }, QA, "LOAD_CLOSED");
+    expectFail(s, { type: "ENTER_WAREHOUSE" }, WH, "LOAD_CLOSED");
+    for (const who of [CC, QA, FORK, RCV, WH, ADMIN]) expect(availableCommands(s, who)).toEqual([]);
   });
 });
 
@@ -273,6 +346,36 @@ describe("RCV and warehouse", () => {
     s = run(s, { type: "ENTER_WAREHOUSE" }, WH);
     expect(s.inventoryState).toBe("WAREHOUSE");
     expect(s.steps.every((st) => !st.seals.QUALITY)).toBe(true);
+  });
+
+  it("RCV rejection requires a reason and places a HOLD; no automatic return (BR-12)", () => {
+    const s0 = completeRoute(newLoad());
+    expectFail(s0, { type: "REJECT_RCV", reason: " " }, RCV, "INVALID_INPUT");
+    const d = handleLoadCommand(s0, { type: "REJECT_RCV", reason: "Rebaba" }, RCV, testCtx());
+    expect(d.events.map((e) => e.type)).toEqual(["RCV_REJECTED", "HOLD_CREATED"]);
+    let s = d.state;
+    expect(s.inventoryState).toBe("PRE_WAREHOUSE"); // stays where it was
+    expect(s.currentStepId).toBeNull();
+    expect(s.openHolds[0]).toMatchObject({
+      reason: "Rechazo RCV: Rebaba",
+      location: "Pre-almacén",
+      createdById: RCV.userId,
+    });
+    expectFail(s, { type: "ENTER_WAREHOUSE" }, WH, "LOAD_ON_HOLD");
+    expectFail(s, { type: "APPROVE_RCV" }, RCV, "LOAD_ON_HOLD");
+    s = run(
+      s,
+      { type: "RELEASE_HOLD", holdId: s.openHolds[0].id, comment: "retrabajado fuera de sistema" },
+      QA,
+    );
+    s = run(s, { type: "APPROVE_RCV" }, RCV);
+    s = run(s, { type: "ENTER_WAREHOUSE" }, WH);
+    expect(s.inventoryState).toBe("WAREHOUSE");
+  });
+
+  it("RCV cannot reject before pre-warehouse, and only RCV rejects", () => {
+    expectFail(newLoad(), { type: "REJECT_RCV", reason: "x" }, RCV, "INVALID_STATE");
+    expectFail(completeRoute(newLoad()), { type: "REJECT_RCV", reason: "x" }, QA, "FORBIDDEN");
   });
 
   it("held load cannot get RCV nor enter warehouse", () => {

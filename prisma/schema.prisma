@@ -28,6 +28,7 @@ enum WorkflowState {
   WAITING // current step completed, waiting to be moved
   ROUTE_COMPLETED // all route steps completed
   CLOSED // consumed (fully linked into another load, fully scrapped, fully shipped)
+  DEPLETED // quantity reached 0 during the route (BR-23); kept for traceability
 }
 
 enum QualityState {
@@ -77,6 +78,11 @@ enum LineageKind {
   MERGE
   SPLIT
   RETURN
+}
+
+enum RcvDecision {
+  APPROVED
+  REJECTED
 }
 
 enum ShopOrderSource {
@@ -182,7 +188,6 @@ model Product {
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   routeVersions ProductRouteVersion[]
-  shopOrders    ShopOrder[]
   loads         Load[]
   targets       ProductionTarget[]
 
@@ -219,16 +224,16 @@ model ProductRouteStep {
   @@map("product_route_step")
 }
 
+/// Shop orders are NOT bound to a single part number (BR-10). The traceability identity is the
+/// Load ID; the PN of each load lives on the load itself.
 model ShopOrder {
   id         String          @id @default(uuid()) @db.Uuid
   number     String          @unique
-  productId  String          @map("product_id") @db.Uuid
   plannedQty Int?            @map("planned_qty")
   source     ShopOrderSource @default(MANUAL)
   createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  product Product @relation(fields: [productId], references: [id])
-  loads   Load[]
+  loads Load[]
 
   @@map("shop_order")
 }
@@ -298,7 +303,7 @@ model Load {
   seals          Seal[]
   holds          Hold[]
   discrepancies  QuantityDiscrepancy[]
-  rcvApprovals   RcvApproval[]
+  rcvReviews     RcvReview[]
   reworks        Rework[]
   scraps         ScrapRecord[]
   parentLinks    LoadLineage[]         @relation("LineageChild")
@@ -403,19 +408,22 @@ model Hold {
   @@map("hold")
 }
 
-model RcvApproval {
-  id        String   @id @default(uuid()) @db.Uuid
-  loadId    String   @map("load_id") @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
+/// RCV review of a load in pre-warehouse. A REJECTED review always comes with a HOLD (BR-12).
+model RcvReview {
+  id        String      @id @default(uuid()) @db.Uuid
+  loadId    String      @map("load_id") @db.Uuid
+  userId    String      @map("user_id") @db.Uuid
+  decision  RcvDecision
+  reason    String? // mandatory when REJECTED (CHECK)
   comment   String?
-  eventId   BigInt   @unique @map("event_id")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  eventId   BigInt      @unique @map("event_id")
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
 
   load  Load      @relation(fields: [loadId], references: [id])
   event LoadEvent @relation(fields: [eventId], references: [id])
 
   @@index([loadId])
-  @@map("rcv_approval")
+  @@map("rcv_review")
 }
 
 model Rework {
@@ -577,10 +585,11 @@ model LoadEvent {
   payload        Json
   clientActionId String?  @map("client_action_id") @db.Uuid
 
-  load        Load         @relation(fields: [loadId], references: [id])
-  seal        Seal?
-  rcvApproval RcvApproval?
+  load      Load       @relation(fields: [loadId], references: [id])
+  seal      Seal?
+  rcvReview RcvReview?
 
+  @@unique([loadId, loadVersion, type], map: "load_event_version_type")
   @@index([loadId, id])
   @@index([type, occurredAt])
   @@index([occurredAt])

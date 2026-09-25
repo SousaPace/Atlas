@@ -21,6 +21,12 @@ export type LoadEventPayloads = {
       requiresQualitySeal: boolean;
     }[];
   };
+  /** BR-10: the shop order was already used by loads of other part numbers. Informative, auditable. */
+  SHOP_ORDER_PN_DIFFERS: {
+    shopOrderNumber: string;
+    partNumber: string;
+    otherPartNumbers: string[];
+  };
   TICKET_PRINTED: { copies: number; format: string; reprint: boolean };
   CYCLE_SEALED: { stepId: string; processCode: string; quantity: number };
   QUALITY_SEALED: { stepId: string; processCode: string; quantity: number };
@@ -67,7 +73,10 @@ export type LoadEventPayloads = {
   };
   HOLD_RELEASED: { holdId: string; comment: string };
   PRE_WAREHOUSE_ENTERED: { fromStepId: string; fromProcessCode: string };
-  RCV_APPROVED: { rcvApprovalId: string; comment: string | null };
+  RCV_APPROVED: { rcvReviewId: string; comment: string | null };
+  RCV_REJECTED: { rcvReviewId: string; reason: string; location: string };
+  /** BR-23: quantity reached 0. Terminal. */
+  LOAD_DEPLETED: { stepId: string | null; processCode: string | null; reason: string };
   WAREHOUSE_ENTERED: Record<string, never>;
 };
 
@@ -92,5 +101,8 @@ export const EVENT_LABELS: Record<LoadEventType, string> = {
   HOLD_RELEASED: "HOLD liberado",
   PRE_WAREHOUSE_ENTERED: "Entrada a pre-almacén",
   RCV_APPROVED: "RCV aprobado",
+  RCV_REJECTED: "RCV rechazado",
+  LOAD_DEPLETED: "Carga vacía (0 piezas)",
+  SHOP_ORDER_PN_DIFFERS: "Shop Order con otro número de parte",
   WAREHOUSE_ENTERED: "Entrada a almacén",
 };

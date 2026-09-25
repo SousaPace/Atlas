@@ -17,7 +17,7 @@ export const loadCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("CONFIRM_CYCLE") }),
   z.object({
     type: z.literal("CHANGE_QUANTITY"),
-    newQuantity: z.number().int().min(1).max(1_000_000),
+    newQuantity: z.number().int().min(0).max(1_000_000),
     reason: text(500).nullish(),
   }),
   z.object({ type: z.literal("CANCEL_VALIDATION"), reason: text(500) }),
@@ -32,6 +32,7 @@ export const loadCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("PLACE_HOLD"), reason: text(200), comment: text(1000).nullish() }),
   z.object({ type: z.literal("RELEASE_HOLD"), holdId: z.uuid(), comment: text(1000) }),
   z.object({ type: z.literal("APPROVE_RCV"), comment: text(1000).nullish() }),
+  z.object({ type: z.literal("REJECT_RCV"), reason: text(500) }),
   z.object({ type: z.literal("ENTER_WAREHOUSE") }),
   z.object({
     type: z.literal("RECORD_TICKET_PRINT"),

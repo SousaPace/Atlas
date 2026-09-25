@@ -2,9 +2,10 @@ import { stepLabel, currentStep, type LoadSnapshot } from "./snapshot";
 
 /** Visual status shown everywhere (always with text + icon, never color alone). */
 export type DisplayStatus =
-  "OK" | "HOLD" | "REWORK" | "WAITING" | "COMPLETED" | "BLOCKED" | "CLOSED";
+  "OK" | "HOLD" | "REWORK" | "WAITING" | "COMPLETED" | "BLOCKED" | "CLOSED" | "DEPLETED";
 
 export function displayStatus(s: LoadSnapshot): DisplayStatus {
+  if (s.workflowState === "DEPLETED") return "DEPLETED";
   if (s.workflowState === "CLOSED" || s.inventoryState === "OUT") return "CLOSED";
   if (s.openHolds.length > 0) return "HOLD";
   if (s.pendingDiscrepancy) return "BLOCKED";
@@ -26,6 +27,7 @@ export type Requirement =
 
 /** What the load needs next to keep flowing. Drives the main action on the floor screen. */
 export function nextRequirement(s: LoadSnapshot): Requirement {
+  if (s.workflowState === "DEPLETED") return { kind: "NONE" };
   if (s.workflowState === "CLOSED" || s.inventoryState === "OUT") return { kind: "NONE" };
   if (s.openHolds.length > 0) return { kind: "RELEASE_HOLD" };
   if (s.pendingDiscrepancy) return { kind: "RESOLVE_DISCREPANCY" };

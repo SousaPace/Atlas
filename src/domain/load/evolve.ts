@@ -15,6 +15,8 @@ export function evolve(
 
   switch (e.type) {
     case "LOAD_CREATED":
+    case "SHOP_ORDER_PN_DIFFERS":
+    case "RCV_REJECTED": // the accompanying HOLD_CREATED blocks the load
     case "TICKET_PRINTED":
     case "VALIDATION_CANCELLED":
       return s;
@@ -118,5 +120,8 @@ export function evolve(
 
     case "WAREHOUSE_ENTERED":
       return { ...s, inventoryState: "WAREHOUSE" };
+
+    case "LOAD_DEPLETED":
+      return { ...s, workflowState: "DEPLETED" };
   }
 }

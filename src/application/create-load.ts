@@ -59,17 +59,17 @@ export async function createLoadUseCase(
             );
           }
 
-          // BR-10 (pending): shop orders are captured manually and created on first use.
-          // An existing order for a different PN is rejected instead of silently mixing.
-          let shopOrder = await tx.shopOrder.findUnique({ where: { number: req.shopOrderNumber } });
-          if (shopOrder && shopOrder.productId !== product.id) {
-            throw new DomainError(
-              "INVALID_STATE",
-              `El Shop Order ${req.shopOrderNumber} está registrado para otro número de parte. Verifica con tu supervisor.`,
-            );
-          }
-          shopOrder ??= await tx.shopOrder.create({
-            data: { number: req.shopOrderNumber, productId: product.id, source: "MANUAL" },
+          // BR-10: a shop order is not bound to one PN. Loads of other PNs under the same order
+          // are allowed and recorded as an auditable SHOP_ORDER_PN_DIFFERS event.
+          const shopOrder = await tx.shopOrder.upsert({
+            where: { number: req.shopOrderNumber },
+            update: {},
+            create: { number: req.shopOrderNumber, source: "MANUAL" },
+          });
+          const otherPns = await tx.load.findMany({
+            where: { shopOrderId: shopOrder.id, productId: { not: product.id } },
+            distinct: ["productId"],
+            select: { product: { select: { partNumber: true } } },
           });
 
           const [{ seq }] = await tx.$queryRaw<
@@ -81,6 +81,7 @@ export async function createLoadUseCase(
               sequence: Number(seq),
               product: { id: product.id, partNumber: product.partNumber, active: product.active },
               shopOrderNumber: shopOrder.number,
+              shopOrderOtherPartNumbers: otherPns.map((l) => l.product.partNumber),
               quantity: req.quantity,
               route: {
                 versionId: route.id,

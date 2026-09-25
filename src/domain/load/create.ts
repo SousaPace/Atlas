@@ -20,6 +20,8 @@ export type CreateLoadInput = {
   sequence: number; // from the DB sequence → LOAD-000001
   product: { id: string; partNumber: string; active: boolean };
   shopOrderNumber: string;
+  /** Part numbers of OTHER loads already created under this shop order (BR-10). */
+  shopOrderOtherPartNumbers?: string[];
   quantity: number;
   route: { versionId: string; steps: RouteTemplateStep[] };
 };
@@ -126,6 +128,17 @@ export function createLoad(input: CreateLoadInput, actor: Actor, ctx: Ctx): Crea
       },
     },
   ];
+
+  // BR-10: a shop order may legitimately span part numbers; never overwrite, always record.
+  const others = [...new Set(input.shopOrderOtherPartNumbers ?? [])]
+    .filter((pn) => pn !== input.product.partNumber)
+    .sort();
+  if (others.length > 0) {
+    events.push({
+      type: "SHOP_ORDER_PN_DIFFERS",
+      payload: { shopOrderNumber, partNumber: input.product.partNumber, otherPartNumbers: others },
+    });
+  }
 
   return { events, state, frozenSteps };
 }

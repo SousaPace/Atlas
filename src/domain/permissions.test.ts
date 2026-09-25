@@ -17,8 +17,12 @@ describe("permission matrix", () => {
   });
 
   it("undecided business rules grant nobody", () => {
-    expect(PERMISSIONS["quantity.resolveIncrease"]).toEqual([]);
-    expect(() => assertCan("ADMIN", "quantity.resolveIncrease")).toThrow(/todavía no tiene un rol/);
+    expect(PERMISSIONS["load.link"]).toEqual([]);
+    expect(() => assertCan("ADMIN", "load.link")).toThrow(/todavía no tiene un rol/);
+  });
+
+  it("increase approval is ADMIN-only in V1 (BR-17)", () => {
+    expect(PERMISSIONS["quantity.resolveIncrease"]).toEqual(["ADMIN"]);
   });
 
   it("error message names the allowed roles", () => {

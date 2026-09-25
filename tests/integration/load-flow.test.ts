@@ -348,3 +348,111 @@ describe("frozen routes", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });
+
+describe("business rules decided 2026-09-25", () => {
+  it("BR-17: ADMIN approves an increase; persisted with discrepancy resolution", async () => {
+    const { code } = await create(150);
+    await exec(fx.users.cc, code, {
+      type: "CHANGE_QUANTITY",
+      newQuantity: 158,
+      reason: "sobrante",
+    });
+    const d = await db.quantityDiscrepancy.findFirstOrThrow();
+    await expectDomainError(
+      exec(fx.users.qa, code, {
+        type: "RESOLVE_INCREASE",
+        discrepancyId: d.id,
+        approve: true,
+        note: "x",
+      }),
+      "FORBIDDEN",
+    );
+    await exec(fx.users.admin, code, {
+      type: "RESOLVE_INCREASE",
+      discrepancyId: d.id,
+      approve: true,
+      note: "verificado físicamente",
+    });
+    expect((await db.load.findUniqueOrThrow({ where: { code } })).quantity).toBe(158);
+    expect(await db.quantityDiscrepancy.findFirstOrThrow()).toMatchObject({
+      status: "APPROVED",
+      resolvedById: fx.users.admin.userId,
+    });
+    await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
+  });
+
+  it("BR-12: RCV rejection persists the review and a HOLD; warehouse is blocked", async () => {
+    const { code } = await create();
+    const { cc, qa, fork, rcv, wh } = fx.users;
+    for (let i = 0; i < 3; i++) {
+      await exec(cc, code, { type: "CONFIRM_CYCLE" });
+      await exec(fork, code, { type: "MOVE" });
+    }
+    await exec(cc, code, { type: "CONFIRM_CYCLE" });
+    await exec(qa, code, { type: "SEAL_QUALITY" });
+    await exec(fork, code, { type: "MOVE" });
+    await exec(rcv, code, { type: "REJECT_RCV", reason: "Etiqueta ilegible" });
+
+    expect(await db.rcvReview.findFirstOrThrow()).toMatchObject({
+      decision: "REJECTED",
+      reason: "Etiqueta ilegible",
+      userId: rcv.userId,
+    });
+    expect(await db.hold.findFirstOrThrow()).toMatchObject({
+      reason: "Rechazo RCV: Etiqueta ilegible",
+      locationSnapshot: "Pre-almacén",
+      releasedAt: null,
+    });
+    const load = await db.load.findUniqueOrThrow({ where: { code } });
+    expect(load).toMatchObject({ qualityState: "HOLD", inventoryState: "PRE_WAREHOUSE" });
+    await expectDomainError(exec(wh, code, { type: "ENTER_WAREHOUSE" }), "LOAD_ON_HOLD");
+  });
+
+  it("BR-23: quantity 0 leaves a DEPLETED load that is kept, with full history", async () => {
+    const { code } = await create(20);
+    await exec(fx.users.cc, code, {
+      type: "CHANGE_QUANTITY",
+      newQuantity: 0,
+      reason: "fundición fallida",
+    });
+    const load = await db.load.findUniqueOrThrow({ where: { code } });
+    expect(load).toMatchObject({ quantity: 0, workflowState: "DEPLETED" });
+    const types = (
+      await db.loadEvent.findMany({ where: { loadId: load.id }, orderBy: { id: "asc" } })
+    ).map((e) => e.type);
+    expect(types).toEqual(["LOAD_CREATED", "QUANTITY_ADJUSTED", "LOAD_DEPLETED"]);
+    await expectDomainError(exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" }), "LOAD_CLOSED");
+  });
+
+  it("BR-23: the database refuses a zero-quantity load that is not terminal", async () => {
+    await create(20);
+    await expect(db.$executeRawUnsafe(`UPDATE load SET quantity = 0`)).rejects.toThrow(
+      /load_zero_is_terminal/,
+    );
+  });
+
+  it("BR-10: the same shop order can hold loads of different PNs; it is recorded, not overwritten", async () => {
+    const a = await create();
+    const b = await createLoadUseCase(deps, fx.users.cc, {
+      clientActionId: id(),
+      partNumber: "PN-2002",
+      shopOrderNumber: "SO-5001",
+      quantity: 30,
+    });
+    const loads = await db.load.findMany({
+      include: { product: true, shopOrder: true },
+      orderBy: { code: "asc" },
+    });
+    expect(loads.map((l) => [l.code, l.product.partNumber, l.shopOrder.number])).toEqual([
+      [a.code, "PN-1001", "SO-5001"],
+      [b.code, "PN-2002", "SO-5001"],
+    ]);
+    const ev = await db.loadEvent.findFirstOrThrow({ where: { type: "SHOP_ORDER_PN_DIFFERS" } });
+    expect(ev.loadId).toBe(b.loadId);
+    expect(ev.payload).toEqual({
+      shopOrderNumber: "SO-5001",
+      partNumber: "PN-2002",
+      otherPartNumbers: ["PN-1001"],
+    });
+  });
+});

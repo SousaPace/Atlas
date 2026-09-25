@@ -21,6 +21,7 @@ export type LoadCommand =
   | { type: "PLACE_HOLD"; reason: string; comment?: string | null }
   | { type: "RELEASE_HOLD"; holdId: string; comment: string }
   | { type: "APPROVE_RCV"; comment?: string | null }
+  | { type: "REJECT_RCV"; reason: string }
   | { type: "ENTER_WAREHOUSE" }
   | { type: "RECORD_TICKET_PRINT"; copies: number; format: string; reprint: boolean };
 
@@ -38,6 +39,7 @@ const COMMAND_ACTION: Record<LoadCommandType, Action> = {
   PLACE_HOLD: "hold.place",
   RELEASE_HOLD: "hold.release",
   APPROVE_RCV: "rcv.approve",
+  REJECT_RCV: "rcv.reject",
   ENTER_WAREHOUSE: "warehouse.enter",
   RECORD_TICKET_PRINT: "ticket.print",
 };
@@ -45,6 +47,12 @@ const COMMAND_ACTION: Record<LoadCommandType, Action> = {
 // ───────────────────────── Shared guards ─────────────────────────
 
 function assertNotClosed(s: LoadSnapshot) {
+  if (s.workflowState === "DEPLETED") {
+    throw new DomainError(
+      "LOAD_CLOSED",
+      `La carga ${s.code} quedó vacía (0 piezas). Se conserva solo para trazabilidad.`,
+    );
+  }
   if (s.workflowState === "CLOSED" || s.inventoryState === "OUT") {
     throw new DomainError(
       "LOAD_CLOSED",
@@ -176,10 +184,10 @@ const handlers: Handlers = {
     run: (s, cmd, _actor, ctx) => {
       const st = currentStep(s)!;
       const to = cmd.newQuantity;
-      if (!Number.isInteger(to) || to < 1) {
+      if (!Number.isInteger(to) || to < 0) {
         throw new DomainError(
           "INVALID_INPUT",
-          "La nueva cantidad debe ser un número entero mayor a cero.",
+          "La nueva cantidad debe ser un número entero (0 o más).",
         );
       }
       if (to === s.quantity) {
@@ -189,7 +197,12 @@ const handlers: Handlers = {
         );
       }
       if (to < s.quantity) {
-        return [
+        // BR-23: reaching 0 requires a reason and leaves the load in a terminal state.
+        const reason =
+          to === 0
+            ? nonBlank(cmd.reason, "el motivo (la carga quedará en 0)")
+            : optional(cmd.reason);
+        const events: LoadEvent[] = [
           {
             type: "QUANTITY_ADJUSTED",
             payload: {
@@ -198,11 +211,18 @@ const handlers: Handlers = {
               from: s.quantity,
               to,
               delta: to - s.quantity,
-              reason: optional(cmd.reason),
+              reason,
               cause: "DECREASE_BY_CC",
             },
           },
         ];
+        if (to === 0) {
+          events.push({
+            type: "LOAD_DEPLETED",
+            payload: { stepId: st.id, processCode: st.processCode, reason: reason! },
+          });
+        }
+        return events;
       }
       return [
         {
@@ -421,9 +441,32 @@ const handlers: Handlers = {
     run: (_s, cmd, _actor, ctx) => [
       {
         type: "RCV_APPROVED",
-        payload: { rcvApprovalId: ctx.newId(), comment: optional(cmd.comment) },
+        payload: { rcvReviewId: ctx.newId(), comment: optional(cmd.comment) },
       },
     ],
+  },
+
+  // BR-12: a rejection never routes the load back automatically (the cause is unknown).
+  // It places a HOLD that Quality/Admin resolve; the load cannot enter the warehouse meanwhile.
+  REJECT_RCV: {
+    guard: (s) => handlers.APPROVE_RCV.guard(s),
+    run: (s, cmd, _actor, ctx) => {
+      const reason = nonBlank(cmd.reason, "el motivo del rechazo");
+      const { stepId, location } = locationOf(s);
+      return [
+        { type: "RCV_REJECTED", payload: { rcvReviewId: ctx.newId(), reason, location } },
+        {
+          type: "HOLD_CREATED",
+          payload: {
+            holdId: ctx.newId(),
+            stepId,
+            location,
+            reason: `Rechazo RCV: ${reason}`,
+            comment: null,
+          },
+        },
+      ];
+    },
   },
 
   ENTER_WAREHOUSE: {

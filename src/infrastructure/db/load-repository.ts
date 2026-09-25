@@ -30,7 +30,7 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
       steps: { orderBy: { position: "asc" }, include: { seals: true } },
       holds: { where: { releasedAt: null }, orderBy: { createdAt: "asc" } },
       discrepancies: { where: { status: "PENDING" } },
-      _count: { select: { rcvApprovals: true } },
+      rcvReviews: { where: { decision: "APPROVED" }, select: { id: true } },
     },
   });
 
@@ -83,7 +83,7 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
           requestedAt: d.requestedAt,
         }
       : null,
-    rcvApproved: load._count.rcvApprovals > 0,
+    rcvApproved: load.rcvReviews.length > 0,
   };
 }
 
@@ -230,18 +230,34 @@ async function project(
       });
       return;
     case "RCV_APPROVED":
-      await tx.rcvApproval.create({
+      await tx.rcvReview.create({
         data: {
-          id: e.payload.rcvApprovalId,
+          id: e.payload.rcvReviewId,
           loadId,
           userId: actor.userId,
+          decision: "APPROVED",
           comment: e.payload.comment,
           eventId,
           createdAt: now,
         },
       });
       return;
+    case "RCV_REJECTED":
+      await tx.rcvReview.create({
+        data: {
+          id: e.payload.rcvReviewId,
+          loadId,
+          userId: actor.userId,
+          decision: "REJECTED",
+          reason: e.payload.reason,
+          eventId,
+          createdAt: now,
+        },
+      });
+      return;
     case "LOAD_CREATED":
+    case "SHOP_ORDER_PN_DIFFERS":
+    case "LOAD_DEPLETED":
     case "TICKET_PRINTED":
     case "VALIDATION_CANCELLED":
     case "PRE_WAREHOUSE_ENTERED":

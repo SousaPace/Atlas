@@ -137,7 +137,7 @@ debe depender de datos maestros que pueden cambiar.
 | `Product` | partNumber (único), description, unitPrice (decimal), active | Cambios de precio → auditoría |
 | `ProductRouteVersion` | productId, version, createdBy, createdAt, isCurrent | **Nunca se edita**: cambiar ruta = nueva versión |
 | `ProductRouteStep` | routeVersionId, sequence, processId | UNIQUE(routeVersionId, sequence); 1–15 pasos |
-| `ShopOrder` | number (único), productId (PN que indica la orden), plannedQty, status | Ver BR-10 |
+| `ShopOrder` | number (único), plannedQty, source (MANUAL/EXTERNAL) | **Sin PN fijo** (BR-10); el PN vive en cada carga |
 | `InventorySection` | code, name, referenceImage, active | Croquis = imagen estática |
 | `ProductionTarget` | period (DAY/WEEK/MONTH), productId nullable, quantity, effectiveFrom | |
 | `SystemConfig` | key (PK), value jsonb, updatedBy, updatedAt | Impresora, tolerancias, dataMode… |
@@ -157,7 +157,7 @@ no depende de que nadie toque la versión en el futuro.
 | Entidad | Campos clave | Constraint relevante |
 | ------- | ------------ | -------------------- |
 | `Seal` | loadId, routeStepId, type (CYCLE/QUALITY), userId, countedQty, eventId | **UNIQUE(routeStepId, type)** |
-| `RcvApproval` | loadId, decision, userId, comment, eventId | un aprobado vigente por carga (índice parcial) |
+| `RcvReview` | loadId, decision (APPROVED/REJECTED), reason, userId, comment, eventId | append-only; REJECTED exige motivo (CHECK) y va con HOLD (BR-12) |
 | `Hold` | loadId, reason, comment, createdBy/At, releasedBy/At, releaseComment | campos de liberación sólo se escriben una vez (trigger) |
 | `Rework` | loadId, quantity, reason, returnToProcessId, requestedBy, authorizedBy, status, timestamps | |
 | `ScrapRecord` | loadId, routeStepId, quantity, reason, userId | CHECK quantity > 0 |
@@ -184,7 +184,7 @@ tabla `Permission` (sería una segunda fuente de verdad).
 
 | Eje | Valores |
 | --- | ------- |
-| `workflowState` | `WAITING` (en cola en un paso) · `IN_PROCESS` · `ROUTE_COMPLETED` · `CLOSED` (consumida por enlace, scrap total o embarcada completa) |
+| `workflowState` | `IN_PROCESS` · `WAITING` (paso completado, espera movimiento) · `ROUTE_COMPLETED` · `CLOSED` (consumida por enlace o embarcada completa) · `DEPLETED` (llegó a 0 piezas, BR-23) |
 | `qualityState` | `OK` · `HOLD` · `REWORK` · `SCRAP` |
 | `inventoryState` | `PRODUCTION` · `PRE_WAREHOUSE` · `WAREHOUSE` · `OUT` |
 | `shipmentState` | `NOT_SHIPPED` · `PARTIALLY_SHIPPED` · `SHIPPED` |
@@ -200,16 +200,23 @@ dominio a partir de los 4 ejes; nunca se guarda.
 4. La ruta de una carga es inmutable desde su creación; el retrabajo **agrega** pasos
    (kind=REWORK), nunca borra ni reescribe los originales.
 5. Pre-almacén sólo después de completar el último paso de la ruta.
-6. RCV sólo en pre-almacén. Entrada a almacén sólo con RCV aprobado vigente.
+6. RCV sólo en pre-almacén. Entrada a almacén sólo con RCV aprobado vigente. Un rechazo de RCV
+   exige motivo y coloca un HOLD; nunca regresa la carga a un proceso automáticamente (BR-12).
 7. Carga con HOLD abierto no puede moverse, sellarse, enlazarse, entrar a almacén ni
    embarcarse (ver BR-06 para excepciones).
-8. `quantity ≥ 0`; toda variación de cantidad genera un evento con motivo.
+8. `quantity ≥ 0`; toda variación de cantidad genera un evento (anterior → nueva → diferencia).
+   Un aumento nunca se aplica sin aprobación de ADMIN (BR-17). Llegar a 0 exige motivo y deja la
+   carga en `DEPLETED` (terminal, nunca se borra; CHECK en BD: 0 piezas ⇒ estado terminal) (BR-23).
 9. Enlace: Σ cantidades de origen = incremento en destino; siempre queda genealogía.
 10. Devoluciones: Σ devuelto de un ShipmentItem ≤ cantidad embarcada.
-11. Cambio de PN: nunca sobrescribe silenciosamente; evento con PN anterior y nuevo.
+11. Cambio de PN: nunca sobrescribe silenciosamente; evento con PN anterior y nuevo. La identidad de
+    trazabilidad es el Load ID, no el Shop Order: un Shop Order puede tener cargas de varios PN y
+    eso queda como evento `SHOP_ORDER_PN_DIFFERS` (BR-10).
 12. Eventos y auditoría son append-only (triggers en BD).
 13. Toda mutación lleva `clientActionId`; el mismo ID nunca produce efectos dos veces.
-14. Toda mutación sobre una carga incrementa `version` exactamente en 1 por comando.
+14. Toda mutación sobre una carga incrementa `version` exactamente en 1 por comando, y **todo**
+    comando debe enviar la versión que el operador tenía en pantalla (`expectedVersion`); si la carga
+    cambió, se rechaza y el operador debe revisar la información actualizada.
 15. Inventario ciego: la vista del operador nunca recibe la cantidad del sistema.
 
 ## 7. Plan de fases
@@ -242,22 +249,24 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-08 | **Cycle Counter crea cargas e imprime tickets.** |
 | BR-06 | **Colocar HOLD: Cycle Counter, Quality y Admin, directamente** (sin aprobación). Motivo obligatorio, usuario, proceso/ubicación, timestamp, comentario opcional. Bloquea el avance de inmediato. **Liberar HOLD: Quality o Admin**, con comentario. |
 | BR-18 | **El 900 no es obligatorio en toda ruta.** La ruta congelada de cada carga determina qué es obligatorio. Si la ruta incluye 900 → CC + Quality en ese paso. Si no lo incluye → puede llegar a almacén sin 900. Nunca usar `process === 900` como condición universal de entrada a almacén. |
+| BR-17 | **Aumento de cantidad**: CC solicita (anterior, propuesta, diferencia, motivo, proceso, usuario, timestamp); la carga queda bloqueada. **ADMIN aprueba o rechaza** en V1. Aprobado → cambia la cantidad con evento. Rechazado → conserva la cantidad y registra el rechazo. Quality no participa. |
+| BR-12 | **Rechazo de RCV**: motivo obligatorio; la carga queda en **HOLD** en pre-almacén, sin poder entrar a almacén. No regresa automáticamente a ningún proceso. Quality o Admin liberan el HOLD; después RCV vuelve a revisar. |
+| BR-10 | **Shop Order**: captura manual o por escaneo. No está atado a un único PN; si se usa con otro PN se permite y se registra `SHOP_ORDER_PN_DIFFERS` (auditable). La identidad de trazabilidad es el Load ID. |
+| BR-23 | **Cantidad 0**: CC puede llevar la carga a 0 con motivo obligatorio. Queda `DEPLETED` (terminal), no se borra, conserva todo el historial y no puede continuar ni entrar a almacén. |
+| BR-24 | **FOB**: un embarque que salió es definitivo. No hay flujo de "reabrir embarque"; todo retorno pasa por devolución/RMA. |
 | BR-16 | Almacén es una etapa posterior a la ruta (pre-almacén → RCV → almacén), no un paso de la ruta. RCV aplica a toda carga antes de almacén (requisito del documento maestro). |
 
 ### 8.2 BUSINESS RULE REQUIRED (pendientes)
 
 | ID | Situación | Comportamiento provisional (sin inventar regla) |
 | -- | --------- | ------------------------------------------------ |
-| BR-17 | ¿Quién aprueba un **aumento** de cantidad detectado por CC? | La solicitud se registra y bloquea la carga. El permiso `quantity.resolveIncrease` **no se asigna a ningún rol** hasta que se defina. |
 | BR-19 | ¿Se requiere alguna validación adicional para entrar a almacén cuando la ruta no incluye 900? | Sólo aplica lo general: ruta completa + pre-almacén + RCV. |
 | BR-06c | ¿Qué acciones siguen permitidas con HOLD abierto (scrap, retrabajo)? | Bloquea todo excepto consultar, liberar y colocar otro HOLD. |
 | BR-09 | ¿Alguien marca "inicio de proceso" o el tiempo se mide desde la llegada al paso? | Se registra llegada (movimiento) y completado (sello). No hay acción "iniciar". |
-| BR-10 | Shop Order: ¿captura manual o sistema externo? ¿Qué pasa si el PN de la orden difiere del PN físico al crear la carga? | Captura manual; la orden se crea al primer uso; adaptador externo preparado. |
 | BR-11 | Cambio de PN en una carga existente: ¿cambia la ruta? ¿quién autoriza? | Pendiente (Fase 5). |
-| BR-12 | RCV rechaza: ¿qué pasa con la carga? | Pendiente (Fase 2). |
 | BR-13 | ¿Se permite embarcar parcialmente una carga? | Pendiente (Fase 5). |
 | BR-14 | Devolución a inventario: ¿carga nueva con ticket nuevo o reactivar la original? | Pendiente (Fase 5). |
 | BR-15 | Inventario ciego con diferencia: ¿ajuste automático o manual autorizado? | Nunca automático (Fase 6). |
 | BR-20 | ¿Quién ejecuta enlaces y quién solicita/autoriza retrabajos? | Pendiente (Fase 5). |
 | BR-21 | ¿ADMIN puede dar sellos CC/Quality o crear cargas? | No (sólo los roles nombrados). |
-| BR-22 | Mover la carga al siguiente paso y a pre-almacén: se asume **FORKLIFT**. | Confirmar. |
+| BR-22 | ¿**FORKLIFT** es quien mueve la carga al siguiente proceso y a pre-almacén? (La respuesta del 2026-09-25 trató FOB, registrada como BR-24.) | Se mantiene FORKLIFT como supuesto. |
