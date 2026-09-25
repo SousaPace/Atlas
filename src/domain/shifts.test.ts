@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_SHIFT_SCHEDULE as S, currentShift, sessionExpiry, zonedTimeToUtc } from "./shifts";
 
 // America/Mexico_City is UTC-6 all year (no DST since 2022).
-const mx = (y: number, m: number, d: number, hh: number, mm = 0) => zonedTimeToUtc(y, m, d, hh, mm, S.timeZone);
+const mx = (y: number, m: number, d: number, hh: number, mm = 0) =>
+  zonedTimeToUtc(y, m, d, hh, mm, S.timeZone);
 
 describe("shift sessions (BR-01)", () => {
   it("converts plant wall-clock to UTC", () => {
@@ -40,9 +41,14 @@ describe("shift sessions (BR-01)", () => {
   });
 
   it("handles DST zones", () => {
-    const ny = { timeZone: "America/New_York", shifts: [{ weekday: 7, name: "T", start: "00:00", end: "08:00" }] };
+    const ny = {
+      timeZone: "America/New_York",
+      shifts: [{ weekday: 7, name: "T", start: "00:00", end: "08:00" }],
+    };
     // 2026-03-08 DST starts in New York at 02:00 → shift is 7h long
     const start = zonedTimeToUtc(2026, 3, 8, 0, 0, ny.timeZone);
-    expect(sessionExpiry(new Date(start.getTime() + 60_000), ny).getTime() - start.getTime()).toBe(7 * 3600_000);
+    expect(sessionExpiry(new Date(start.getTime() + 60_000), ny).getTime() - start.getTime()).toBe(
+      7 * 3600_000,
+    );
   });
 });

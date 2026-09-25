@@ -37,7 +37,14 @@ export type ShiftInstance = { name: string; start: Date; end: Date };
 
 // ─── time-zone helpers (Intl only, DST-safe) ───
 
-type LocalParts = { year: number; month: number; day: number; hour: number; minute: number; second: number };
+type LocalParts = {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+};
 
 function localParts(instant: Date, timeZone: string): LocalParts {
   const fmt = new Intl.DateTimeFormat("en-US", {

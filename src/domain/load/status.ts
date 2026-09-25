@@ -1,7 +1,8 @@
 import { stepLabel, currentStep, type LoadSnapshot } from "./snapshot";
 
 /** Visual status shown everywhere (always with text + icon, never color alone). */
-export type DisplayStatus = "OK" | "HOLD" | "REWORK" | "WAITING" | "COMPLETED" | "BLOCKED" | "CLOSED";
+export type DisplayStatus =
+  "OK" | "HOLD" | "REWORK" | "WAITING" | "COMPLETED" | "BLOCKED" | "CLOSED";
 
 export function displayStatus(s: LoadSnapshot): DisplayStatus {
   if (s.workflowState === "CLOSED" || s.inventoryState === "OUT") return "CLOSED";
@@ -31,10 +32,12 @@ export function nextRequirement(s: LoadSnapshot): Requirement {
   const st = currentStep(s);
   if (s.inventoryState === "PRODUCTION" && st) {
     if (!st.seals.CYCLE) return { kind: "CYCLE_SEAL", step: stepLabel(st) };
-    if (st.requiresQualitySeal && !st.seals.QUALITY) return { kind: "QUALITY_SEAL", step: stepLabel(st) };
+    if (st.requiresQualitySeal && !st.seals.QUALITY)
+      return { kind: "QUALITY_SEAL", step: stepLabel(st) };
     const next = s.steps.find((x) => x.position > st.position && x.status === "PENDING");
     return { kind: "MOVE", to: next ? stepLabel(next) : "Pre-almacén" };
   }
-  if (s.inventoryState === "PRE_WAREHOUSE") return s.rcvApproved ? { kind: "WAREHOUSE_ENTRY" } : { kind: "RCV" };
+  if (s.inventoryState === "PRE_WAREHOUSE")
+    return s.rcvApproved ? { kind: "WAREHOUSE_ENTRY" } : { kind: "RCV" };
   return { kind: "NONE" };
 }

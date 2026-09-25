@@ -38,14 +38,20 @@ export type CreatedLoad = {
  */
 export function freezeRoute(steps: RouteTemplateStep[], ctx: Ctx): FrozenStep[] {
   if (steps.length === 0) {
-    throw new DomainError("INVALID_STATE", "El producto no tiene ruta configurada. Pide a Admin que la configure.");
+    throw new DomainError(
+      "INVALID_STATE",
+      "El producto no tiene ruta configurada. Pide a Admin que la configure.",
+    );
   }
   if (steps.length > MAX_ROUTE_STEPS) {
     throw new DomainError("INVALID_STATE", `La ruta excede ${MAX_ROUTE_STEPS} procesos.`);
   }
   const inactive = steps.find((s) => !s.processActive);
   if (inactive) {
-    throw new DomainError("INVALID_STATE", `La ruta usa el proceso inactivo ${inactive.processCode} ${inactive.processName}.`);
+    throw new DomainError(
+      "INVALID_STATE",
+      `La ruta usa el proceso inactivo ${inactive.processCode} ${inactive.processName}.`,
+    );
   }
   const ordered = [...steps].sort((a, b) => a.sequence - b.sequence);
   return ordered.map((s, i) => ({
@@ -67,7 +73,10 @@ export function freezeRoute(steps: RouteTemplateStep[], ctx: Ctx): FrozenStep[] 
 export function createLoad(input: CreateLoadInput, actor: Actor, ctx: Ctx): CreatedLoad {
   assertCan(actor.role, "load.create");
   if (!input.product.active) {
-    throw new DomainError("INVALID_STATE", `El número de parte ${input.product.partNumber} está inactivo.`);
+    throw new DomainError(
+      "INVALID_STATE",
+      `El número de parte ${input.product.partNumber} está inactivo.`,
+    );
   }
   if (!Number.isInteger(input.quantity) || input.quantity < 1) {
     throw new DomainError("INVALID_INPUT", "La cantidad debe ser un número entero mayor a cero.");

@@ -25,9 +25,13 @@ export function displayLoadCode(code: string, revision: number): string {
  * keyboard-layout artifacts where '-' arrives as "'" or '/' (common with ES layouts).
  */
 export function parseScannedCode(raw: string): string | null {
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim().toUpperCase();
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .toUpperCase();
   if (!cleaned) return null;
-  if (/^\d{1,9}$/.test(cleaned)) return Number(cleaned) >= 1 ? formatLoadCode(Number(cleaned)) : null;
+  if (/^\d{1,9}$/.test(cleaned))
+    return Number(cleaned) >= 1 ? formatLoadCode(Number(cleaned)) : null;
   const m = /^LOAD['\-/_ ]?(\d{1,9})(?:['\-/_ ]?M\d+)?$/.exec(cleaned);
   if (!m) return null;
   const n = Number(m[1]);

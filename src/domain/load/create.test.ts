@@ -25,7 +25,11 @@ describe("createLoad", () => {
 
   it("frozen route is a copy: mutating the template afterwards does not change the load", () => {
     const template = [step(1, "100", "Inyección"), step(2, "200", "Granallado")];
-    const { frozenSteps } = createLoad({ ...base, route: { versionId: "rv", steps: template } }, CC, testCtx());
+    const { frozenSteps } = createLoad(
+      { ...base, route: { versionId: "rv", steps: template } },
+      CC,
+      testCtx(),
+    );
     template[1].processName = "RENOMBRADO";
     template.push(step(3, "900", "Inspección", true));
     expect(frozenSteps.map((s) => s.processName)).toEqual(["Inyección", "Granallado"]);
@@ -33,8 +37,16 @@ describe("createLoad", () => {
 
   it("orders by sequence regardless of input order", () => {
     const route = [step(30, "300", "C"), step(10, "100", "A"), step(20, "200", "B")];
-    const { frozenSteps } = createLoad({ ...base, route: { versionId: "rv", steps: route } }, CC, testCtx());
-    expect(frozenSteps.map((s) => [s.position, s.processCode])).toEqual([[1, "100"], [2, "200"], [3, "300"]]);
+    const { frozenSteps } = createLoad(
+      { ...base, route: { versionId: "rv", steps: route } },
+      CC,
+      testCtx(),
+    );
+    expect(frozenSteps.map((s) => [s.position, s.processCode])).toEqual([
+      [1, "100"],
+      [2, "200"],
+      [3, "300"],
+    ]);
   });
 
   it("only Cycle Counter creates loads (BR-08)", () => {

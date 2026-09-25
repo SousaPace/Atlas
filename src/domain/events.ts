@@ -13,13 +13,24 @@ export type LoadEventPayloads = {
     shopOrderNumber: string;
     quantity: number;
     routeVersionId: string;
-    route: { stepId: string; position: number; processCode: string; processName: string; requiresQualitySeal: boolean }[];
+    route: {
+      stepId: string;
+      position: number;
+      processCode: string;
+      processName: string;
+      requiresQualitySeal: boolean;
+    }[];
   };
   TICKET_PRINTED: { copies: number; format: string; reprint: boolean };
   CYCLE_SEALED: { stepId: string; processCode: string; quantity: number };
   QUALITY_SEALED: { stepId: string; processCode: string; quantity: number };
   PROCESS_COMPLETED: { stepId: string; processCode: string };
-  PROCESS_MOVED: { fromStepId: string; toStepId: string; fromProcessCode: string; toProcessCode: string };
+  PROCESS_MOVED: {
+    fromStepId: string;
+    toStepId: string;
+    fromProcessCode: string;
+    toProcessCode: string;
+  };
   VALIDATION_CANCELLED: { stepId: string | null; reason: string };
   QUANTITY_ADJUSTED: {
     stepId: string | null;
@@ -41,8 +52,19 @@ export type LoadEventPayloads = {
     delta: number;
     reason: string;
   };
-  QUANTITY_INCREASE_REJECTED: { discrepancyId: string; from: number; proposed: number; note: string };
-  HOLD_CREATED: { holdId: string; stepId: string | null; location: string; reason: string; comment: string | null };
+  QUANTITY_INCREASE_REJECTED: {
+    discrepancyId: string;
+    from: number;
+    proposed: number;
+    note: string;
+  };
+  HOLD_CREATED: {
+    holdId: string;
+    stepId: string | null;
+    location: string;
+    reason: string;
+    comment: string | null;
+  };
   HOLD_RELEASED: { holdId: string; comment: string };
   PRE_WAREHOUSE_ENTERED: { fromStepId: string; fromProcessCode: string };
   RCV_APPROVED: { rcvApprovalId: string; comment: string | null };

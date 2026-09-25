@@ -1,0 +1,380 @@
+import { DomainError } from "@/domain/errors";
+import type { LoadEvent } from "@/domain/events";
+import type { FrozenStep } from "@/domain/load/create";
+import type { Actor, LoadSnapshot, StepSnapshot } from "@/domain/load/snapshot";
+import type { Prisma } from "@/generated/prisma/client";
+import type { Tx } from "./types";
+
+/** Locks the load row for the rest of the transaction. Serializes concurrent commands. */
+export async function lockLoadByCode(
+  tx: Tx,
+  code: string,
+): Promise<{ id: string; version: number }> {
+  const rows = await tx.$queryRaw<{ id: string; version: number }[]>`
+    SELECT id, version FROM load WHERE code = ${code} FOR UPDATE`;
+  if (rows.length === 0) {
+    throw new DomainError(
+      "NOT_FOUND",
+      `No existe la carga ${code}. Revisa el ticket o escanea de nuevo.`,
+    );
+  }
+  return rows[0];
+}
+
+export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnapshot> {
+  const load = await tx.load.findUniqueOrThrow({
+    where: { id: loadId },
+    include: {
+      product: { select: { partNumber: true } },
+      shopOrder: { select: { number: true } },
+      steps: { orderBy: { position: "asc" }, include: { seals: true } },
+      holds: { where: { releasedAt: null }, orderBy: { createdAt: "asc" } },
+      discrepancies: { where: { status: "PENDING" } },
+      _count: { select: { rcvApprovals: true } },
+    },
+  });
+
+  const steps: StepSnapshot[] = load.steps.map((st) => ({
+    id: st.id,
+    position: st.position,
+    processId: st.processId,
+    processCode: st.processCodeSnapshot,
+    processName: st.processNameSnapshot,
+    requiresQualitySeal: st.requiresQualitySeal,
+    kind: st.kind,
+    status: st.status,
+    arrivedAt: st.arrivedAt,
+    completedAt: st.completedAt,
+    seals: Object.fromEntries(
+      st.seals.map((s) => [s.type, { userId: s.userId, quantity: s.quantity, at: s.createdAt }]),
+    ),
+  }));
+
+  const d = load.discrepancies[0];
+  return {
+    id: load.id,
+    code: load.code,
+    revision: load.revision,
+    version: load.version,
+    partNumber: load.product.partNumber,
+    shopOrderNumber: load.shopOrder.number,
+    quantity: load.quantity,
+    workflowState: load.workflowState,
+    qualityState: load.qualityState,
+    inventoryState: load.inventoryState,
+    shipmentState: load.shipmentState,
+    currentStepId: load.currentStepId,
+    steps,
+    openHolds: load.holds.map((h) => ({
+      id: h.id,
+      reason: h.reason,
+      comment: h.comment,
+      location: h.locationSnapshot,
+      createdById: h.createdById,
+      createdAt: h.createdAt,
+    })),
+    pendingDiscrepancy: d
+      ? {
+          id: d.id,
+          previousQty: d.previousQty,
+          proposedQty: d.proposedQty,
+          reason: d.reason,
+          requestedById: d.requestedById,
+          requestedAt: d.requestedAt,
+        }
+      : null,
+    rcvApproved: load._count.rcvApprovals > 0,
+  };
+}
+
+function stepIdOf(e: LoadEvent): string | null {
+  const p = e.payload as { stepId?: string | null; toStepId?: string; fromStepId?: string };
+  return p.stepId ?? p.toStepId ?? p.fromStepId ?? null;
+}
+
+function json(value: unknown): Prisma.InputJsonValue {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function stateSummary(s: LoadSnapshot) {
+  return {
+    version: s.version,
+    quantity: s.quantity,
+    workflowState: s.workflowState,
+    qualityState: s.qualityState,
+    inventoryState: s.inventoryState,
+    shipmentState: s.shipmentState,
+    currentStepId: s.currentStepId,
+  };
+}
+
+/** Appends events and applies their projection. Must run inside the locking transaction. */
+async function appendAndProject(
+  tx: Tx,
+  loadId: string,
+  version: number,
+  events: LoadEvent[],
+  actor: Actor,
+  clientActionId: string | null,
+  now: Date,
+) {
+  for (const e of events) {
+    const row = await tx.loadEvent.create({
+      data: {
+        loadId,
+        loadVersion: version,
+        type: e.type,
+        occurredAt: now,
+        actorId: actor.userId,
+        routeStepId: stepIdOf(e),
+        payload: json(e.payload),
+        clientActionId,
+      },
+      select: { id: true },
+    });
+    await project(tx, loadId, e, row.id, actor, now);
+  }
+}
+
+async function project(
+  tx: Tx,
+  loadId: string,
+  e: LoadEvent,
+  eventId: bigint,
+  actor: Actor,
+  now: Date,
+) {
+  switch (e.type) {
+    case "CYCLE_SEALED":
+    case "QUALITY_SEALED":
+      await tx.seal.create({
+        data: {
+          loadId,
+          routeStepId: e.payload.stepId,
+          type: e.type === "CYCLE_SEALED" ? "CYCLE" : "QUALITY",
+          userId: actor.userId,
+          quantity: e.payload.quantity,
+          eventId,
+          createdAt: now,
+        },
+      });
+      return;
+    case "PROCESS_COMPLETED":
+      await tx.loadRouteStep.update({
+        where: { id: e.payload.stepId },
+        data: { status: "COMPLETED", completedAt: now },
+      });
+      return;
+    case "PROCESS_MOVED":
+      await tx.loadRouteStep.update({
+        where: { id: e.payload.toStepId },
+        data: { status: "IN_PROCESS", arrivedAt: now },
+      });
+      return;
+    case "QUANTITY_INCREASE_REQUESTED":
+      await tx.quantityDiscrepancy.create({
+        data: {
+          id: e.payload.discrepancyId,
+          loadId,
+          routeStepId: e.payload.stepId,
+          previousQty: e.payload.from,
+          proposedQty: e.payload.proposed,
+          reason: e.payload.reason,
+          requestedById: actor.userId,
+          requestedAt: now,
+        },
+      });
+      return;
+    case "QUANTITY_ADJUSTED":
+      if (e.payload.discrepancyId) {
+        await tx.quantityDiscrepancy.update({
+          where: { id: e.payload.discrepancyId },
+          data: {
+            status: "APPROVED",
+            resolvedById: actor.userId,
+            resolvedAt: now,
+            resolutionNote: e.payload.reason,
+          },
+        });
+      }
+      return;
+    case "QUANTITY_INCREASE_REJECTED":
+      await tx.quantityDiscrepancy.update({
+        where: { id: e.payload.discrepancyId },
+        data: {
+          status: "REJECTED",
+          resolvedById: actor.userId,
+          resolvedAt: now,
+          resolutionNote: e.payload.note,
+        },
+      });
+      return;
+    case "HOLD_CREATED":
+      await tx.hold.create({
+        data: {
+          id: e.payload.holdId,
+          loadId,
+          routeStepId: e.payload.stepId,
+          locationSnapshot: e.payload.location,
+          reason: e.payload.reason,
+          comment: e.payload.comment,
+          createdById: actor.userId,
+          createdAt: now,
+        },
+      });
+      return;
+    case "HOLD_RELEASED":
+      await tx.hold.update({
+        where: { id: e.payload.holdId },
+        data: { releasedById: actor.userId, releasedAt: now, releaseComment: e.payload.comment },
+      });
+      return;
+    case "RCV_APPROVED":
+      await tx.rcvApproval.create({
+        data: {
+          id: e.payload.rcvApprovalId,
+          loadId,
+          userId: actor.userId,
+          comment: e.payload.comment,
+          eventId,
+          createdAt: now,
+        },
+      });
+      return;
+    case "LOAD_CREATED":
+    case "TICKET_PRINTED":
+    case "VALIDATION_CANCELLED":
+    case "PRE_WAREHOUSE_ENTERED":
+    case "WAREHOUSE_ENTERED":
+      return;
+  }
+}
+
+/** Persists a decided command: events, child-table projection, load row (optimistic), audit. */
+export async function persistDecision(
+  tx: Tx,
+  input: {
+    before: LoadSnapshot;
+    after: LoadSnapshot;
+    events: LoadEvent[];
+    actor: Actor;
+    action: string;
+    clientActionId: string;
+    now: Date;
+  },
+) {
+  const { before, after, events, actor, now } = input;
+  await appendAndProject(tx, before.id, after.version, events, actor, input.clientActionId, now);
+
+  // Optimistic guard on top of the row lock: never overwrite a version we did not read.
+  const updated = await tx.load.updateMany({
+    where: { id: before.id, version: before.version },
+    data: {
+      quantity: after.quantity,
+      workflowState: after.workflowState,
+      qualityState: after.qualityState,
+      inventoryState: after.inventoryState,
+      shipmentState: after.shipmentState,
+      currentStepId: after.currentStepId,
+      revision: after.revision,
+      version: after.version,
+    },
+  });
+  if (updated.count !== 1) {
+    throw new DomainError(
+      "STALE_STATE",
+      `La carga ${before.code} cambió mientras se procesaba. Intenta de nuevo.`,
+    );
+  }
+
+  await tx.auditLog.create({
+    data: {
+      actorId: actor.userId,
+      action: input.action,
+      entityType: "load",
+      entityId: before.id,
+      before: json(stateSummary(before)),
+      after: json(stateSummary(after)),
+      metadata: json({ code: before.code, events: events.map((e) => e.type), role: actor.role }),
+      clientActionId: input.clientActionId,
+      createdAt: now,
+    },
+  });
+}
+
+/** Inserts a brand-new load with its frozen route and creation events. */
+export async function insertNewLoad(
+  tx: Tx,
+  input: {
+    state: LoadSnapshot;
+    frozenSteps: FrozenStep[];
+    events: LoadEvent[];
+    productId: string;
+    shopOrderId: string;
+    routeVersionId: string;
+    actor: Actor;
+    clientActionId: string;
+    now: Date;
+  },
+) {
+  const { state, actor, now } = input;
+  await tx.load.create({
+    data: {
+      id: state.id,
+      code: state.code,
+      shopOrderId: input.shopOrderId,
+      productId: input.productId,
+      routeVersionId: input.routeVersionId,
+      quantity: state.quantity,
+      workflowState: state.workflowState,
+      qualityState: state.qualityState,
+      inventoryState: state.inventoryState,
+      shipmentState: state.shipmentState,
+      version: state.version,
+      createdById: actor.userId,
+      createdAt: now,
+    },
+  });
+  await tx.loadRouteStep.createMany({
+    data: input.frozenSteps.map((st) => ({
+      id: st.id,
+      loadId: state.id,
+      position: st.position,
+      processId: st.processId,
+      processCodeSnapshot: st.processCode,
+      processNameSnapshot: st.processName,
+      requiresQualitySeal: st.requiresQualitySeal,
+      targetMinutesSnapshot: st.targetMinutes,
+      kind: st.kind,
+      status: st.status,
+      arrivedAt: st.arrivedAt,
+    })),
+  });
+  await tx.load.update({ where: { id: state.id }, data: { currentStepId: state.currentStepId } });
+  await appendAndProject(
+    tx,
+    state.id,
+    state.version,
+    input.events,
+    actor,
+    input.clientActionId,
+    now,
+  );
+  await tx.auditLog.create({
+    data: {
+      actorId: actor.userId,
+      action: "CREATE_LOAD",
+      entityType: "load",
+      entityId: state.id,
+      after: json(stateSummary(state)),
+      metadata: json({
+        code: state.code,
+        partNumber: state.partNumber,
+        shopOrder: state.shopOrderNumber,
+        role: actor.role,
+      }),
+      clientActionId: input.clientActionId,
+      createdAt: now,
+    },
+  });
+}

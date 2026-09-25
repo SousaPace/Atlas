@@ -26,7 +26,10 @@ export function evolve(
         ...s,
         steps: updateStep(e.payload.stepId, (st) => ({
           ...st,
-          seals: { ...st.seals, [type]: { userId: meta.actorId, quantity: e.payload.quantity, at: meta.at } },
+          seals: {
+            ...st.seals,
+            [type]: { userId: meta.actorId, quantity: e.payload.quantity, at: meta.at },
+          },
         })),
       };
     }
@@ -35,7 +38,11 @@ export function evolve(
       return {
         ...s,
         workflowState: "WAITING",
-        steps: updateStep(e.payload.stepId, (st) => ({ ...st, status: "COMPLETED", completedAt: meta.at })),
+        steps: updateStep(e.payload.stepId, (st) => ({
+          ...st,
+          status: "COMPLETED",
+          completedAt: meta.at,
+        })),
       };
 
     case "PROCESS_MOVED":
@@ -43,7 +50,11 @@ export function evolve(
         ...s,
         workflowState: "IN_PROCESS",
         currentStepId: e.payload.toStepId,
-        steps: updateStep(e.payload.toStepId, (st) => ({ ...st, status: "IN_PROCESS", arrivedAt: meta.at })),
+        steps: updateStep(e.payload.toStepId, (st) => ({
+          ...st,
+          status: "IN_PROCESS",
+          arrivedAt: meta.at,
+        })),
       };
 
     case "QUANTITY_ADJUSTED":
@@ -95,7 +106,12 @@ export function evolve(
     }
 
     case "PRE_WAREHOUSE_ENTERED":
-      return { ...s, workflowState: "ROUTE_COMPLETED", inventoryState: "PRE_WAREHOUSE", currentStepId: null };
+      return {
+        ...s,
+        workflowState: "ROUTE_COMPLETED",
+        inventoryState: "PRE_WAREHOUSE",
+        currentStepId: null,
+      };
 
     case "RCV_APPROVED":
       return { ...s, rcvApproved: true };

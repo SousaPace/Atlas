@@ -20,7 +20,12 @@ export const RCV = actor("RCV");
 export const WH = actor("WAREHOUSE");
 export const ADMIN = actor("ADMIN");
 
-export function step(sequence: number, code: string, name: string, requiresQualitySeal = false): RouteTemplateStep {
+export function step(
+  sequence: number,
+  code: string,
+  name: string,
+  requiresQualitySeal = false,
+): RouteTemplateStep {
   return {
     sequence,
     processId: `proc-${code}`,

@@ -2,7 +2,8 @@
  * Runs a command with DATABASE_URL pointed at TEST_DATABASE_URL.
  * Usage: tsx scripts/with-test-db.ts prisma migrate deploy
  */
-import "dotenv/config";
+import { config } from "dotenv";
+config({ quiet: true });
 import { spawnSync } from "node:child_process";
 
 const testUrl = process.env.TEST_DATABASE_URL;

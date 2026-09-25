@@ -65,8 +65,12 @@ export function assertCan(role: Role, action: Action): void {
     allowed.length === 0
       ? "Esta acción todavía no tiene un rol autorizado definido."
       : `Solo puede hacerlo: ${allowed.map((r) => ROLE_LABELS[r]).join(", ")}.`;
-  throw new DomainError("FORBIDDEN", `Tu rol (${ROLE_LABELS[role]}) no puede ${ACTION_LABELS[action]}. ${who}`, {
-    role,
-    action,
-  });
+  throw new DomainError(
+    "FORBIDDEN",
+    `Tu rol (${ROLE_LABELS[role]}) no puede ${ACTION_LABELS[action]}. ${who}`,
+    {
+      role,
+      action,
+    },
+  );
 }

@@ -4,7 +4,17 @@ import { handleLoadCommand, availableCommands, type LoadCommand } from "./comman
 import { currentStep, type Actor, type LoadSnapshot } from "./snapshot";
 import { displayStatus, nextRequirement } from "./status";
 import {
-  ADMIN, CC, FORK, QA, RCV, ROUTE_WITHOUT_900, WH, advanceToStep, newLoad, run, testCtx,
+  ADMIN,
+  CC,
+  FORK,
+  QA,
+  RCV,
+  ROUTE_WITHOUT_900,
+  WH,
+  advanceToStep,
+  newLoad,
+  run,
+  testCtx,
 } from "../testing/fixtures";
 
 function expectFail(s: LoadSnapshot, cmd: LoadCommand, who: Actor, code: string, msg?: RegExp) {
@@ -37,7 +47,12 @@ describe("Cycle Counter validation (BR-07)", () => {
   });
 
   it("decrease keeps previous → new → delta and does not seal", () => {
-    const d = handleLoadCommand(newLoad(), { type: "CHANGE_QUANTITY", newQuantity: 140, reason: "piezas dañadas" }, CC, testCtx());
+    const d = handleLoadCommand(
+      newLoad(),
+      { type: "CHANGE_QUANTITY", newQuantity: 140, reason: "piezas dañadas" },
+      CC,
+      testCtx(),
+    );
     expect(d.events).toHaveLength(1);
     expect(d.events[0]).toMatchObject({
       type: "QUANTITY_ADJUSTED",
@@ -48,7 +63,11 @@ describe("Cycle Counter validation (BR-07)", () => {
   });
 
   it("increase does not change quantity; it opens a discrepancy that blocks the load", () => {
-    const s = run(newLoad(), { type: "CHANGE_QUANTITY", newQuantity: 160, reason: "conteo físico" }, CC);
+    const s = run(
+      newLoad(),
+      { type: "CHANGE_QUANTITY", newQuantity: 160, reason: "conteo físico" },
+      CC,
+    );
     expect(s.quantity).toBe(150);
     expect(s.pendingDiscrepancy).toMatchObject({ previousQty: 150, proposedQty: 160 });
     expect(displayStatus(s)).toBe("BLOCKED");
@@ -61,17 +80,34 @@ describe("Cycle Counter validation (BR-07)", () => {
 
   it("nobody can resolve an increase until BR-17 is decided", () => {
     const s = run(newLoad(), { type: "CHANGE_QUANTITY", newQuantity: 160, reason: "x" }, CC);
-    const cmd: LoadCommand = { type: "RESOLVE_INCREASE", discrepancyId: s.pendingDiscrepancy!.id, approve: true, note: "ok" };
-    for (const who of [ADMIN, QA, CC]) expectFail(s, cmd, who, "FORBIDDEN", /todavía no tiene un rol/);
+    const cmd: LoadCommand = {
+      type: "RESOLVE_INCREASE",
+      discrepancyId: s.pendingDiscrepancy!.id,
+      approve: true,
+      note: "ok",
+    };
+    for (const who of [ADMIN, QA, CC])
+      expectFail(s, cmd, who, "FORBIDDEN", /todavía no tiene un rol/);
   });
 
   it("same quantity via change is rejected (use Confirm)", () => {
-    expectFail(newLoad(), { type: "CHANGE_QUANTITY", newQuantity: 150 }, CC, "INVALID_INPUT", /Confirmar/);
+    expectFail(
+      newLoad(),
+      { type: "CHANGE_QUANTITY", newQuantity: 150 },
+      CC,
+      "INVALID_INPUT",
+      /Confirmar/,
+    );
   });
 
   it("cancel records the reason and changes nothing else", () => {
     const before = newLoad();
-    const d = handleLoadCommand(before, { type: "CANCEL_VALIDATION", reason: "caja dañada" }, CC, testCtx());
+    const d = handleLoadCommand(
+      before,
+      { type: "CANCEL_VALIDATION", reason: "caja dañada" },
+      CC,
+      testCtx(),
+    );
     expect(d.events[0].type).toBe("VALIDATION_CANCELLED");
     expect({ ...d.state, version: before.version }).toEqual(before);
   });
@@ -97,7 +133,13 @@ describe("Quality only at process 900 (BR-05)", () => {
   it("move at 900 without Quality fails with an operator message", () => {
     let s = advanceToStep(newLoad(), "900");
     s = run(s, { type: "CONFIRM_CYCLE" }, CC);
-    expectFail(s, { type: "MOVE" }, FORK, "SEAL_MISSING", /No puedes mover esta carga\. Falta sello de Calidad en 900 Inspección final/);
+    expectFail(
+      s,
+      { type: "MOVE" },
+      FORK,
+      "SEAL_MISSING",
+      /No puedes mover esta carga\. Falta sello de Calidad en 900 Inspección final/,
+    );
   });
 
   it("Quality cannot seal twice", () => {
@@ -110,7 +152,13 @@ describe("Quality only at process 900 (BR-05)", () => {
 
 describe("moving", () => {
   it("move without CC seal fails", () => {
-    expectFail(newLoad(), { type: "MOVE" }, FORK, "SEAL_MISSING", /Falta sello de Cycle Counter en 100 Inyección/);
+    expectFail(
+      newLoad(),
+      { type: "MOVE" },
+      FORK,
+      "SEAL_MISSING",
+      /Falta sello de Cycle Counter en 100 Inyección/,
+    );
   });
 
   it("move goes to the next step and marks arrival", () => {
@@ -142,7 +190,11 @@ describe("HOLD (BR-06)", () => {
   it.each([CC, QA, ADMIN])("%o can place a hold directly and it blocks immediately", (who) => {
     const s = run(newLoad(), { type: "PLACE_HOLD", reason: "Porosidad", comment: "ver lote" }, who);
     expect(s.qualityState).toBe("HOLD");
-    expect(s.openHolds[0]).toMatchObject({ reason: "Porosidad", location: "100 Inyección", createdById: who.userId });
+    expect(s.openHolds[0]).toMatchObject({
+      reason: "Porosidad",
+      location: "100 Inyección",
+      createdById: who.userId,
+    });
     expectFail(s, { type: "CONFIRM_CYCLE" }, CC, "LOAD_ON_HOLD", /Porosidad/);
   });
 
@@ -234,7 +286,13 @@ describe("availableCommands", () => {
   it("shows only actions valid for role and state", () => {
     const s = newLoad();
     expect(availableCommands(s, CC)).toEqual(
-      expect.arrayContaining(["CONFIRM_CYCLE", "CHANGE_QUANTITY", "CANCEL_VALIDATION", "PLACE_HOLD", "RECORD_TICKET_PRINT"]),
+      expect.arrayContaining([
+        "CONFIRM_CYCLE",
+        "CHANGE_QUANTITY",
+        "CANCEL_VALIDATION",
+        "PLACE_HOLD",
+        "RECORD_TICKET_PRINT",
+      ]),
     );
     expect(availableCommands(s, QA)).toEqual(["PLACE_HOLD"]);
     expect(availableCommands(s, FORK)).toEqual([]);

@@ -1,0 +1,66 @@
+import { randomUUID } from "node:crypto";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "@/generated/prisma/client";
+import type { Actor } from "@/domain/load/snapshot";
+import type { Role } from "@/domain/states";
+import { publishProductRoute } from "@/application/product-routes";
+
+export function testDb(): PrismaClient {
+  return new PrismaClient({
+    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
+  });
+}
+
+/** Wipes every table (TRUNCATE bypasses the row-level append-only triggers). */
+export async function resetDb(db: PrismaClient) {
+  const tables = await db.$queryRaw<{ tablename: string }[]>`
+    SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
+  await db.$executeRawUnsafe(
+    `TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`,
+  );
+  await db.$executeRawUnsafe(`ALTER SEQUENCE load_code_seq RESTART WITH 1`);
+}
+
+export type Fixture = {
+  users: Record<"admin" | "cc" | "cc2" | "qa" | "fork" | "rcv" | "wh", Actor>;
+  partNumber: string;
+};
+
+async function user(db: PrismaClient, username: string, role: Role): Promise<Actor> {
+  const u = await db.user.create({
+    data: { username, displayName: username, passwordHash: "x", role },
+  });
+  return { userId: u.id, role, displayName: username };
+}
+
+/** Users for every role, processes 100/200/300/900 and product PN-1001 with route 100→200→300→900. */
+export async function seedBasics(db: PrismaClient): Promise<Fixture> {
+  const users = {
+    admin: await user(db, "admin", "ADMIN"),
+    cc: await user(db, "cc", "CYCLE_COUNTER"),
+    cc2: await user(db, "cc2", "CYCLE_COUNTER"),
+    qa: await user(db, "qa", "QUALITY"),
+    fork: await user(db, "fork", "FORKLIFT"),
+    rcv: await user(db, "rcv", "RCV"),
+    wh: await user(db, "wh", "WAREHOUSE"),
+  };
+  await db.process.createMany({
+    data: [
+      { code: "100", name: "Inyección", targetMinutes: 60 },
+      { code: "200", name: "Granallado", targetMinutes: 45 },
+      { code: "300", name: "Maquinado", targetMinutes: 90 },
+      { code: "900", name: "Inspección final", targetMinutes: 30, requiresQualitySeal: true },
+    ],
+  });
+  await db.product.create({
+    data: { partNumber: "PN-1001", description: "Carcasa", unitPrice: "12.5" },
+  });
+  await publishProductRoute({ db }, users.admin, {
+    clientActionId: randomUUID(),
+    partNumber: "PN-1001",
+    processCodes: ["100", "200", "300", "900"],
+  });
+  return { users, partNumber: "PN-1001" };
+}
+
+export const id = () => randomUUID();

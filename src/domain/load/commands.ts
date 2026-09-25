@@ -2,7 +2,14 @@ import { DomainError } from "../errors";
 import type { LoadEvent } from "../events";
 import { assertCan, can, type Action } from "../permissions";
 import { evolve } from "./evolve";
-import { currentStep, stepLabel, type Actor, type Ctx, type LoadSnapshot, type StepSnapshot } from "./snapshot";
+import {
+  currentStep,
+  stepLabel,
+  type Actor,
+  type Ctx,
+  type LoadSnapshot,
+  type StepSnapshot,
+} from "./snapshot";
 
 export type LoadCommand =
   | { type: "CONFIRM_CYCLE" }
@@ -39,7 +46,10 @@ const COMMAND_ACTION: Record<LoadCommandType, Action> = {
 
 function assertNotClosed(s: LoadSnapshot) {
   if (s.workflowState === "CLOSED" || s.inventoryState === "OUT") {
-    throw new DomainError("LOAD_CLOSED", `La carga ${s.code} está cerrada; ya no admite operaciones.`);
+    throw new DomainError(
+      "LOAD_CLOSED",
+      `La carga ${s.code} está cerrada; ya no admite operaciones.`,
+    );
   }
 }
 
@@ -75,10 +85,16 @@ function assertOperable(s: LoadSnapshot) {
 function requireStepAwaitingCycle(s: LoadSnapshot): StepSnapshot {
   const st = currentStep(s);
   if (s.inventoryState !== "PRODUCTION" || !st) {
-    throw new DomainError("INVALID_STATE", `La carga ${s.code} ya no está en un proceso de producción.`);
+    throw new DomainError(
+      "INVALID_STATE",
+      `La carga ${s.code} ya no está en un proceso de producción.`,
+    );
   }
   if (st.seals.CYCLE) {
-    throw new DomainError("SEAL_DUPLICATE", `Cycle Counter ya validó ${stepLabel(st)} para esta carga.`);
+    throw new DomainError(
+      "SEAL_DUPLICATE",
+      `Cycle Counter ya validó ${stepLabel(st)} para esta carga.`,
+    );
   }
   return st;
 }
@@ -97,7 +113,8 @@ function optional(value: string | null | undefined): string | null {
 /** Human description of the step's missing seal, or null if complete. */
 export function missingSealMessage(st: StepSnapshot): string | null {
   if (!st.seals.CYCLE) return `Falta sello de Cycle Counter en ${stepLabel(st)}.`;
-  if (st.requiresQualitySeal && !st.seals.QUALITY) return `Falta sello de Calidad en ${stepLabel(st)}.`;
+  if (st.requiresQualitySeal && !st.seals.QUALITY)
+    return `Falta sello de Calidad en ${stepLabel(st)}.`;
   return null;
 }
 
@@ -108,7 +125,12 @@ function nextPendingStep(s: LoadSnapshot, from: StepSnapshot): StepSnapshot | nu
 function locationOf(s: LoadSnapshot): { stepId: string | null; location: string } {
   const st = currentStep(s);
   if (st) return { stepId: st.id, location: stepLabel(st) };
-  const labels = { PRODUCTION: "Producción", PRE_WAREHOUSE: "Pre-almacén", WAREHOUSE: "Almacén", OUT: "Fuera de planta" };
+  const labels = {
+    PRODUCTION: "Producción",
+    PRE_WAREHOUSE: "Pre-almacén",
+    WAREHOUSE: "Almacén",
+    OUT: "Fuera de planta",
+  };
   return { stepId: null, location: labels[s.inventoryState] };
 }
 
@@ -131,10 +153,16 @@ const handlers: Handlers = {
     run: (s) => {
       const st = currentStep(s)!;
       const events: LoadEvent[] = [
-        { type: "CYCLE_SEALED", payload: { stepId: st.id, processCode: st.processCode, quantity: s.quantity } },
+        {
+          type: "CYCLE_SEALED",
+          payload: { stepId: st.id, processCode: st.processCode, quantity: s.quantity },
+        },
       ];
       if (!st.requiresQualitySeal) {
-        events.push({ type: "PROCESS_COMPLETED", payload: { stepId: st.id, processCode: st.processCode } });
+        events.push({
+          type: "PROCESS_COMPLETED",
+          payload: { stepId: st.id, processCode: st.processCode },
+        });
       }
       return events;
     },
@@ -149,10 +177,16 @@ const handlers: Handlers = {
       const st = currentStep(s)!;
       const to = cmd.newQuantity;
       if (!Number.isInteger(to) || to < 1) {
-        throw new DomainError("INVALID_INPUT", "La nueva cantidad debe ser un número entero mayor a cero.");
+        throw new DomainError(
+          "INVALID_INPUT",
+          "La nueva cantidad debe ser un número entero mayor a cero.",
+        );
       }
       if (to === s.quantity) {
-        throw new DomainError("INVALID_INPUT", `La cantidad física coincide con el sistema (${s.quantity}). Usa Confirmar.`);
+        throw new DomainError(
+          "INVALID_INPUT",
+          `La cantidad física coincide con el sistema (${s.quantity}). Usa Confirmar.`,
+        );
       }
       if (to < s.quantity) {
         return [
@@ -193,7 +227,13 @@ const handlers: Handlers = {
       requireStepAwaitingCycle(s);
     },
     run: (s, cmd) => [
-      { type: "VALIDATION_CANCELLED", payload: { stepId: s.currentStepId, reason: nonBlank(cmd.reason, "el motivo de la cancelación") } },
+      {
+        type: "VALIDATION_CANCELLED",
+        payload: {
+          stepId: s.currentStepId,
+          reason: nonBlank(cmd.reason, "el motivo de la cancelación"),
+        },
+      },
     ],
   },
 
@@ -201,18 +241,27 @@ const handlers: Handlers = {
     guard: (s) => {
       assertNotClosed(s);
       if (!s.pendingDiscrepancy) {
-        throw new DomainError("INVALID_STATE", `La carga ${s.code} no tiene aumentos de cantidad pendientes.`);
+        throw new DomainError(
+          "INVALID_STATE",
+          `La carga ${s.code} no tiene aumentos de cantidad pendientes.`,
+        );
       }
     },
     run: (s, cmd) => {
       const d = s.pendingDiscrepancy!;
       if (d.id !== cmd.discrepancyId) {
-        throw new DomainError("STALE_STATE", "La solicitud de aumento ya no está vigente. Actualiza la pantalla.");
+        throw new DomainError(
+          "STALE_STATE",
+          "La solicitud de aumento ya no está vigente. Actualiza la pantalla.",
+        );
       }
       const note = nonBlank(cmd.note, "una nota de resolución");
       if (!cmd.approve) {
         return [
-          { type: "QUANTITY_INCREASE_REJECTED", payload: { discrepancyId: d.id, from: d.previousQty, proposed: d.proposedQty, note } },
+          {
+            type: "QUANTITY_INCREASE_REJECTED",
+            payload: { discrepancyId: d.id, from: d.previousQty, proposed: d.proposedQty, note },
+          },
         ];
       }
       const st = currentStep(s);
@@ -239,22 +288,37 @@ const handlers: Handlers = {
       assertOperable(s);
       const st = currentStep(s);
       if (s.inventoryState !== "PRODUCTION" || !st) {
-        throw new DomainError("INVALID_STATE", `La carga ${s.code} ya no está en un proceso de producción.`);
+        throw new DomainError(
+          "INVALID_STATE",
+          `La carga ${s.code} ya no está en un proceso de producción.`,
+        );
       }
       if (!st.requiresQualitySeal) {
-        throw new DomainError("SEAL_NOT_REQUIRED", `${stepLabel(st)} no requiere sello de Calidad.`);
+        throw new DomainError(
+          "SEAL_NOT_REQUIRED",
+          `${stepLabel(st)} no requiere sello de Calidad.`,
+        );
       }
       if (!st.seals.CYCLE) {
-        throw new DomainError("SEAL_MISSING", `Cycle Counter debe validar ${stepLabel(st)} antes que Calidad.`);
+        throw new DomainError(
+          "SEAL_MISSING",
+          `Cycle Counter debe validar ${stepLabel(st)} antes que Calidad.`,
+        );
       }
       if (st.seals.QUALITY) {
-        throw new DomainError("SEAL_DUPLICATE", `Calidad ya selló ${stepLabel(st)} para esta carga.`);
+        throw new DomainError(
+          "SEAL_DUPLICATE",
+          `Calidad ya selló ${stepLabel(st)} para esta carga.`,
+        );
       }
     },
     run: (s) => {
       const st = currentStep(s)!;
       return [
-        { type: "QUALITY_SEALED", payload: { stepId: st.id, processCode: st.processCode, quantity: s.quantity } },
+        {
+          type: "QUALITY_SEALED",
+          payload: { stepId: st.id, processCode: st.processCode, quantity: s.quantity },
+        },
         { type: "PROCESS_COMPLETED", payload: { stepId: st.id, processCode: st.processCode } },
       ];
     },
@@ -279,11 +343,21 @@ const handlers: Handlers = {
         return [
           {
             type: "PROCESS_MOVED",
-            payload: { fromStepId: from.id, toStepId: next.id, fromProcessCode: from.processCode, toProcessCode: next.processCode },
+            payload: {
+              fromStepId: from.id,
+              toStepId: next.id,
+              fromProcessCode: from.processCode,
+              toProcessCode: next.processCode,
+            },
           },
         ];
       }
-      return [{ type: "PRE_WAREHOUSE_ENTERED", payload: { fromStepId: from.id, fromProcessCode: from.processCode } }];
+      return [
+        {
+          type: "PRE_WAREHOUSE_ENTERED",
+          payload: { fromStepId: from.id, fromProcessCode: from.processCode },
+        },
+      ];
     },
   },
 
@@ -314,9 +388,20 @@ const handlers: Handlers = {
     },
     run: (s, cmd) => {
       if (!s.openHolds.some((h) => h.id === cmd.holdId)) {
-        throw new DomainError("STALE_STATE", "Ese HOLD ya fue liberado o no pertenece a esta carga.");
+        throw new DomainError(
+          "STALE_STATE",
+          "Ese HOLD ya fue liberado o no pertenece a esta carga.",
+        );
       }
-      return [{ type: "HOLD_RELEASED", payload: { holdId: cmd.holdId, comment: nonBlank(cmd.comment, "el comentario de liberación") } }];
+      return [
+        {
+          type: "HOLD_RELEASED",
+          payload: {
+            holdId: cmd.holdId,
+            comment: nonBlank(cmd.comment, "el comentario de liberación"),
+          },
+        },
+      ];
     },
   },
 
@@ -324,13 +409,21 @@ const handlers: Handlers = {
     guard: (s) => {
       assertOperable(s);
       if (s.inventoryState !== "PRE_WAREHOUSE") {
-        throw new DomainError("INVALID_STATE", `RCV solo se aprueba en pre-almacén. La carga ${s.code} no ha completado su ruta.`);
+        throw new DomainError(
+          "INVALID_STATE",
+          `RCV solo se aprueba en pre-almacén. La carga ${s.code} no ha completado su ruta.`,
+        );
       }
       if (s.rcvApproved) {
         throw new DomainError("SEAL_DUPLICATE", `La carga ${s.code} ya tiene RCV aprobado.`);
       }
     },
-    run: (_s, cmd, _actor, ctx) => [{ type: "RCV_APPROVED", payload: { rcvApprovalId: ctx.newId(), comment: optional(cmd.comment) } }],
+    run: (_s, cmd, _actor, ctx) => [
+      {
+        type: "RCV_APPROVED",
+        payload: { rcvApprovalId: ctx.newId(), comment: optional(cmd.comment) },
+      },
+    ],
   },
 
   ENTER_WAREHOUSE: {
@@ -340,7 +433,10 @@ const handlers: Handlers = {
         throw new DomainError("INVALID_STATE", `La carga ${s.code} ya está en almacén.`);
       }
       if (s.inventoryState !== "PRE_WAREHOUSE") {
-        throw new DomainError("INVALID_STATE", `La carga ${s.code} debe completar su ruta y pasar por pre-almacén.`);
+        throw new DomainError(
+          "INVALID_STATE",
+          `La carga ${s.code} debe completar su ruta y pasar por pre-almacén.`,
+        );
       }
       if (!s.rcvApproved) {
         throw new DomainError("RCV_MISSING", `No puede entrar a almacén: falta aprobación de RCV.`);
@@ -355,7 +451,12 @@ const handlers: Handlers = {
       if (!Number.isInteger(cmd.copies) || cmd.copies < 1 || cmd.copies > 10) {
         throw new DomainError("INVALID_INPUT", "Número de copias inválido (1 a 10).");
       }
-      return [{ type: "TICKET_PRINTED", payload: { copies: cmd.copies, format: cmd.format, reprint: cmd.reprint } }];
+      return [
+        {
+          type: "TICKET_PRINTED",
+          payload: { copies: cmd.copies, format: cmd.format, reprint: cmd.reprint },
+        },
+      ];
     },
   },
 };
@@ -364,12 +465,20 @@ const handlers: Handlers = {
  * Decides a command against the current snapshot. Throws DomainError on any violation.
  * Pure: no I/O, time and ids come from ctx.
  */
-export function handleLoadCommand(s: LoadSnapshot, cmd: LoadCommand, actor: Actor, ctx: Ctx): Decision {
+export function handleLoadCommand(
+  s: LoadSnapshot,
+  cmd: LoadCommand,
+  actor: Actor,
+  ctx: Ctx,
+): Decision {
   assertCan(actor.role, COMMAND_ACTION[cmd.type]);
   const handler = handlers[cmd.type] as Handler<LoadCommand>;
   handler.guard(s);
   const events = handler.run(s, cmd, actor, ctx);
-  const state = events.reduce((acc, e) => evolve(acc, e, { at: ctx.now, actorId: actor.userId }), s);
+  const state = events.reduce(
+    (acc, e) => evolve(acc, e, { at: ctx.now, actorId: actor.userId }),
+    s,
+  );
   return { events, state: { ...state, version: s.version + 1 } };
 }
 
@@ -387,7 +496,11 @@ export function availableCommands(s: LoadSnapshot, actor: Pick<Actor, "role">): 
 }
 
 /** Why a command is not possible now, as an operator message (null if possible). */
-export function blockedReason(s: LoadSnapshot, type: LoadCommandType, actor: Pick<Actor, "role">): string | null {
+export function blockedReason(
+  s: LoadSnapshot,
+  type: LoadCommandType,
+  actor: Pick<Actor, "role">,
+): string | null {
   try {
     assertCan(actor.role, COMMAND_ACTION[type]);
     handlers[type].guard(s);
