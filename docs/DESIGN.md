@@ -131,9 +131,9 @@ debe depender de datos maestros que pueden cambiar.
 
 | Entidad | Campos clave | Notas |
 | ------- | ------------ | ----- |
-| `User` | username (único), displayName, passwordHash, role, active | Un rol por usuario (ver BR-01) |
-| `Session` | tokenHash (único), userId, createdAt, lastSeenAt, revokedAt, userAgent | Sin expiración automática; logout revoca |
-| `Process` | code (único), name, targetMinutes, requiresDoubleSeal, active | Catálogo de procesos |
+| `User` | username (único), displayName, passwordHash, role, active | Un rol por usuario |
+| `Session` | tokenHash (único), userId, createdAt, expiresAt, lastSeenAt, revokedAt, userAgent | Vence al fin del turno (BR-01); logout revoca |
+| `Process` | code (único, p.ej. `900`), name, targetMinutes, requiresQualitySeal, active | Catálogo; sólo 900 requiere Quality (BR-05) |
 | `Product` | partNumber (único), description, unitPrice (decimal), active | Cambios de precio → auditoría |
 | `ProductRouteVersion` | productId, version, createdBy, createdAt, isCurrent | **Nunca se edita**: cambiar ruta = nueva versión |
 | `ProductRouteStep` | routeVersionId, sequence, processId | UNIQUE(routeVersionId, sequence); 1–15 pasos |
@@ -194,7 +194,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 
 ## 6. Invariantes del dominio
 
-1. Una carga no avanza de paso si el paso actual no tiene sello CYCLE **y** QUALITY.
+1. Una carga no avanza de paso sin sello CYCLE; si el paso requiere Quality (900), además sello QUALITY posterior al CYCLE.
 2. Un paso tiene como máximo un sello de cada tipo (dominio + UNIQUE en BD).
 3. Sólo el rol autorizado puede sellar (servidor; la UI sólo oculta).
 4. La ruta de una carga es inmutable desde su creación; el retrabajo **agrega** pasos
