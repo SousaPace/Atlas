@@ -48,16 +48,34 @@ describe("shift sessions (BR-01)", () => {
     if (!r.ok) throw new Error();
     await logout(db, r.token, now);
     expect(await validateSession(db, r.token, now)).toBeNull();
-    expect(await db.auditLog.count({ where: { action: { in: ["LOGIN", "LOGOUT"] } } })).toBe(2);
+    expect(await db.auditLog.count({ where: { action: { in: ["LOGIN_SUCCESS", "LOGOUT"] } } })).toBe(2);
   });
 
-  it("wrong password fails, is audited, and locks after 5 attempts", async () => {
+  it("audits LOGIN_FAILED, then LOGIN_BLOCKED while locked; never stores the password", async () => {
     const now = mx(2026, 9, 28, 9);
     for (let i = 0; i < 5; i++) {
-      expect(await login(db, { username: "ana", password: "x" }, now)).toEqual({ ok: false, reason: "INVALID" });
+      expect(
+        await login(db, { username: "ana", password: "x-secret-typo", ip: "10.0.0.7", userAgent: "Android" }, now),
+      ).toEqual({ ok: false, reason: "INVALID" });
     }
     expect(await login(db, { username: "ana", password: "secreta-1" }, now)).toEqual({ ok: false, reason: "LOCKED" });
+    expect(await login(db, { username: "ana", password: "secreta-1" }, now)).toEqual({ ok: false, reason: "LOCKED" });
     expect(await db.auditLog.count({ where: { action: "LOGIN_FAILED" } })).toBe(5);
+    const blocked = await db.auditLog.findMany({ where: { action: "LOGIN_BLOCKED" } });
+    expect(blocked).toHaveLength(2);
+    expect(blocked[0].metadata).toMatchObject({ username: "ana" });
+    const failed = await db.auditLog.findFirstOrThrow({ where: { action: "LOGIN_FAILED" } });
+    expect(failed.metadata).toMatchObject({ username: "ana", ip: "10.0.0.7", userAgent: "Android", reason: "BAD_PASSWORD" });
+    const all = JSON.stringify((await db.auditLog.findMany()).map((r) => [r.metadata, r.before, r.after]));
+    expect(all).not.toContain("x-secret-typo");
+    expect(all).not.toContain("secreta-1");
+  });
+
+  it("unknown usernames are audited as failed attempts too", async () => {
+    await login(db, { username: "nadie", password: "x" }, mx(2026, 9, 28, 9));
+    const row = await db.auditLog.findFirstOrThrow({ where: { action: "LOGIN_FAILED" } });
+    expect(row).toMatchObject({ actorId: null, entityId: "nadie" });
+    expect(row.metadata).toMatchObject({ reason: "UNKNOWN_USER" });
   });
 
   it("deactivated user loses the session", async () => {

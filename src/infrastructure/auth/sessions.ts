@@ -41,9 +41,24 @@ export async function login(
   input: { username: string; password: string; userAgent?: string | null; ip?: string | null },
   now = new Date(),
 ): Promise<LoginResult> {
-  const username = input.username.trim().toLowerCase();
+  // Attempted identifier is truncated; the password is NEVER logged.
+  const username = input.username.trim().toLowerCase().slice(0, 60);
+  const tech = { ip: input.ip ?? null, userAgent: input.userAgent?.slice(0, 200) ?? null };
   const f = failures.get(username);
-  if (f && f.count >= MAX_FAILURES && f.until > now.getTime()) return { ok: false, reason: "LOCKED" };
+  if (f && f.count >= MAX_FAILURES && f.until > now.getTime()) {
+    const known = await db.user.findUnique({ where: { username }, select: { id: true } });
+    await db.auditLog.create({
+      data: {
+        actorId: known?.id ?? null,
+        action: "LOGIN_BLOCKED",
+        entityType: "user",
+        entityId: known?.id ?? username,
+        metadata: { username, ...tech, lockedUntil: new Date(f.until).toISOString() },
+        createdAt: now,
+      },
+    });
+    return { ok: false, reason: "LOCKED" };
+  }
 
   const user = await db.user.findUnique({ where: { username } });
   const valid = await verifyPassword(input.password, user?.passwordHash ?? DUMMY_HASH);
@@ -56,7 +71,13 @@ export async function login(
         action: "LOGIN_FAILED",
         entityType: "user",
         entityId: user?.id ?? username,
-        metadata: { username, ip: input.ip ?? null, inactive: user ? !user.active : undefined },
+        metadata: {
+          username,
+          ...tech,
+          reason: !user ? "UNKNOWN_USER" : !user.active ? "INACTIVE_USER" : "BAD_PASSWORD",
+          failuresInWindow: prev + 1,
+        },
+        createdAt: now,
       },
     });
     return { ok: false, reason: "INVALID" };
@@ -81,10 +102,11 @@ export async function login(
   await db.auditLog.create({
     data: {
       actorId: user.id,
-      action: "LOGIN",
+      action: "LOGIN_SUCCESS",
       entityType: "user",
       entityId: user.id,
-      metadata: { sessionId: session.id, expiresAt: expiresAt.toISOString(), ip: input.ip ?? null },
+      metadata: { username, sessionId: session.id, expiresAt: expiresAt.toISOString(), ...tech },
+      createdAt: now,
     },
   });
   return {
