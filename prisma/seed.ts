@@ -1,0 +1,188 @@
+/**
+ * Development seed: SIMULATED data (DATA_MODE=MOCK). Refuses to run against REAL data.
+ * Loads are produced through the real use cases, so every stage has genuine events,
+ * seals and audit entries. A fake clock spreads activity over the last days.
+ */
+import { config } from "dotenv";
+import { randomUUID } from "node:crypto";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "../src/generated/prisma/client";
+import { createLoadUseCase } from "../src/application/create-load";
+import { executeLoadCommand } from "../src/application/load-commands";
+import { publishProductRoute } from "../src/application/product-routes";
+import type { LoadCommand } from "../src/domain/load/commands";
+import type { Actor } from "../src/domain/load/snapshot";
+import type { Role } from "../src/domain/states";
+import { DEFAULT_SHIFT_SCHEDULE } from "../src/domain/shifts";
+import { hashPassword } from "../src/infrastructure/auth/password";
+import { DEFAULT_PRINTING } from "../src/infrastructure/config/system-config";
+
+config({ quiet: true });
+
+if (process.env.DATA_MODE === "REAL") {
+  console.error("Seed refused: DATA_MODE=REAL. The seed only creates simulated data.");
+  process.exit(1);
+}
+
+const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
+const PASSWORD = process.env.SEED_PASSWORD ?? "planta123";
+
+// Fake clock: starts 6 days ago and advances with every operation.
+let clock = Date.now() - 6 * 24 * 3600_000;
+const tick = (minutes: number) => (clock += minutes * 60_000);
+const deps = { db, clock: () => new Date(clock) };
+
+async function user(username: string, displayName: string, role: Role): Promise<Actor> {
+  const u = await db.user.create({
+    data: { username, displayName, role, passwordHash: await hashPassword(PASSWORD) },
+  });
+  return { userId: u.id, role, displayName };
+}
+
+async function main() {
+  if ((await db.user.count()) > 0) {
+    console.error("The database already has data. Use `pnpm db:reset` to recreate it from scratch.");
+    process.exit(1);
+  }
+
+  const admin = await user("admin", "Admin Planta", "ADMIN");
+  const cc = await user("cc1", "Carlos Ruiz", "CYCLE_COUNTER");
+  const cc2 = await user("cc2", "Diana López", "CYCLE_COUNTER");
+  const qa = await user("calidad1", "Laura Méndez", "QUALITY");
+  const fork = await user("monta1", "Jorge Salas", "FORKLIFT");
+  const wh = await user("almacen1", "Rosa Treviño", "WAREHOUSE");
+  const rcv = await user("rcv1", "Miguel Ortiz", "RCV");
+
+  await db.systemConfig.createMany({
+    data: [
+      { key: "shifts", value: DEFAULT_SHIFT_SCHEDULE, updatedById: admin.userId },
+      { key: "printing", value: DEFAULT_PRINTING, updatedById: admin.userId },
+    ],
+  });
+
+  await db.process.createMany({
+    data: [
+      { code: "100", name: "Inyección", targetMinutes: 60 },
+      { code: "150", name: "Desbarbado", targetMinutes: 30 },
+      { code: "200", name: "Granallado", targetMinutes: 45 },
+      { code: "300", name: "Maquinado", targetMinutes: 90 },
+      { code: "400", name: "Lavado", targetMinutes: 20 },
+      { code: "500", name: "Tratamiento térmico", targetMinutes: 240 },
+      { code: "600", name: "Impregnado", targetMinutes: 60 },
+      { code: "700", name: "Prueba de fuga", targetMinutes: 40 },
+      { code: "900", name: "Inspección final", targetMinutes: 30, requiresQualitySeal: true },
+    ],
+  });
+
+  const products: [string, string, string, string[]][] = [
+    ["AL-4471-A", "Carcasa transmisión", "38.50", ["100", "150", "200", "300", "400", "900"]],
+    ["AL-5520-B", "Tapa de válvulas", "12.75", ["100", "150", "200", "900"]],
+    ["AL-3308-C", "Soporte motor", "21.10", ["100", "200", "300", "400", "500", "600", "700", "900"]],
+    ["AL-7710-D", "Brida simple", "4.20", ["100", "150", "200"]], // no 900: straight to warehouse (BR-18)
+    ["AL-9902-E", "Cuerpo bomba", "55.00", ["100", "150", "200", "300", "400", "500", "600", "700", "900"]],
+  ];
+  for (const [partNumber, description, unitPrice, route] of products) {
+    await db.product.create({ data: { partNumber, description, unitPrice } });
+    await publishProductRoute(deps, admin, { clientActionId: randomUUID(), partNumber, processCodes: route });
+  }
+
+  await db.inventorySection.createMany({
+    data: [
+      { code: "A1", name: "Pasillo A · Rack 1" },
+      { code: "A2", name: "Pasillo A · Rack 2" },
+      { code: "PA", name: "Pre-almacén" },
+      { code: "EMB", name: "Andén de embarque" },
+    ],
+  });
+
+  const target = new Date();
+  await db.productionTarget.createMany({
+    data: [
+      { period: "DAY", quantity: 2400, effectiveFrom: target },
+      { period: "WEEK", quantity: 14000, effectiveFrom: target },
+      { period: "MONTH", quantity: 56000, effectiveFrom: target },
+    ],
+  });
+
+  // ── loads at realistic stages ──
+  async function create(partNumber: string, shopOrderNumber: string, quantity: number) {
+    tick(25);
+    const r = await createLoadUseCase(deps, cc, { clientActionId: randomUUID(), partNumber, shopOrderNumber, quantity });
+    tick(3);
+    await run(cc, r.code, { type: "RECORD_TICKET_PRINT", copies: 1, format: "BROWSER_100x150", reprint: false });
+    return r.code;
+  }
+  async function run(who: Actor, code: string, command: LoadCommand) {
+    tick(15 + Math.floor(Math.random() * 60));
+    const { version } = await db.load.findUniqueOrThrow({ where: { code }, select: { version: true } });
+    return executeLoadCommand(deps, who, { clientActionId: randomUUID(), loadCode: code, expectedVersion: version, command });
+  }
+  /** CC confirms (and Quality at 900) then forklift moves, `n` times. */
+  async function advance(code: string, n: number) {
+    for (let i = 0; i < n; i++) {
+      const load = await db.load.findUniqueOrThrow({ where: { code }, include: { currentStep: true } });
+      await run(i % 2 ? cc2 : cc, code, { type: "CONFIRM_CYCLE" });
+      if (load.currentStep?.requiresQualitySeal) await run(qa, code, { type: "SEAL_QUALITY" });
+      await run(fork, code, { type: "MOVE" });
+    }
+  }
+
+  const done = await create("AL-4471-A", "SO-240101", 180); // warehouse
+  await advance(done, 6);
+  await run(rcv, done, { type: "APPROVE_RCV" });
+  await run(wh, done, { type: "ENTER_WAREHOUSE" });
+
+  const noQuality = await create("AL-7710-D", "SO-240102", 400); // warehouse without 900
+  await advance(noQuality, 3);
+  await run(rcv, noQuality, { type: "APPROVE_RCV" });
+  await run(wh, noQuality, { type: "ENTER_WAREHOUSE" });
+
+  const awaitingRcv = await create("AL-5520-B", "SO-240103", 240); // pre-warehouse, RCV pending
+  await advance(awaitingRcv, 4);
+
+  const rejected = await create("AL-5520-B", "SO-240103", 210); // RCV rejected → HOLD
+  await advance(rejected, 4);
+  await run(rcv, rejected, { type: "REJECT_RCV", reason: "Etiqueta dañada / piezas sin identificar" });
+
+  const atQuality = await create("AL-4471-A", "SO-240104", 150); // at 900, CC done, waiting Quality
+  await advance(atQuality, 5);
+  await run(cc, atQuality, { type: "CONFIRM_CYCLE" });
+
+  const onHold = await create("AL-3308-C", "SO-240105", 120); // HOLD by Quality at 300
+  await advance(onHold, 2);
+  await run(qa, onHold, { type: "PLACE_HOLD", reason: "Porosidad visible", comment: "Revisar muestra con laboratorio" });
+
+  const lossy = await create("AL-3308-C", "SO-240105", 200); // decrease recorded, in process
+  await advance(lossy, 1);
+  await run(cc2, lossy, { type: "CHANGE_QUANTITY", newQuantity: 188, reason: "Piezas golpeadas" });
+  await run(cc2, lossy, { type: "CONFIRM_CYCLE" });
+  await run(fork, lossy, { type: "MOVE" });
+
+  const blocked = await create("AL-9902-E", "SO-240106", 90); // pending increase → BLOCKED
+  await advance(blocked, 2);
+  await run(cc, blocked, { type: "CHANGE_QUANTITY", newQuantity: 96, reason: "Sobran piezas en la caja" });
+
+  const depleted = await create("AL-9902-E", "SO-240106", 12); // DEPLETED
+  await run(cc, depleted, { type: "CHANGE_QUANTITY", newQuantity: 0, reason: "Colada fallida, todo a chatarra" });
+
+  const waitingMove = await create("AL-4471-A", "SO-240107", 160); // step done, waiting forklift
+  await advance(waitingMove, 1);
+  await run(cc, waitingMove, { type: "CONFIRM_CYCLE" });
+
+  await create("AL-5520-B", "SO-240107", 300); // just created at 100 (same SO, different PN → recorded)
+  await create("AL-3308-C", "SO-240108", 140); // just created at 100
+
+  const summary = await db.load.findMany({
+    orderBy: { code: "asc" },
+    select: { code: true, quantity: true, workflowState: true, qualityState: true, inventoryState: true },
+  });
+  console.table(summary);
+  console.log(`Seed OK (MOCK). Users: admin, cc1, cc2, calidad1, monta1, almacen1, rcv1 · password: ${PASSWORD}`);
+}
+
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  })
+  .finally(() => db.$disconnect());
