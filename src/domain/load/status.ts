@@ -4,7 +4,13 @@ import { stepLabel, currentStep, type LoadSnapshot } from "./snapshot";
 export type DisplayStatus =
   "OK" | "HOLD" | "REWORK" | "WAITING" | "COMPLETED" | "BLOCKED" | "CLOSED" | "DEPLETED";
 
-export function displayStatus(s: LoadSnapshot): DisplayStatus {
+/** Minimal fields needed to derive the visual status (a full snapshot also satisfies it). */
+export type StatusInput = Pick<LoadSnapshot, "workflowState" | "qualityState" | "inventoryState"> & {
+  openHolds: readonly unknown[];
+  pendingDiscrepancy: unknown;
+};
+
+export function displayStatus(s: StatusInput): DisplayStatus {
   if (s.workflowState === "DEPLETED") return "DEPLETED";
   if (s.workflowState === "CLOSED" || s.inventoryState === "OUT") return "CLOSED";
   if (s.openHolds.length > 0) return "HOLD";
