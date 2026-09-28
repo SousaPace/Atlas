@@ -344,6 +344,30 @@ async function main() {
     }
   }
 
+  // Reason catalog (BR-39), MOCK examples. Created last on purpose: the history above keeps
+  // free-text reasons (as a plant migrating to the catalog would), new captures use the list.
+  const catalog: [string, string, string][] = [
+    ["HOLD", "POROSIDAD", "Porosidad visible"],
+    ["HOLD", "DIMENSIONAL", "Fuera de dimensión"],
+    ["HOLD", "IDENTIFICACION", "Piezas sin identificar"],
+    ["REWORK", "REBABA", "Rebaba"],
+    ["REWORK", "GOLPE", "Golpe o rayón"],
+    ["RCV_REJECT", "ETIQUETA", "Etiqueta dañada o ilegible"],
+    ["RCV_REJECT", "CANTIDAD", "Cantidad no coincide"],
+    ["LOSS", "GOLPEADAS", "Piezas golpeadas"],
+    ["LOSS", "FALTANTE", "Faltante en conteo"],
+    ["SCRAP", "POROSIDAD", "Porosidad"],
+    ["SCRAP", "COLADA", "Colada fallida"],
+  ];
+  await db.reason.createMany({
+    data: catalog.map(([category, code, label], i) => ({
+      category: category as "HOLD" | "REWORK" | "RCV_REJECT" | "LOSS" | "SCRAP",
+      code,
+      label,
+      sortOrder: i,
+    })),
+  });
+
   const summary = await db.load.findMany({
     orderBy: { code: "asc" },
     select: {

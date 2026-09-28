@@ -23,9 +23,9 @@ export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
           <Link href="/admin/estadisticas" className={link}>
             Estadísticas
           </Link>
-          <span className={`${link} cursor-not-allowed text-ink-3`} title="Fase 8">
+          <Link href="/admin/configuracion" className={link}>
             Configuración
-          </span>
+          </Link>
         </nav>
         <div className="ml-auto">
           <AdminSearch />

@@ -100,14 +100,17 @@ test("lost response + retry does not duplicate (idempotency end to end)", async 
 test("HOLD by Cycle Counter blocks; only Quality/Admin can release", async ({ page, browser }) => {
   await login(page, "cc1");
   await scan(page, "LOAD-000010");
-  await act(page, "PONER EN HOLD", { "Motivo del HOLD": "Rebaba excesiva" });
+  await act(page, "PONER EN HOLD", {
+    "Motivo del HOLD": "Fuera de dimensión", // catalog (BR-39)
+    Comentario: "Rebaba excesiva",
+  });
   await expectRegistered(page);
-  await expect(page.getByText("HOLD: Rebaba excesiva")).toBeVisible();
+  await expect(page.getByText("HOLD: Fuera de dimensión")).toBeVisible();
   await expect(page.getByRole("button", { name: /LIBERAR/ })).toHaveCount(0);
 
   const qa = await operator(browser, "calidad1", test.info().project.use);
   await scan(qa, "LOAD-000010");
-  await act(qa, "LIBERAR HOLD: Rebaba excesiva", { Comentario: "Revisado con muestra" });
+  await act(qa, "LIBERAR HOLD: Fuera de dimensión", { Comentario: "Revisado con muestra" });
   await expectRegistered(qa);
   await expect(qa.getByText(/^HOLD:/)).toHaveCount(0);
 });
@@ -117,10 +120,10 @@ test("CC takes a load to zero: it becomes VACÍA and stays in the system", async
   await scan(page, "LOAD-000007"); // seed: at a step, awaiting CC
   await page.getByRole("button", { name: "CAMBIAR CANTIDAD" }).click();
   await page.getByLabel("Cantidad física contada").fill("0");
-  await expect(page.getByText("Escribe el motivo.")).toHaveCount(0);
+  await expect(page.getByText("Indica el motivo.")).toHaveCount(0);
   await page.getByRole("button", { name: "CONFIRMAR", exact: true }).click();
-  await expect(page.getByText("Escribe el motivo.")).toBeVisible();
-  await page.getByLabel(/Motivo/).fill("Todo a chatarra");
+  await expect(page.getByText("Indica el motivo.")).toBeVisible();
+  await page.getByLabel(/^Motivo/).selectOption({ label: "Faltante en conteo" }); // loss catalog
   await expect(page.getByText(/quedará VACÍA/)).toBeVisible();
   await page.getByRole("button", { name: "CONFIRMAR", exact: true }).click();
   await expectRegistered(page);
@@ -131,9 +134,12 @@ test("CC takes a load to zero: it becomes VACÍA and stays in the system", async
 test("RCV rejects with reason → HOLD; warehouse cannot enter", async ({ page, browser }) => {
   await login(page, "rcv1");
   await scan(page, "LOAD-000003");
-  await act(page, "RECHAZAR EN RCV", { "Motivo del rechazo": "Caja rota" });
+  await act(page, "RECHAZAR EN RCV", {
+    "Motivo del rechazo": "Etiqueta dañada o ilegible",
+    Comentario: "Caja rota",
+  });
   await expectRegistered(page);
-  await expect(page.getByText("HOLD: Rechazo RCV: Caja rota")).toBeVisible();
+  await expect(page.getByText("HOLD: Rechazo RCV: Etiqueta dañada o ilegible")).toBeVisible();
   const wh = await operator(browser, "almacen1", test.info().project.use);
   await scan(wh, "LOAD-000003");
   await expect(wh.getByRole("button", { name: /ALMACÉN/ })).toHaveCount(0);

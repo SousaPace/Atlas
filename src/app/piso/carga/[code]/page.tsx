@@ -10,6 +10,7 @@ import { IconBlock, IconStop } from "@/ui/icons";
 import { requirementText } from "@/ui/requirement-text";
 import { StatusBadge } from "@/ui/status-badge";
 import { ScanToLoad } from "../../scan-to-load";
+import { activeReasons } from "@/application/queries/config";
 import { LoadActions } from "@/ui/load-actions";
 
 export async function generateMetadata({
@@ -105,7 +106,7 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
           {requirementText(view.requirement)}
         </p>
 
-        <LoadActions view={view} />
+        <LoadActions view={view} reasons={await activeReasons(prisma)} />
 
         {view.canPrintTicket && (
           <Link

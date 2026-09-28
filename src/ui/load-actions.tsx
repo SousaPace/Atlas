@@ -14,6 +14,14 @@ type Tone = "primary" | "danger" | "neutral";
 
 type Base = { clientActionId: string; loadCode: string; expectedVersion: number };
 
+/** Active catalog reasons (BR-39), by category. */
+export type CatalogReason = {
+  id: string;
+  category: "HOLD" | "REWORK" | "RCV_REJECT" | "LOSS" | "SCRAP";
+  label: string;
+};
+type Catalog = CatalogReason["category"];
+
 /** An action the operator can open, fill in and confirm. */
 type ActionDef = {
   key: string;
@@ -23,6 +31,11 @@ type ActionDef = {
   /** What the confirmation panel asks for. */
   fields?: ("quantity" | "reason" | "comment" | "note" | "returnTo" | "partNumber")[];
   reasonLabel?: string;
+  /**
+   * Catalog category of the reason (BR-39). When that category has reasons configured the
+   * operator picks one from a list (+ free comment); otherwise free text (transition, BR-42).
+   */
+  reasonCatalog?: (v: FormValues) => Catalog | null;
   quantityLabel?: string;
   build: (v: FormValues) => LoadCommand;
   /** Use-case actions that are not a single load command (rework split, PN fix). */
@@ -35,6 +48,7 @@ type ActionDef = {
 type FormValues = {
   quantity: string;
   reason: string;
+  reasonId: string;
   comment: string;
   note: string;
   returnTo: string;
@@ -43,6 +57,7 @@ type FormValues = {
 const EMPTY: FormValues = {
   quantity: "",
   reason: "",
+  reasonId: "",
   comment: "",
   note: "",
   returnTo: "",
@@ -54,8 +69,18 @@ type Outcome =
   | { kind: "error"; message: string; stale: boolean }
   | { kind: "network" };
 
-function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
+function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReason[]): ActionDef[] {
   const has = (t: LoadCommandType) => view.available.includes(t);
+  const configured = (c: Catalog) => catalog.some((r) => r.category === c);
+  /** Uses the catalog when configured for that category, else free text. */
+  const pick = (c: Catalog) => (configured(c) ? c : null);
+  /** Reason given? (catalog id or free text, whichever this action uses) */
+  const hasReason = (v: FormValues, c: Catalog | null) =>
+    c ? v.reasonId !== "" : v.reason.trim() !== "";
+  const reasonFields = (v: FormValues, c: Catalog | null) =>
+    c
+      ? { reason: "", reasonId: v.reasonId, comment: v.comment.trim() || null }
+      : { reason: v.reason, reasonId: null, comment: v.comment.trim() || null };
   const q = view.quantity;
   const step = view.currentStep?.label ?? "";
   const defs: ActionDef[] = [];
@@ -147,21 +172,31 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
       type: "CHANGE_QUANTITY",
       label: "CAMBIAR CANTIDAD",
       tone: "neutral",
-      fields: ["quantity", "reason"],
+      fields: ["quantity", "reason", "comment"],
       reasonLabel: "Motivo (obligatorio si aumenta o queda en 0)",
+      // Only a decrease is a count loss (catalog); an increase request keeps free text.
+      reasonCatalog: (v) => (v.quantity !== "" && Number(v.quantity) < q ? pick("LOSS") : null),
       check: (v) => {
         const n = Number(v.quantity);
         if (v.quantity === "" || !Number.isInteger(n) || n < 0)
           return "Captura la cantidad física (0 o más).";
         if (n === q) return "Es la misma cantidad del sistema: usa CONFIRMAR.";
-        if ((n > q || n === 0) && !v.reason.trim()) return "Escribe el motivo.";
+        const c = n < q ? pick("LOSS") : null;
+        if ((n > q || n === 0) && !hasReason(v, c)) return "Indica el motivo.";
         return null;
       },
-      build: (v) => ({
-        type: "CHANGE_QUANTITY",
-        newQuantity: Number(v.quantity),
-        reason: v.reason || null,
-      }),
+      build: (v) => {
+        const n = Number(v.quantity);
+        const c = n < q ? pick("LOSS") : null;
+        const r = reasonFields(v, c);
+        return {
+          type: "CHANGE_QUANTITY",
+          newQuantity: n,
+          reason: r.reason || null,
+          reasonId: r.reasonId,
+          comment: r.comment,
+        };
+      },
       confirmText: (v) => {
         const n = Number(v.quantity);
         if (n === 0)
@@ -177,10 +212,11 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
       type: "REJECT_RCV",
       label: "RECHAZAR EN RCV",
       tone: "danger",
-      fields: ["reason"],
+      fields: ["reason", "comment"],
       reasonLabel: "Motivo del rechazo",
-      check: (v) => (v.reason.trim() ? null : "Escribe el motivo del rechazo."),
-      build: (v) => ({ type: "REJECT_RCV", reason: v.reason }),
+      reasonCatalog: () => pick("RCV_REJECT"),
+      check: (v) => (hasReason(v, pick("RCV_REJECT")) ? null : "Indica el motivo del rechazo."),
+      build: (v) => ({ type: "REJECT_RCV", ...reasonFields(v, pick("RCV_REJECT")) }),
       confirmText: () => "La carga quedará en HOLD y no podrá entrar a almacén.",
     });
   if (has("PLACE_HOLD"))
@@ -191,8 +227,9 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
       tone: "danger",
       fields: ["reason", "comment"],
       reasonLabel: "Motivo del HOLD",
-      check: (v) => (v.reason.trim() ? null : "Escribe el motivo del HOLD."),
-      build: (v) => ({ type: "PLACE_HOLD", reason: v.reason, comment: v.comment || null }),
+      reasonCatalog: () => pick("HOLD"),
+      check: (v) => (hasReason(v, pick("HOLD")) ? null : "Indica el motivo del HOLD."),
+      build: (v) => ({ type: "PLACE_HOLD", ...reasonFields(v, pick("HOLD")) }),
       confirmText: () => "La carga quedará bloqueada de inmediato.",
     });
   if (has("RELEASE_HOLD"))
@@ -274,14 +311,15 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
       type: "START_REWORK",
       label: "MANDAR A RETRABAJO",
       tone: "neutral",
-      fields: ["quantity", "returnTo", "reason"],
+      fields: ["quantity", "returnTo", "reason", "comment"],
       quantityLabel: `Cantidad a retrabajar (máx. ${q})`,
       reasonLabel: "Motivo del retrabajo",
+      reasonCatalog: () => pick("REWORK"),
       check: (v) => {
         const n = Number(v.quantity);
         if (!Number.isInteger(n) || n < 1 || n > q) return `Captura una cantidad entre 1 y ${q}.`;
         if (!v.returnTo) return "Elige el proceso al que regresa.";
-        if (!v.reason.trim()) return "Escribe el motivo.";
+        if (!hasReason(v, pick("REWORK"))) return "Indica el motivo.";
         return null;
       },
       build: () => ({ type: "START_REWORK", quantity: 0, reason: "", returnToPosition: 0 }),
@@ -289,7 +327,7 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
         reworkAction({
           ...base,
           quantity: Number(v.quantity),
-          reason: v.reason,
+          ...reasonFields(v, pick("REWORK")),
           returnToPosition: Number(v.returnTo),
         }),
       confirmText: (v) => {
@@ -306,15 +344,20 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
       type: "RECORD_SCRAP",
       label: "REGISTRAR SCRAP",
       tone: "danger",
-      fields: ["quantity", "reason"],
+      fields: ["quantity", "reason", "comment"],
       quantityLabel: `Piezas a scrap (máx. ${q})`,
       reasonLabel: "Motivo del scrap",
+      reasonCatalog: () => pick("SCRAP"),
       check: (v) => {
         const n = Number(v.quantity);
         if (!Number.isInteger(n) || n < 1 || n > q) return `Captura una cantidad entre 1 y ${q}.`;
-        return v.reason.trim() ? null : "Escribe el motivo.";
+        return hasReason(v, pick("SCRAP")) ? null : "Indica el motivo.";
       },
-      build: (v) => ({ type: "RECORD_SCRAP", quantity: Number(v.quantity), reason: v.reason }),
+      build: (v) => ({
+        type: "RECORD_SCRAP",
+        quantity: Number(v.quantity),
+        ...reasonFields(v, pick("SCRAP")),
+      }),
       confirmText: (v) =>
         Number(v.quantity) === q
           ? `Toda la carga (${formatQty(q)}) va a SCRAP y queda vacía.`
@@ -327,19 +370,20 @@ function actionsFor(view: LoadView, partNumbers: string[]): ActionDef[] {
         type: "RESOLVE_HOLD_TO_SCRAP",
         label: `RESOLVER HOLD A SCRAP: ${h.reason}`,
         tone: "danger",
-        fields: ["quantity", "reason"],
+        fields: ["quantity", "reason", "comment"],
         quantityLabel: `Piezas a scrap (máx. ${q}); el resto se libera`,
-        reasonLabel: "Motivo / resolución",
+        reasonLabel: "Motivo del scrap",
+        reasonCatalog: () => pick("SCRAP"),
         check: (v) => {
           const n = Number(v.quantity);
           if (!Number.isInteger(n) || n < 1 || n > q) return `Captura una cantidad entre 1 y ${q}.`;
-          return v.reason.trim() ? null : "Escribe el motivo.";
+          return hasReason(v, pick("SCRAP")) ? null : "Indica el motivo.";
         },
         build: (v) => ({
           type: "RESOLVE_HOLD_TO_SCRAP",
           holdId: h.id,
           quantity: Number(v.quantity),
-          reason: v.reason,
+          ...reasonFields(v, pick("SCRAP")),
         }),
         confirmText: (v) =>
           `Se libera el HOLD “${h.reason}” mandando ${formatQty(Number(v.quantity))} piezas a SCRAP (queda auditado).`,
@@ -380,9 +424,11 @@ const TONE: Record<Tone, string> = {
 export function LoadActions({
   view,
   partNumbers = [],
+  reasons = [],
 }: {
   view: LoadView;
   partNumbers?: string[];
+  reasons?: CatalogReason[];
 }) {
   const router = useRouter();
   const [open, setOpen] = useState<ActionDef | null>(null);
@@ -393,7 +439,8 @@ export function LoadActions({
   // One id per intended action. Kept across network retries so the server can deduplicate.
   const actionId = useRef<string | null>(null);
 
-  const defs = actionsFor(view, partNumbers);
+  const defs = actionsFor(view, partNumbers, reasons);
+  const catalogOf = open?.reasonCatalog?.(values) ?? null;
 
   function openAction(def: ActionDef) {
     actionId.current = uuidv4();
@@ -537,7 +584,26 @@ export function LoadActions({
               </select>
             </label>
           )}
-          {open.fields?.includes("reason") && (
+          {open.fields?.includes("reason") && catalogOf && (
+            <label className="flex flex-col gap-1 font-semibold">
+              {open.reasonLabel ?? "Motivo"}
+              <select
+                value={values.reasonId}
+                onChange={(e) => setValues({ ...values, reasonId: e.target.value })}
+                className="h-14 rounded border-2 border-ink bg-white px-2 text-lg"
+              >
+                <option value="">— Elige el motivo —</option>
+                {reasons
+                  .filter((r) => r.category === catalogOf)
+                  .map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
+          {open.fields?.includes("reason") && !catalogOf && (
             <label className="flex flex-col gap-1 font-semibold">
               {open.reasonLabel ?? "Motivo"}
               <input
@@ -551,7 +617,7 @@ export function LoadActions({
           )}
           {open.fields?.includes("comment") && (
             <label className="flex flex-col gap-1 font-semibold">
-              Comentario
+              {open.type === "RELEASE_HOLD" ? "Comentario" : "Comentario (opcional)"}
               <textarea
                 value={values.comment}
                 maxLength={1000}

@@ -28,7 +28,13 @@ export async function scan(page: Page, code: string) {
 
 export async function act(page: Page, button: string | RegExp, fill: Record<string, string> = {}) {
   await page.getByRole("button", { name: button }).first().click();
-  for (const [label, value] of Object.entries(fill)) await page.getByLabel(label).fill(value);
+  for (const [label, value] of Object.entries(fill)) {
+    const field = page.getByLabel(label);
+    // Catalog reasons (BR-39) are a list; everything else is typed.
+    if ((await field.evaluate((el) => el.tagName)) === "SELECT")
+      await field.selectOption({ label: value });
+    else await field.fill(value);
+  }
   await page.getByRole("button", { name: "CONFIRMAR", exact: true }).click();
 }
 

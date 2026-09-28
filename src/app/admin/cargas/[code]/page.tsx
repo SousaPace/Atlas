@@ -9,6 +9,7 @@ import { prisma } from "@/infrastructure/db/prisma";
 import { describeEvent } from "@/ui/event-text";
 import { formatDateTime, formatMinutes, formatQty, minutesBetween } from "@/ui/format";
 import { IconStop } from "@/ui/icons";
+import { activeReasons } from "@/application/queries/config";
 import { LoadActions } from "@/ui/load-actions";
 import { requirementText } from "@/ui/requirement-text";
 import { Section } from "@/ui/section";
@@ -241,7 +242,11 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
               <p className="mb-2 rounded border-l-4 border-wait bg-wait-bg p-2 text-sm font-bold text-wait">
                 {requirementText(view.requirement)}
               </p>
-              <LoadActions view={view} partNumbers={products.map((p) => p.partNumber)} />
+              <LoadActions
+                view={view}
+                partNumbers={products.map((p) => p.partNumber)}
+                reasons={await activeReasons(prisma)}
+              />
             </div>
           </Section>
 

@@ -49,7 +49,7 @@ test("Quality sends part of a load to rework: child LOAD-…-R2 is created", asy
   await page.getByRole("button", { name: "MANDAR A RETRABAJO" }).click();
   await page.getByLabel(/Cantidad a retrabajar/).fill("20");
   await page.getByLabel("Proceso al que regresa").selectOption({ label: "150 Desbarbado" });
-  await page.getByLabel("Motivo del retrabajo").fill("Rebaba");
+  await page.getByLabel("Motivo del retrabajo").selectOption({ label: "Rebaba" });
   await expect(page.getByText(/CARGA HIJA nueva/)).toBeVisible();
   await page.getByRole("button", { name: "CONFIRMAR", exact: true }).click();
   await expect(page.getByText("Carga hija LOAD-000015-R2 creada")).toBeVisible();
@@ -67,7 +67,7 @@ test("Cycle Counter cannot declare scrap; Quality can", async ({ page, browser }
   await scan(qa, "LOAD-000011");
   await act(qa, "REGISTRAR SCRAP", {
     "Piezas a scrap (máx. 300)": "5",
-    "Motivo del scrap": "Rechupe",
+    "Motivo del scrap": "Porosidad",
   });
   await expectRegistered(qa);
   await expect(qa.getByText("295", { exact: true })).toBeVisible();

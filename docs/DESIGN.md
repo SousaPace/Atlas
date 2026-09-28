@@ -231,7 +231,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | 5 ✅ | Enlace, hold, retrabajo, scrap, embarques, devoluciones, corrección de PN | dominio + integración + e2e (teléfono y laptop) |
 | 6 ✅ | Inventario físico por campañas (conteo ciego, conciliación, validación, historial) | dominio + integración + e2e |
 | 7 ✅ | Estadísticas: resumen ejecutivo + secciones (producción, inventario, pérdidas, procesos, calidad, embarques, inventario físico, usuarios), filtros combinables, DATA GAP documentados (§10) | dominio + integración (incl. inventario reconstruido = proyección) + e2e |
-| 8 | Configuración: pantalla de administración (productos, rutas, procesos, precios, metas, usuarios, motivos, turnos, parámetros). Base de datos y reglas BR-36…43 ya implementadas en Fase 7 | |
+| 8 ✅ | Configuración: productos, rutas versionadas, procesos, precios con vigencia, metas por PN/turno/proceso, usuarios y roles, catálogo de motivos, turnos con vigencia, impresión; todo auditado (BR-36…41) | dominio + integración (incl. guardas en BD) + e2e |
 | 9 | Hardening | |
 
 ## 8. Reglas de negocio
@@ -341,3 +341,18 @@ esta sección". Un valor inexistente vacía solo las métricas que usan ese filt
 | ~~DG-06~~ | ✅ Cerrado (BR-41): `shift_schedule_version` | Cada día usa el horario vigente ese día. |
 | DG-07 | Evento "inicio de proceso" (BR-09) | Tiempo por proceso incluye la espera antes de empezar. |
 | DG-08 | Precio de venta / factura / cliente estructurado | "Vendido" = embarcado (FOB) al precio congelado del embarque. |
+
+## 11. Configuración (Fase 8)
+
+`/admin/configuracion` (permiso `config.manage`, solo ADMIN). Pestañas: Productos y precios (alta, descripción,
+activar/desactivar, precios con vigencia, versiones de ruta), Procesos, Metas, Usuarios, Motivos, Turnos y
+Parámetros (impresión). Cada cambio pasa por `configAction` (permiso → validación Zod → idempotencia →
+transacción → `audit_log` con antes/después, usuario y hora) y cada pestaña muestra su auditoría.
+
+Guardas en la base (además de la aplicación): `product_price` y `shift_schedule_version` nunca se borran y solo
+pasan de ACTIVE a SUPERSEDED/CANCELLED; `production_target` es inmutable; `reason` no se borra; índices únicos
+parciales impiden dos precios u horarios vigentes a la vez y dos metas de la misma serie en la misma fecha.
+
+En piso, HOLD, rechazo RCV, pérdida de conteo (disminución), scrap y retrabajo eligen motivo del catálogo
+(+ comentario libre); los registros guardan id y texto del motivo al momento (BR-39, BR-42).
+
