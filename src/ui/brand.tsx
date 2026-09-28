@@ -2,8 +2,9 @@ import Image from "next/image";
 
 /**
  * ATLAS brand marks. Official artwork lives in docs/branding/source; the web copies in
- * public/brand are only cropped and downscaled (never recolored or deformed).
- * The artwork is dark navy on white: always place it on a light surface.
+ * public/brand are only cropped and downscaled (never recolored or deformed); atlas-logo.png
+ * also has its white background made transparent. The artwork is dark navy: always place it
+ * on a light surface.
  */
 export const PRODUCT_NAME = "ATLAS";
 export const PRODUCT_FULL_NAME = "ATLAS — Manufacturing Traceability";

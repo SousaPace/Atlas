@@ -12,8 +12,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   return (
     <main className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-6 p-4">
       <div>
-        {/* Card color matches the artwork's own #FEFEFE background (logo is not altered). */}
-        <h1 className="flex justify-center rounded border border-line bg-[#fefefe] px-4 py-4">
+        <h1 className="flex justify-center">
           <AtlasLogo width={220} />
         </h1>
         <p className="mt-3 text-center text-sm text-ink-2">

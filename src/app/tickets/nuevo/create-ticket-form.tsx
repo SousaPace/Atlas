@@ -10,15 +10,19 @@ type Product = { partNumber: string; description: string; route: string[] };
 export function CreateTicketForm({ products }: { products: Product[] }) {
   const router = useRouter();
   const [partNumber, setPartNumber] = useState("");
+  const [partChecked, setPartChecked] = useState(false); // after Enter/blur: show "not found"
   const [shopOrder, setShopOrder] = useState("");
   const [quantity, setQuantity] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [network, setNetwork] = useState(false);
   const [pending, start] = useTransition();
   const actionId = useRef<string | null>(null);
+  const partRef = useRef<HTMLInputElement>(null);
   const qtyRef = useRef<HTMLInputElement>(null);
 
-  const product = products.find((p) => p.partNumber === partNumber);
+  // Typed or scanned: match the catalog ignoring case so a scanner in lowercase still resolves.
+  const typedPart = partNumber.trim().toUpperCase();
+  const product = products.find((p) => p.partNumber.toUpperCase() === typedPart);
 
   // Any edit makes it a different request → new id.
   const touch = () => {
@@ -31,13 +35,18 @@ export function CreateTicketForm({ products }: { products: Product[] }) {
     e?.preventDefault();
     if (pending) return;
     const qty = Number(quantity);
-    if (!partNumber || !shopOrder.trim() || !Number.isInteger(qty) || qty < 1) {
-      setError("Completa número de parte, Shop Order y una cantidad mayor a cero.");
+    if (!shopOrder.trim() || !partNumber.trim() || !Number.isInteger(qty) || qty < 1) {
+      setError("Completa Shop Order, número de parte y una cantidad mayor a cero.");
+      return;
+    }
+    if (!product) {
+      setError(`El número de parte ${partNumber.trim()} no existe o no tiene ruta vigente.`);
+      partRef.current?.focus();
       return;
     }
     const request = {
       clientActionId: (actionId.current ??= uuidv4()),
-      partNumber,
+      partNumber: product.partNumber,
       shopOrderNumber: shopOrder.trim(),
       quantity: qty,
     };
@@ -64,30 +73,6 @@ export function CreateTicketForm({ products }: { products: Product[] }) {
       className="flex flex-col gap-4 rounded border-2 border-ink bg-panel p-4"
     >
       <label className="flex flex-col gap-1 font-semibold">
-        Número de parte
-        <select
-          value={partNumber}
-          onChange={(e) => {
-            setPartNumber(e.target.value);
-            touch();
-          }}
-          className="h-14 rounded border-2 border-ink bg-white px-2 text-lg"
-          required
-        >
-          <option value="">— Selecciona —</option>
-          {products.map((p) => (
-            <option key={p.partNumber} value={p.partNumber}>
-              {p.partNumber} · {p.description}
-            </option>
-          ))}
-        </select>
-        {product && (
-          <span className="text-sm font-normal text-ink-2">
-            Ruta vigente: {product.route.join(" → ")} → Almacén
-          </span>
-        )}
-      </label>
-      <label className="flex flex-col gap-1 font-semibold">
         Shop Order (escanear o escribir)
         <input
           value={shopOrder}
@@ -96,17 +81,63 @@ export function CreateTicketForm({ products }: { products: Product[] }) {
             touch();
           }}
           onKeyDown={(e) => {
+            // HID scanners end with Enter: jump to part number instead of submitting.
+            if (e.key === "Enter") {
+              e.preventDefault();
+              partRef.current?.focus();
+            }
+          }}
+          maxLength={60}
+          autoComplete="off"
+          autoFocus
+          className="h-14 rounded border-2 border-ink px-3 font-mono text-lg"
+          required
+        />
+      </label>
+      <label className="flex flex-col gap-1 font-semibold">
+        Número de parte (escanear o escribir)
+        <input
+          ref={partRef}
+          value={partNumber}
+          onChange={(e) => {
+            setPartNumber(e.target.value.replace(/[\^~]/g, ""));
+            setPartChecked(false);
+            touch();
+          }}
+          onKeyDown={(e) => {
             // HID scanners end with Enter: jump to quantity instead of submitting.
             if (e.key === "Enter") {
               e.preventDefault();
-              qtyRef.current?.focus();
+              setPartChecked(true);
+              if (product) qtyRef.current?.focus();
             }
           }}
+          onBlur={() => setPartChecked(true)}
+          list="part-numbers"
           maxLength={60}
           autoComplete="off"
           className="h-14 rounded border-2 border-ink px-3 font-mono text-lg"
           required
         />
+        <datalist id="part-numbers">
+          {products.map((p) => (
+            <option key={p.partNumber} value={p.partNumber}>
+              {p.description}
+            </option>
+          ))}
+        </datalist>
+        {product ? (
+          <span className="text-sm font-normal text-ink-2">
+            {product.description} · Ruta vigente: {product.route.join(" → ")} → Almacén
+          </span>
+        ) : (
+          partChecked &&
+          typedPart && (
+            <span className="text-sm font-semibold text-hold">
+              Número de parte no encontrado o sin ruta vigente.
+            </span>
+          )
+        )}
       </label>
       <label className="flex flex-col gap-1 font-semibold">
         Cantidad inicial de piezas

@@ -4,12 +4,14 @@ import { login, sql } from "./helpers";
 test("CC creates a load and prints its 100×150 ticket", async ({ page }) => {
   await login(page, "cc1");
   await page.goto("/tickets/nuevo");
-  await page.getByLabel("Número de parte").selectOption("AL-4471-A");
+  await page.getByLabel(/Shop Order/).fill("SO-777");
+  await page.keyboard.press("Enter"); // scanner Enter jumps to part number, does not submit
+  await expect(page.getByLabel(/Número de parte/)).toBeFocused();
+  await page.getByLabel(/Número de parte/).fill("al-4471-a"); // scanner may send lowercase
   await expect(
     page.getByText("Ruta vigente: 100 → 150 → 200 → 300 → 400 → 900 → Almacén"),
   ).toBeVisible();
-  await page.getByLabel(/Shop Order/).fill("SO-777");
-  await page.keyboard.press("Enter"); // scanner Enter jumps to quantity, does not submit
+  await page.keyboard.press("Enter"); // jumps to quantity, does not submit
   await expect(page.getByLabel(/Cantidad inicial/)).toBeFocused();
   await page.getByLabel(/Cantidad inicial/).fill("175");
   await page.getByRole("button", { name: "CREAR CARGA Y TICKET" }).click();
