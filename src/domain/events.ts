@@ -48,6 +48,9 @@ export type LoadEventPayloads = {
     to: number;
     delta: number;
     reason: string | null;
+    /** Catalog reason (BR-39) and free comment; absent on older events and on increases. */
+    reasonId?: string | null;
+    comment?: string | null;
     /** DECREASE_BY_CC = loss detected by Cycle Counter; INCREASE_APPROVED = resolved discrepancy */
     cause: "DECREASE_BY_CC" | "INCREASE_APPROVED";
     discrepancyId?: string;
@@ -72,6 +75,7 @@ export type LoadEventPayloads = {
     stepId: string | null;
     location: string;
     reason: string;
+    reasonId?: string | null;
     comment: string | null;
   };
   HOLD_RELEASED: {
@@ -87,7 +91,13 @@ export type LoadEventPayloads = {
     to: "Pre-almacén";
   };
   RCV_APPROVED: { rcvReviewId: string; comment: string | null };
-  RCV_REJECTED: { rcvReviewId: string; reason: string; location: string };
+  RCV_REJECTED: {
+    rcvReviewId: string;
+    reason: string;
+    reasonId?: string | null;
+    comment?: string | null;
+    location: string;
+  };
   /** Scrap declared by Quality/Admin (never by Cycle Counter). holdId set when it resolves a HOLD. */
   SCRAP_RECORDED: {
     scrapId: string;
@@ -95,6 +105,8 @@ export type LoadEventPayloads = {
     from: number;
     to: number;
     reason: string;
+    reasonId?: string | null;
+    comment?: string | null;
     stepId: string | null;
     location: string;
     holdId: string | null;
@@ -112,6 +124,8 @@ export type LoadEventPayloads = {
     reworkId: string;
     quantity: number;
     reason: string;
+    reasonId?: string | null;
+    comment?: string | null;
     returnToPosition: number;
     returnToProcessCode: string;
     administrative: boolean;

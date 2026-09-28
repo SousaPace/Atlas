@@ -230,8 +230,8 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | 4 ✅ | Piso: login por turno, scanner (HID con/sin Enter, cámara), acciones por rol | adelantado en Fase 2; e2e en viewport móvil |
 | 5 ✅ | Enlace, hold, retrabajo, scrap, embarques, devoluciones, corrección de PN | dominio + integración + e2e (teléfono y laptop) |
 | 6 ✅ | Inventario físico por campañas (conteo ciego, conciliación, validación, historial) | dominio + integración + e2e |
-| 7 | Estadísticas | |
-| 8 | Configuración (productos, rutas versionadas, procesos, precios, metas, usuarios, parámetros) | |
+| 7 ✅ | Estadísticas: resumen ejecutivo + secciones (producción, inventario, pérdidas, procesos, calidad, embarques, inventario físico, usuarios), filtros combinables, DATA GAP documentados (§10) | dominio + integración (incl. inventario reconstruido = proyección) + e2e |
+| 8 | Configuración: pantalla de administración (productos, rutas, procesos, precios, metas, usuarios, motivos, turnos, parámetros). Base de datos y reglas BR-36…43 ya implementadas en Fase 7 | |
 | 9 | Hardening | |
 
 ## 8. Reglas de negocio
@@ -270,6 +270,12 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-29 | **Inventario mensual por campañas**, independiente de los roles globales. ADMIN crea la campaña, agrega localizaciones (catálogo con alcance esperado: procesos y/o etapas) y asigna personas por localización con **funciones temporales**: CONTADOR, AUDITOR, VALIDADOR, CORREDOR, recolección de marbetes, coordinación (varias personas por función). Ciclo: Preparación → Conteo (se toma el **corte** de ATLAS) → Conciliación → Cerrada. **CONTADOR** captura a ciegas (nunca ve sistema ni diferencia). **AUDITOR** concilia línea por línea; **VALIDADOR** valida la localización (todas las líneas con diferencia/alerta conciliadas); **ADMIN** supervisa todo. Quien fue contador de una localización (asignado o con capturas) no audita ni valida esa localización. Capturas inmutables (solo anulación propia con motivo mientras el conteo está abierto). |
 | BR-30 | **Duplicados:** se conservan todas las capturas, no se bloquean ni reemplazan, y **no se suman**. Misma localización → "posible doble conteo"; distinta → "posible error de ubicación". El Auditor elige la captura válida o la cantidad verificada. También se marcan: fuera de su localización, cambió durante el conteo, creada después del corte, inactiva en ATLAS, código desconocido, no contada (faltante). |
 | BR-16 | Almacén es una etapa posterior a la ruta (pre-almacén → RCV → almacén), no un paso de la ruta. RCV aplica a toda carga antes de almacén (requisito del documento maestro). |
+| BR-36 | **Precios con historial y vigencia (2026-09-28).** Cada PN tiene registros `precio + vigente desde`; un cambio nunca sobrescribe ni borra el anterior. Se pueden programar precios futuros. Nunca dos precios vigentes al mismo tiempo para un PN (único por PN + vigencia). Un precio ya vigente no se borra: se **corrige** con motivo (queda el registro reemplazado); un precio futuro que aún no aplica se puede **cancelar** con motivo. Todo auditado (usuario, hora). Estadísticas valúan con el precio vigente en la fecha del evento; los embarques conservan su precio congelado. Cierra DG-01. |
+| BR-37 | **Cambio de rol permitido.** ADMIN puede cambiar el rol de un usuario (se cierran sus sesiones). Cada evento guarda el rol del actor en ese momento (`actor_role`). Cierra DG-02 (eventos anteriores sin rol: se muestra el rol actual, marcado). |
+| BR-38 | **Desactivación lógica, nunca borrado.** Producto inactivo: no permite cargas nuevas ni aparece para nuevas operaciones; las cargas existentes siguen normal y conserva rutas, precios e historial. Proceso inactivo: no se agrega a rutas nuevas; **no puede desactivarse mientras esté en una ruta vigente** (primero se publica una ruta sin él); las cargas con ese proceso en su ruta congelada lo completan normal. Nunca se modifica una ruta congelada. Activar/desactivar exige motivo y queda auditado; reactivar es la misma entidad. |
+| BR-39 | **Catálogo de motivos (DG-04).** Motivos configurables por categoría (HOLD, retrabajo, rechazo RCV, pérdida de conteo, scrap). En piso se elige un motivo del catálogo y se puede agregar comentario libre. Los motivos se desactivan, nunca se borran; los registros guardan el motivo usado (id + texto al momento). |
+| BR-40 | **Metas por PN y opcionalmente turno/proceso (DG-05).** No se exige configurar todas las combinaciones; se usa la meta más específica que exista (ver §10). Una meta nueva con vigencia reemplaza a la anterior desde su fecha; nunca se borra historial. |
+| BR-41 | **Turnos con vigencia (DG-06).** El horario de turnos tiene fecha de vigencia; un cambio no modifica el histórico: cada evento se interpreta con el horario vigente el día en que ocurrió. Todo cambio de configuración queda auditado y no se borra configuración histórica referenciada. |
 
 ### 8.2 BUSINESS RULE REQUIRED (pendientes)
 
@@ -280,6 +286,12 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-06c | ¿Qué acciones siguen permitidas con HOLD abierto (scrap, retrabajo)? | Bloquea todo excepto consultar, liberar y colocar otro HOLD. |
 | BR-09 | ¿Alguien marca "inicio de proceso" o el tiempo se mide desde la llegada al paso? | Se registra llegada (movimiento) y completado (sello). No hay acción "iniciar". |
 | BR-21 | ¿ADMIN puede dar sellos CC/Quality o crear cargas? | No (sólo los roles nombrados). |
+| BR-32 | **¿Qué cuenta como "producción"?** (estadísticas, metas) | Piezas que **entran a almacén** (cantidad de la carga en ese momento). Solo la primera entrada de cada carga; no cuentan cargas de devolución ni hijas de retrabajo cuyo padre ya había entrado a almacén. |
+| BR-33 | **¿Cómo se aplican las metas?** ¿Se prorratean entre día/semana/mes? ¿La meta diaria aplica a días sin turno? ¿Periodo en curso = meta completa o proporcional? | Cada agrupación usa solo metas de su periodo (sin conversión ni prorrateo); la diaria solo en días con turnos; periodo parcial = meta completa marcada "parcial"; el cumplimiento solo cuenta periodos iniciados; sin PN = meta global, con PN = meta del PN. |
+| BR-34 | **¿Qué es una carga "detenida"?** ¿Esperar al montacargas cuenta? ¿Con qué límite? | HOLD abierto, bloqueada por aumento pendiente, o más tiempo en su proceso actual que su meta. La espera de montacargas no cuenta (no hay límite definido). |
+| BR-35 | **Fórmulas**: % de cumplimiento de validaciones (¿cantidad o también oportunidad/tiempo?) y % de producción que entra a retrabajo (¿sobre qué base?). | Validaciones = sellos dados ÷ sellos requeridos de los pasos alcanzados en el periodo (sin límite de tiempo). Retrabajo = piezas enviadas a retrabajo ÷ piezas producidas (BR-32) en el mismo periodo. |
+| BR-42 | **Catálogo de motivos vacío.** ¿Qué pasa si una categoría no tiene motivos configurados? | Se acepta texto libre en esa categoría (no se bloquea la planta). En cuanto hay un motivo activo, la lista es obligatoria y el texto libre se rechaza. |
+| BR-43 | **Vigencias y correcciones de configuración.** ¿Quién/cuándo? | Horario de turnos: desde mañana o después (cancelable antes de iniciar). Metas: desde hoy o después; una meta ya aplicada no se corrige, se reemplaza con otra fila (no hay corrección retroactiva de metas). Precio: futuro o "desde ahora"; corregir un precio aplicado revalúa lo que se valuó con él (excepto embarques). Un Admin no puede cambiar su propio rol ni desactivarse. Contraseña mínima 8 caracteres. |
 
 ## 9. Deuda técnica conocida
 
@@ -288,3 +300,44 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | `pg` DeprecationWarning | `@prisma/adapter-pg` 7.10 encola consultas en la conexión de una transacción interactiva; `pg` 8 las serializa (correcto) pero advierte que `pg@9` lo prohibirá. | Mantener `pg` en `^8` hasta que Prisma lo resuelva; revisar al actualizar Prisma. |
 | TRUNCATE | Los triggers append-only no cubren `TRUNCATE`. | En producción, el rol de la app sin privilegio `TRUNCATE`. |
 | Bloqueo de login | El freno de fuerza bruta es en memoria (1 servidor). | Si se escala a varios servidores, moverlo a la BD. |
+| Zona horaria de la sesión PG | `@prisma/adapter-pg` escribe fechas como hora UTC sin zona y lee `timestamptz` como UTC: con la sesión en otra zona (el servidor local usa `America/Mexico_City`) cada instante quedaba corrido por el offset. Corregido (2026-09-28) forzando `TimeZone=UTC` en todas las conexiones (app, seed, tests + prueba de regresión). | Los datos de desarrollo creados antes quedan 6 h corridos: re-sembrar (`pnpm db:reset`). |
+| Estadísticas: evolución de inventario | Se reconstruye desde `load_event` (subconsultas laterales por carga × periodo). Bien para el volumen actual. | Si crece el volumen, snapshot diario materializado. |
+| Acciones pendientes por rol | Lee el snapshot de cada carga viva (N consultas en lotes de 20). | Si crece el volumen, derivarlo en SQL. |
+
+## 10. Estadísticas (Fase 7)
+
+`/admin/estadisticas` (permiso `stats.view`). Resumen ejecutivo arriba y secciones por pestaña. Toda
+cifra sale de datos que ATLAS registra; lo que no se puede calcular se marca **DATA GAP** (con el dato
+exacto que falta) y las definiciones no decididas son **BUSINESS RULE REQUIRED** (BR-32…35). Ambos se
+muestran en la propia pantalla ("Cómo se calcula · DATA GAP · reglas pendientes").
+
+**Filtros** (en la URL; solo se consultan al presionar *Aplicar filtros*): periodo (Hoy, 7 días,
+Este mes —default—, Mes anterior, rango ≤ 366 días), número de parte (PN actual de la carga: una
+corrección de PN corrige la identificación), proceso, turno (ocurrencias reales del turno en el
+periodo, incluidos los que cruzan medianoche), localización, usuario y agrupación (día/semana/mes).
+Cada sección muestra solo los filtros que puede usar; los demás se conservan y se avisa "No aplica a
+esta sección". Un valor inexistente vacía solo las métricas que usan ese filtro.
+
+| Sección | Filtros | Fuente |
+| ------- | ------- | ------ |
+| Producción | PN, proceso (solo "por proceso"), turno | `WAREHOUSE_ENTERED` (BR-32), cantidad reconstruida del historial; metas de `production_target` (BR-33) |
+| Inventario | PN, proceso | proyección `load` (actual) y reconstrucción desde `load_event` (evolución) |
+| Pérdidas | PN, proceso, turno, usuario | `QUANTITY_ADJUSTED` (DECREASE_BY_CC) y `scrap_record`, siempre separados |
+| Procesos | PN, proceso, turno | `load_route_step` (llegada → completado vs meta congelada); WIP y detenidas ahora (BR-34) |
+| Calidad | PN, proceso, turno, usuario | `hold`, `rework`, `rcv_review` |
+| Embarques | PN, turno, usuario | `shipment_item` (precio congelado), `customer_return` |
+| Inventario físico | PN, localización | campañas CERRADAS, conciliación recalculada; precios del corte |
+| Usuarios | PN, proceso, turno, usuario | `load_event`, `seal`, `inventory_count`; pendientes con `nextRequirement` |
+
+**DATA GAP**
+
+| ID | Falta | Efecto hoy |
+| -- | ----- | ---------- |
+| ~~DG-01~~ | ✅ Cerrado (BR-36): `product_price` con vigencia + `product_price_at()` | Cada evento se valúa al precio de su fecha. |
+| ~~DG-02~~ | ✅ Cerrado (BR-37): `load_event.actor_role` | Eventos anteriores sin rol: se muestra el rol actual, marcado. |
+| DG-03 | Localización física en los movimientos | El filtro Localización solo aplica a Inventario físico. |
+| ~~DG-04~~ | ✅ Cerrado (BR-39): tabla `reason` + `reason_id` en registros/eventos | Agrupa por motivo de catálogo; el texto libre anterior va aparte. |
+| ~~DG-05~~ | ✅ Cerrado (BR-40): `production_target.shift_name/process_id` | Jerarquía: exacta → suma de más específicas; nunca se reparte una general. |
+| ~~DG-06~~ | ✅ Cerrado (BR-41): `shift_schedule_version` | Cada día usa el horario vigente ese día. |
+| DG-07 | Evento "inicio de proceso" (BR-09) | Tiempo por proceso incluye la espera antes de empezar. |
+| DG-08 | Precio de venta / factura / cliente estructurado | "Vendido" = embarcado (FOB) al precio congelado del embarque. |

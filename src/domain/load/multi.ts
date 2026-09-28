@@ -202,7 +202,14 @@ export type SplitResult = {
  */
 export function splitForRework(
   parent: LoadSnapshot,
-  input: { quantity: number; reason: string; returnToPosition: number; childCode: string },
+  input: {
+    quantity: number;
+    reason: string;
+    returnToPosition: number;
+    childCode: string;
+    reasonId?: string | null;
+    comment?: string | null;
+  },
   actor: Actor,
   ctx: Ctx,
 ): SplitResult {
@@ -296,6 +303,8 @@ export function splitForRework(
         reworkId,
         quantity: input.quantity,
         reason,
+        reasonId: input.reasonId ?? null,
+        comment: input.comment?.trim() || null,
         returnToPosition: target.position,
         returnToProcessCode: target.processCode,
         administrative,

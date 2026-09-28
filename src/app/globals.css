@@ -29,6 +29,13 @@
   --color-done-bg: #e3e7eb;
   --color-mock: #7a2e00;
   --color-mock-bg: #ffd166;
+
+  /* Chart series (validated categorical order, CVD-safe on white; always with legend + table).
+     Status colors above are never used as series. */
+  --color-series-1: #2a78d6;
+  --color-series-2: #eb6834;
+  --color-series-3: #1baf7a;
+  --color-grid: #e3e7eb;
 }
 
 html {

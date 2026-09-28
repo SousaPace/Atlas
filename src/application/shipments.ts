@@ -5,6 +5,7 @@ import type { Actor } from "@/domain/load/snapshot";
 import { assertCan } from "@/domain/permissions";
 import { Prisma } from "@/generated/prisma/client";
 import { withIdempotency } from "@/infrastructure/db/idempotency";
+import { priceAt } from "@/infrastructure/db/prices";
 import type { Tx } from "@/infrastructure/db/types";
 import { TX_OPTIONS, makeCtx, type Deps } from "./deps";
 import { runLoadCommandInTx } from "./load-commands";
@@ -293,7 +294,7 @@ export async function confirmShipmentUseCase(deps: Deps, actor: Actor, raw: unkn
           const shipment = await lockDraft(tx, req.shipmentId);
           const items = await tx.shipmentItem.findMany({
             where: { shipmentId: shipment.id },
-            include: { load: { select: { code: true, product: { select: { unitPrice: true } } } } },
+            include: { load: { select: { code: true, productId: true } } },
             orderBy: { loadCodeSnapshot: "asc" }, // fixed lock order
           });
           const seen = new Map(req.expectedItems.map((i) => [i.itemId, i.quantity]));
@@ -316,7 +317,8 @@ export async function confirmShipmentUseCase(deps: Deps, actor: Actor, raw: unkn
               },
               clientActionId: req.clientActionId,
             });
-            const price = item.load.product.unitPrice;
+            // BR-13/BR-36: the price in force at confirmation is frozen on the item.
+            const price = await priceAt(tx, item.load.productId, ctx.now);
             const value = price.mul(item.quantity);
             total = total.add(value);
             await tx.shipmentItem.update({

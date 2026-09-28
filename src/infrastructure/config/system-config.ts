@@ -1,15 +1,14 @@
 import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { DEFAULT_SHIFT_SCHEDULE, type ShiftSchedule } from "@/domain/shifts";
 import type { Tx } from "../db/types";
 
-/** Typed, validated system configuration stored in system_config (key → JSON). */
-const shiftScheduleSchema = z.object({
+/** Validation of a shift schedule (stored as versions, see shift-schedule.ts). */
+export const shiftScheduleSchema = z.object({
   timeZone: z.string().min(1),
   shifts: z.array(
     z.object({
       weekday: z.number().int().min(1).max(7),
-      name: z.string().min(1),
+      name: z.string().trim().min(1).max(40),
       start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
       end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     }),
@@ -34,8 +33,8 @@ export const DEFAULT_PRINTING: PrintingConfig = {
   darkness: 0,
 };
 
+/** Typed, validated system configuration stored in system_config (key → JSON). */
 const registry = {
-  shifts: { schema: shiftScheduleSchema, fallback: DEFAULT_SHIFT_SCHEDULE as ShiftSchedule },
   printing: { schema: printingConfigSchema, fallback: DEFAULT_PRINTING },
 } as const;
 

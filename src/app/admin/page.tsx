@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getDashboard } from "@/application/queries/admin";
-import { getConfig } from "@/infrastructure/config/system-config";
+import { getPlantTimeZone } from "@/infrastructure/config/shift-schedule";
 import { prisma } from "@/infrastructure/db/prisma";
 import { ActivityList } from "@/ui/activity-list";
 import { formatMoney, formatQty } from "@/ui/format";
@@ -10,7 +10,7 @@ import { Kpi, Section } from "@/ui/section";
 export const metadata: Metadata = { title: "Admin" };
 
 export default async function AdminDashboard() {
-  const { timeZone } = await getConfig(prisma, "shifts");
+  const timeZone = await getPlantTimeZone(prisma);
   const d = await getDashboard(prisma, new Date(), timeZone);
   const [prod, pre, wh] = d.stages;
   const totalValue = d.stages.reduce((a, s) => a + s.value, 0);

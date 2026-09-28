@@ -31,7 +31,12 @@ if (process.env.DATA_MODE === "REAL") {
   process.exit(1);
 }
 
-const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
+const db = new PrismaClient({
+  adapter: new PrismaPg({
+    connectionString: process.env.DATABASE_URL!,
+    options: "-c TimeZone=UTC",
+  }),
+});
 const PASSWORD = process.env.SEED_PASSWORD ?? "planta123";
 
 // Fake clock: starts 6 days ago and advances with every operation.
@@ -48,7 +53,9 @@ async function user(username: string, displayName: string, role: Role): Promise<
 
 async function main() {
   if ((await db.user.count()) > 0) {
-    console.error("The database already has data. Use `pnpm db:reset` to recreate it from scratch.");
+    console.error(
+      "The database already has data. Use `pnpm db:reset` to recreate it from scratch.",
+    );
     process.exit(1);
   }
 
@@ -60,11 +67,18 @@ async function main() {
   const wh = await user("almacen1", "Rosa Treviño", "WAREHOUSE");
   const rcv = await user("rcv1", "Miguel Ortiz", "RCV");
 
+  // BR-41: the agreed schedule (BR-01) as the first version, in force for all history.
+  await db.shiftScheduleVersion.create({
+    data: {
+      effectiveFrom: new Date("1970-01-01"),
+      timeZone: DEFAULT_SHIFT_SCHEDULE.timeZone,
+      shifts: DEFAULT_SHIFT_SCHEDULE.shifts,
+      note: "Horario inicial",
+      createdById: admin.userId,
+    },
+  });
   await db.systemConfig.createMany({
-    data: [
-      { key: "shifts", value: DEFAULT_SHIFT_SCHEDULE, updatedById: admin.userId },
-      { key: "printing", value: DEFAULT_PRINTING, updatedById: admin.userId },
-    ],
+    data: [{ key: "printing", value: DEFAULT_PRINTING, updatedById: admin.userId }],
   });
 
   await db.process.createMany({
@@ -84,13 +98,40 @@ async function main() {
   const products: [string, string, string, string[]][] = [
     ["AL-4471-A", "Carcasa transmisión", "38.50", ["100", "150", "200", "300", "400", "900"]],
     ["AL-5520-B", "Tapa de válvulas", "12.75", ["100", "150", "200", "900"]],
-    ["AL-3308-C", "Soporte motor", "21.10", ["100", "200", "300", "400", "500", "600", "700", "900"]],
+    [
+      "AL-3308-C",
+      "Soporte motor",
+      "21.10",
+      ["100", "200", "300", "400", "500", "600", "700", "900"],
+    ],
     ["AL-7710-D", "Brida simple", "4.20", ["100", "150", "200"]], // no 900: straight to warehouse (BR-18)
-    ["AL-9902-E", "Cuerpo bomba", "55.00", ["100", "150", "200", "300", "400", "500", "600", "700", "900"]],
+    [
+      "AL-9902-E",
+      "Cuerpo bomba",
+      "55.00",
+      ["100", "150", "200", "300", "400", "500", "600", "700", "900"],
+    ],
   ];
   for (const [partNumber, description, unitPrice, route] of products) {
-    await db.product.create({ data: { partNumber, description, unitPrice } });
-    await publishProductRoute(deps, admin, { clientActionId: randomUUID(), partNumber, processCodes: route });
+    await db.product.create({
+      data: {
+        partNumber,
+        description,
+        prices: {
+          create: {
+            unitPrice,
+            effectiveFrom: new Date(0),
+            reason: "Precio inicial",
+            createdById: admin.userId,
+          },
+        },
+      },
+    });
+    await publishProductRoute(deps, admin, {
+      clientActionId: randomUUID(),
+      partNumber,
+      processCodes: route,
+    });
   }
 
   // Physical inventory locations (MOCK scopes: which ATLAS material is expected in each).
@@ -116,20 +157,36 @@ async function main() {
   // ── loads at realistic stages ──
   async function create(partNumber: string, shopOrderNumber: string, quantity: number) {
     tick(25);
-    const r = await createLoadUseCase(deps, cc, { clientActionId: randomUUID(), partNumber, shopOrderNumber, quantity });
+    const r = await createLoadUseCase(deps, cc, {
+      clientActionId: randomUUID(),
+      partNumber,
+      shopOrderNumber,
+      quantity,
+    });
     tick(3);
     await run(cc, r.code, { type: "RECORD_TICKET_PRINT", copies: 1, format: "BROWSER_100x150" });
     return r.code;
   }
   async function run(who: Actor, code: string, command: LoadCommand) {
     tick(15 + Math.floor(Math.random() * 60));
-    const { version } = await db.load.findUniqueOrThrow({ where: { code }, select: { version: true } });
-    return executeLoadCommand(deps, who, { clientActionId: randomUUID(), loadCode: code, expectedVersion: version, command });
+    const { version } = await db.load.findUniqueOrThrow({
+      where: { code },
+      select: { version: true },
+    });
+    return executeLoadCommand(deps, who, {
+      clientActionId: randomUUID(),
+      loadCode: code,
+      expectedVersion: version,
+      command,
+    });
   }
   /** CC confirms (and Quality at 900) then forklift moves, `n` times. */
   async function advance(code: string, n: number) {
     for (let i = 0; i < n; i++) {
-      const load = await db.load.findUniqueOrThrow({ where: { code }, include: { currentStep: true } });
+      const load = await db.load.findUniqueOrThrow({
+        where: { code },
+        include: { currentStep: true },
+      });
       await run(i % 2 ? cc2 : cc, code, { type: "CONFIRM_CYCLE" });
       if (load.currentStep?.requiresQualitySeal) await run(qa, code, { type: "SEAL_QUALITY" });
       await run(fork, code, { type: "MOVE" });
@@ -151,7 +208,10 @@ async function main() {
 
   const rejected = await create("AL-5520-B", "SO-240103", 210); // RCV rejected → HOLD
   await advance(rejected, 4);
-  await run(rcv, rejected, { type: "REJECT_RCV", reason: "Etiqueta dañada / piezas sin identificar" });
+  await run(rcv, rejected, {
+    type: "REJECT_RCV",
+    reason: "Etiqueta dañada / piezas sin identificar",
+  });
 
   const atQuality = await create("AL-4471-A", "SO-240104", 150); // at 900, CC done, waiting Quality
   await advance(atQuality, 5);
@@ -159,7 +219,11 @@ async function main() {
 
   const onHold = await create("AL-3308-C", "SO-240105", 120); // HOLD by Quality at 300
   await advance(onHold, 2);
-  await run(qa, onHold, { type: "PLACE_HOLD", reason: "Porosidad visible", comment: "Revisar muestra con laboratorio" });
+  await run(qa, onHold, {
+    type: "PLACE_HOLD",
+    reason: "Porosidad visible",
+    comment: "Revisar muestra con laboratorio",
+  });
 
   const lossy = await create("AL-3308-C", "SO-240105", 200); // decrease recorded, in process
   await advance(lossy, 1);
@@ -169,10 +233,18 @@ async function main() {
 
   const blocked = await create("AL-9902-E", "SO-240106", 90); // pending increase → BLOCKED
   await advance(blocked, 2);
-  await run(cc, blocked, { type: "CHANGE_QUANTITY", newQuantity: 96, reason: "Sobran piezas en la caja" });
+  await run(cc, blocked, {
+    type: "CHANGE_QUANTITY",
+    newQuantity: 96,
+    reason: "Sobran piezas en la caja",
+  });
 
   const depleted = await create("AL-9902-E", "SO-240106", 12); // DEPLETED
-  await run(cc, depleted, { type: "CHANGE_QUANTITY", newQuantity: 0, reason: "Colada fallida, todo a chatarra" });
+  await run(cc, depleted, {
+    type: "CHANGE_QUANTITY",
+    newQuantity: 0,
+    reason: "Colada fallida, todo a chatarra",
+  });
 
   const waitingMove = await create("AL-4471-A", "SO-240107", 160); // step done, waiting forklift
   await advance(waitingMove, 1);
@@ -212,7 +284,10 @@ async function main() {
 
   // Partial shipment of the warehouse load, then a partial customer return (pending disposition).
   tick(60);
-  const shp = await createShipmentUseCase(deps, wh, { clientActionId: randomUUID(), customer: "Cliente Demo SA" });
+  const shp = await createShipmentUseCase(deps, wh, {
+    clientActionId: randomUUID(),
+    customer: "Cliente Demo SA",
+  });
   const item = await addShipmentItemUseCase(deps, wh, {
     clientActionId: randomUUID(),
     shipmentId: shp.shipmentId,
@@ -249,20 +324,40 @@ async function main() {
   ];
   for (const [code, counter, auditor, validator] of plan) {
     const loc = await db.inventoryLocation.findUniqueOrThrow({ where: { code } });
-    const cl = await db.inventoryCampaignLocation.create({ data: { campaignId: campaign.id, locationId: loc.id } });
-    for (const [who, fn] of [[counter, "COUNTER"], [auditor, "AUDITOR"], [validator, "VALIDATOR"]] as const) {
+    const cl = await db.inventoryCampaignLocation.create({
+      data: { campaignId: campaign.id, locationId: loc.id },
+    });
+    for (const [who, fn] of [
+      [counter, "COUNTER"],
+      [auditor, "AUDITOR"],
+      [validator, "VALIDATOR"],
+    ] as const) {
       await db.inventoryAssignment.create({
-        data: { campaignId: campaign.id, campaignLocationId: cl.id, userId: who.userId, function: fn, assignedById: admin.userId },
+        data: {
+          campaignId: campaign.id,
+          campaignLocationId: cl.id,
+          userId: who.userId,
+          function: fn,
+          assignedById: admin.userId,
+        },
       });
     }
   }
 
   const summary = await db.load.findMany({
     orderBy: { code: "asc" },
-    select: { code: true, quantity: true, workflowState: true, qualityState: true, inventoryState: true },
+    select: {
+      code: true,
+      quantity: true,
+      workflowState: true,
+      qualityState: true,
+      inventoryState: true,
+    },
   });
   console.table(summary);
-  console.log(`Seed OK (MOCK). Users: admin, cc1, cc2, calidad1, monta1, almacen1, rcv1 · password: ${PASSWORD}`);
+  console.log(
+    `Seed OK (MOCK). Users: admin, cc1, cc2, calidad1, monta1, almacen1, rcv1 · password: ${PASSWORD}`,
+  );
 }
 
 main()

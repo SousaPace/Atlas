@@ -11,8 +11,15 @@ import {
   readLoadSnapshot,
 } from "@/infrastructure/db/load-repository";
 import { TX_OPTIONS, makeCtx, type Deps } from "./deps";
+import { withCatalogReason } from "./reasons";
 
 const text = (max: number) => z.string().trim().max(max);
+/** BR-39: catalog reason + free comment (the label is filled from the catalog). */
+const catalogReason = {
+  reason: text(500).default(""),
+  reasonId: z.uuid().nullish(),
+  comment: text(1000).nullish(),
+};
 
 export const loadCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("CONFIRM_CYCLE") }),
@@ -20,6 +27,8 @@ export const loadCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("CHANGE_QUANTITY"),
     newQuantity: z.number().int().min(0).max(1_000_000),
     reason: text(500).nullish(),
+    reasonId: z.uuid().nullish(),
+    comment: text(1000).nullish(),
   }),
   z.object({ type: z.literal("CANCEL_VALIDATION"), reason: text(500) }),
   z.object({
@@ -30,20 +39,20 @@ export const loadCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("SEAL_QUALITY") }),
   z.object({ type: z.literal("MOVE") }),
-  z.object({ type: z.literal("PLACE_HOLD"), reason: text(200), comment: text(1000).nullish() }),
+  z.object({ type: z.literal("PLACE_HOLD"), ...catalogReason, reason: text(200).default("") }),
   z.object({ type: z.literal("RELEASE_HOLD"), holdId: z.uuid(), comment: text(1000) }),
   z.object({ type: z.literal("APPROVE_RCV"), comment: text(1000).nullish() }),
-  z.object({ type: z.literal("REJECT_RCV"), reason: text(500) }),
+  z.object({ type: z.literal("REJECT_RCV"), ...catalogReason }),
   z.object({
     type: z.literal("RECORD_SCRAP"),
     quantity: z.number().int().min(1).max(1_000_000),
-    reason: text(500),
+    ...catalogReason,
   }),
   z.object({
     type: z.literal("RESOLVE_HOLD_TO_SCRAP"),
     holdId: z.uuid(),
     quantity: z.number().int().min(1).max(1_000_000),
-    reason: text(500),
+    ...catalogReason,
   }),
   z.object({
     type: z.literal("DISPOSITION_RETURN"),
@@ -157,7 +166,8 @@ export async function runLoadCommandInTx(
     );
   }
   const before = await readLoadSnapshot(tx, locked.id);
-  const decision = handleLoadCommand(before, input.command, actor, ctx);
+  const command = await withCatalogReason(tx, before, input.command);
+  const decision = handleLoadCommand(before, command, actor, ctx);
   const first = decision.events[0];
   // BR-27: print and reprint are distinct audit actions.
   const action =

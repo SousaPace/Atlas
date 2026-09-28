@@ -121,7 +121,7 @@ export async function getDashboard(
     { stage: string; loads: bigint; pieces: bigint; value: string }[]
   >`
     SELECT l.inventory_state::text AS stage, count(*) AS loads, coalesce(sum(l.quantity), 0) AS pieces,
-           coalesce(sum(l.quantity * p.unit_price), 0)::text AS value
+           coalesce(sum(l.quantity * coalesce(product_price_at(p.id, ${now}), 0)), 0)::text AS value
       FROM load l JOIN product p ON p.id = l.product_id
      WHERE l.workflow_state NOT IN ('DEPLETED', 'CLOSED') AND l.inventory_state <> 'OUT'
      GROUP BY l.inventory_state`;
@@ -165,7 +165,7 @@ export async function getDashboard(
   const [lossRow] = await db.$queryRaw<{ today: bigint; week: bigint; week_value: string }[]>`
     SELECT coalesce(sum(CASE WHEN e.occurred_at >= ${today} THEN -(e.payload->>'delta')::int END), 0) AS today,
            coalesce(sum(-(e.payload->>'delta')::int), 0) AS week,
-           coalesce(sum(-(e.payload->>'delta')::int * p.unit_price), 0)::text AS week_value
+           coalesce(sum(-(e.payload->>'delta')::int * coalesce(product_price_at(p.id, e.occurred_at), 0)), 0)::text AS week_value
       FROM load_event e JOIN load l ON l.id = e.load_id JOIN product p ON p.id = l.product_id
      WHERE e.type = 'QUANTITY_ADJUSTED' AND e.payload->>'cause' = 'DECREASE_BY_CC' AND e.occurred_at >= ${weekAgo}`;
 

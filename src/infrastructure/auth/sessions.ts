@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import type { PrismaClient } from "@/generated/prisma/client";
 import type { Role } from "@/domain/states";
 import { sessionExpiry } from "@/domain/shifts";
-import { getConfig } from "../config/system-config";
+import { getShiftHistory } from "../config/shift-schedule";
 import { DUMMY_HASH, verifyPassword } from "./password";
 
 export const SESSION_COOKIE = "traza_session";
@@ -84,8 +84,8 @@ export async function login(
   failures.delete(username);
 
   // BR-01: the session ends at the end of the current shift (or next shift boundary).
-  const schedule = await getConfig(db, "shifts");
-  const expiresAt = sessionExpiry(now, schedule);
+  // BR-01/BR-41: the session ends with the shift of the schedule in force now.
+  const expiresAt = sessionExpiry(now, await getShiftHistory(db));
   const token = randomBytes(32).toString("base64url");
   const session = await db.session.create({
     data: {

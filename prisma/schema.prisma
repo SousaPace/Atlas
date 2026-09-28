@@ -141,6 +141,29 @@ enum InventoryFunction {
   COORDINATOR
 }
 
+/// Price records are never deleted (BR-36): a wrong effective price is SUPERSEDED by a correction,
+/// a future price that never applied can be CANCELLED.
+enum PriceStatus {
+  ACTIVE
+  SUPERSEDED
+  CANCELLED
+}
+
+/// Configuration versions (shift schedules) follow the same rule.
+enum ConfigVersionStatus {
+  ACTIVE
+  CANCELLED
+}
+
+/// Where a catalog reason can be used (BR-39).
+enum ReasonCategory {
+  HOLD
+  REWORK
+  RCV_REJECT
+  LOSS
+  SCRAP
+}
+
 enum TargetPeriod {
   DAY
   WEEK
@@ -196,6 +219,7 @@ model Process {
 
   routeSteps ProductRouteStep[]
   loadSteps  LoadRouteStep[]
+  targets    ProductionTarget[]
 
   @@map("process")
 }
@@ -204,7 +228,6 @@ model Product {
   id          String   @id @default(uuid()) @db.Uuid
   partNumber  String   @unique @map("part_number")
   description String
-  unitPrice   Decimal  @default(0) @map("unit_price") @db.Decimal(14, 4)
   active      Boolean  @default(true)
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -212,8 +235,32 @@ model Product {
   routeVersions ProductRouteVersion[]
   loads         Load[]
   targets       ProductionTarget[]
+  prices        ProductPrice[]
 
   @@map("product")
+}
+
+/// Price history with effective dates (BR-36). The price of a PN at an instant is the ACTIVE row
+/// with the latest effective_from <= that instant (SQL: product_price_at). At most one ACTIVE row
+/// per (product, effective_from) — partial unique index in the migration.
+model ProductPrice {
+  id                String      @id @default(uuid()) @db.Uuid
+  productId         String      @map("product_id") @db.Uuid
+  unitPrice         Decimal     @map("unit_price") @db.Decimal(14, 4)
+  effectiveFrom     DateTime    @map("effective_from") @db.Timestamptz(6)
+  status            PriceStatus @default(ACTIVE)
+  /// Why it was created (correction) or cancelled.
+  reason            String?
+  supersededById    String?     @map("superseded_by_id") @db.Uuid
+  createdById       String?     @map("created_by_id") @db.Uuid
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  statusChangedAt   DateTime?   @map("status_changed_at") @db.Timestamptz(6)
+  statusChangedById String?     @map("status_changed_by_id") @db.Uuid
+
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([productId, effectiveFrom])
+  @@map("product_price")
 }
 
 /// Route versions are immutable. Changing a product's route creates a new version.
@@ -277,17 +324,54 @@ model InventoryLocation {
   @@map("inventory_location")
 }
 
+/// Production targets (BR-40). Optional PN, shift name and process; a target applies from
+/// effectiveFrom until a newer row of the same series (period + PN + shift + process) replaces it.
+/// quantity null = "no target from this date" (a series is retired without deleting history).
 model ProductionTarget {
   id            String       @id @default(uuid()) @db.Uuid
   period        TargetPeriod
   productId     String?      @map("product_id") @db.Uuid
-  quantity      Int
+  shiftName     String?      @map("shift_name")
+  processId     String?      @map("process_id") @db.Uuid
+  quantity      Int?
   effectiveFrom DateTime     @map("effective_from") @db.Date
+  createdById   String?      @map("created_by_id") @db.Uuid
   createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
 
   product Product? @relation(fields: [productId], references: [id])
+  process Process? @relation(fields: [processId], references: [id])
 
   @@map("production_target")
+}
+
+/// Shift schedule versions (BR-41). The schedule of a plant day is the ACTIVE version with the
+/// latest effectiveFrom <= that day. Changes take effect on a future day, so history never moves.
+model ShiftScheduleVersion {
+  id            String              @id @default(uuid()) @db.Uuid
+  effectiveFrom DateTime            @map("effective_from") @db.Date
+  timeZone      String              @map("time_zone")
+  shifts        Json
+  note          String?
+  status        ConfigVersionStatus @default(ACTIVE)
+  createdById   String?             @map("created_by_id") @db.Uuid
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("shift_schedule_version")
+}
+
+/// Configurable reasons (BR-39). Deactivated, never deleted; records keep id + label used.
+model Reason {
+  id        String         @id @default(uuid()) @db.Uuid
+  category  ReasonCategory
+  code      String
+  label     String
+  active    Boolean        @default(true)
+  sortOrder Int            @default(0) @map("sort_order")
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([category, code])
+  @@map("reason")
 }
 
 model SystemConfig {
@@ -423,6 +507,7 @@ model Hold {
   routeStepId       String?         @map("route_step_id") @db.Uuid
   locationSnapshot  String          @map("location_snapshot") // process or inventory stage where it happened
   reason            String
+  reasonId          String?         @map("reason_id") @db.Uuid // catalog reason (BR-39); null = free text (legacy / system)
   comment           String?
   createdById       String          @map("created_by_id") @db.Uuid
   createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -447,6 +532,7 @@ model RcvReview {
   userId    String      @map("user_id") @db.Uuid
   decision  RcvDecision
   reason    String? // mandatory when REJECTED (CHECK)
+  reasonId  String?     @map("reason_id") @db.Uuid
   comment   String?
   eventId   BigInt      @unique @map("event_id")
   createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -466,6 +552,8 @@ model Rework {
   parentLoadId      String?      @map("parent_load_id") @db.Uuid // set when split from a parent
   quantity          Int
   reason            String
+  reasonId          String?      @map("reason_id") @db.Uuid
+  comment           String?
   returnToProcessId String       @map("return_to_process_id") @db.Uuid
   returnToPosition  Int          @map("return_to_position") // position in the source frozen route
   status            ReworkStatus @default(REQUESTED)
@@ -493,6 +581,8 @@ model ScrapRecord {
   holdId      String?  @map("hold_id") @db.Uuid // set when the scrap resolves a HOLD
   quantity    Int
   reason      String
+  reasonId    String?  @map("reason_id") @db.Uuid
+  comment     String?
   location    String
   userId      String   @map("user_id") @db.Uuid
   eventId     BigInt   @unique @map("event_id")
@@ -741,6 +831,8 @@ model LoadEvent {
   type           String
   occurredAt     DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
   actorId        String   @map("actor_id") @db.Uuid
+  /// Role of the actor when the event happened (BR-37). Null on events recorded before.
+  actorRole      Role?    @map("actor_role")
   routeStepId    String?  @map("route_step_id") @db.Uuid
   payload        Json
   clientActionId String?  @map("client_action_id") @db.Uuid

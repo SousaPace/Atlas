@@ -7,7 +7,11 @@ import { publishProductRoute } from "@/application/product-routes";
 
 export function testDb(): PrismaClient {
   return new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
+    // Same session time zone as the app (see src/infrastructure/db/prisma.ts).
+    adapter: new PrismaPg({
+      connectionString: process.env.DATABASE_URL!,
+      options: "-c TimeZone=UTC",
+    }),
   });
 }
 
@@ -56,14 +60,16 @@ export async function seedBasics(db: PrismaClient): Promise<Fixture> {
     ],
   });
   await db.product.create({
-    data: { partNumber: "PN-1001", description: "Carcasa", unitPrice: "12.5" },
+    data: { partNumber: "PN-1001", description: "Carcasa", prices: initialPrice("12.5") },
   });
   await publishProductRoute({ db }, users.admin, {
     clientActionId: randomUUID(),
     partNumber: "PN-1001",
     processCodes: ["100", "200", "300", "900"],
   });
-  await db.product.create({ data: { partNumber: "PN-2002", description: "Tapa", unitPrice: "4" } });
+  await db.product.create({
+    data: { partNumber: "PN-2002", description: "Tapa", prices: initialPrice("4") },
+  });
   await publishProductRoute({ db }, users.admin, {
     clientActionId: randomUUID(),
     partNumber: "PN-2002",
@@ -73,3 +79,8 @@ export async function seedBasics(db: PrismaClient): Promise<Fixture> {
 }
 
 export const id = () => randomUUID();
+
+/** Initial price record, in force for all history (BR-36). */
+export const initialPrice = (unitPrice: string) => ({
+  create: { unitPrice, effectiveFrom: new Date(0), reason: "Precio inicial" },
+});

@@ -357,7 +357,10 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
     expect(item.unitPriceSnapshot?.toString()).toBe("12.5");
     expect(item.valueSnapshot?.toString()).toBe("3750");
     // price change later does NOT recalculate history
-    await db.product.update({ where: { partNumber: "PN-1001" }, data: { unitPrice: "99" } });
+    const pn = await db.product.findUniqueOrThrow({ where: { partNumber: "PN-1001" } });
+    await db.productPrice.create({
+      data: { productId: pn.id, unitPrice: "99", effectiveFrom: new Date() },
+    });
     expect(
       (
         await db.shipmentItem.findUniqueOrThrow({ where: { id: itemId } })

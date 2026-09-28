@@ -5,6 +5,7 @@ import { canPrintTicket, type LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
 import { assertCan } from "@/domain/permissions";
 import type { PrismaClient } from "@/generated/prisma/client";
+import { getPlantTimeZone } from "@/infrastructure/config/shift-schedule";
 import { getConfig } from "@/infrastructure/config/system-config";
 import type { TicketData } from "@/infrastructure/printing/ticket-layout";
 import { buildTicketZpl } from "@/infrastructure/printing/zpl";
@@ -44,7 +45,7 @@ export async function getTicketInfo(
       `Tu rol no imprime el ticket de ${load.code} (está en ${load.inventoryState === "PRODUCTION" ? "producción" : load.inventoryState}).`,
     );
   }
-  const { timeZone } = await getConfig(db, "shifts");
+  const timeZone = await getPlantTimeZone(db);
   return {
     loadCode: load.code,
     shopOrderNumber: load.shopOrder.number,

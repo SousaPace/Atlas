@@ -14,6 +14,7 @@ import {
   readLoadSnapshot,
 } from "@/infrastructure/db/load-repository";
 import { TX_OPTIONS, makeCtx, type Deps } from "./deps";
+import { resolveCatalogReason } from "./reasons";
 import { runLoadCommandInTx } from "./load-commands";
 
 const code = z.string().trim().min(1).max(60);
@@ -121,7 +122,10 @@ export const reworkRequestSchema = z.object({
   loadCode: code,
   expectedVersion: z.number().int().min(1),
   quantity: z.number().int().min(1).max(1_000_000),
-  reason: text(500),
+  /** BR-39: catalog reason (label filled from the catalog) + free comment. */
+  reason: text(500).default(""),
+  reasonId: z.uuid().nullish(),
+  comment: text(1000).nullish(),
   returnToPosition: z.number().int().min(1),
 });
 
@@ -158,6 +162,8 @@ export async function reworkUseCase(deps: Deps, actor: Actor, raw: unknown) {
                 type: "START_REWORK",
                 quantity: req.quantity,
                 reason: req.reason,
+                reasonId: req.reasonId,
+                comment: req.comment,
                 returnToPosition: req.returnToPosition,
               },
               clientActionId: req.clientActionId,
@@ -172,7 +178,13 @@ export async function reworkUseCase(deps: Deps, actor: Actor, raw: unknown) {
 
           const prefix = reworkChildPrefix(parent.code);
           const childCode = nextDerivedCode(prefix, await codesWithPrefix(tx, prefix));
-          const r = splitForRework(parent, { ...req, childCode }, actor, ctx);
+          const catalog = await resolveCatalogReason(tx, "REWORK", req);
+          const r = splitForRework(
+            parent,
+            { ...req, reason: catalog.reason ?? "", reasonId: catalog.reasonId, childCode },
+            actor,
+            ctx,
+          );
           const parentRow = await tx.load.findUniqueOrThrow({
             where: { id: parent.id },
             select: { shopOrderId: true, routeVersionId: true },
@@ -196,7 +208,7 @@ export async function reworkUseCase(deps: Deps, actor: Actor, raw: unknown) {
             action: "CREATE_REWORK_CHILD",
             clientActionId: req.clientActionId,
             now: ctx.now,
-            metadata: { parentCode: parent.code, quantity: req.quantity, reason: req.reason },
+            metadata: { parentCode: parent.code, quantity: req.quantity, reason: catalog.reason },
           });
           await insertLineage(tx, r.lineage, childEvents[0], ctx.now);
           return {

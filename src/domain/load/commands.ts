@@ -14,21 +14,48 @@ import {
 
 export type LoadCommand =
   | { type: "CONFIRM_CYCLE" }
-  | { type: "CHANGE_QUANTITY"; newQuantity: number; reason?: string | null }
+  | {
+      type: "CHANGE_QUANTITY";
+      newQuantity: number;
+      reason?: string | null;
+      /** Catalog reason (BR-39), resolved by the application; comment is free text. */
+      reasonId?: string | null;
+      comment?: string | null;
+    }
   | { type: "CANCEL_VALIDATION"; reason: string }
   | { type: "RESOLVE_INCREASE"; discrepancyId: string; approve: boolean; note: string }
   | { type: "SEAL_QUALITY" }
   | { type: "MOVE" }
-  | { type: "PLACE_HOLD"; reason: string; comment?: string | null }
+  | { type: "PLACE_HOLD"; reason: string; reasonId?: string | null; comment?: string | null }
   | { type: "RELEASE_HOLD"; holdId: string; comment: string }
   | { type: "APPROVE_RCV"; comment?: string | null }
-  | { type: "REJECT_RCV"; reason: string }
+  | { type: "REJECT_RCV"; reason: string; reasonId?: string | null; comment?: string | null }
   | { type: "ENTER_WAREHOUSE" }
   /** Print vs reprint is decided by the server from the load history (BR-27). */
   | { type: "RECORD_TICKET_PRINT"; copies: number; format: string; reason?: string | null }
-  | { type: "RECORD_SCRAP"; quantity: number; reason: string }
-  | { type: "RESOLVE_HOLD_TO_SCRAP"; holdId: string; quantity: number; reason: string }
-  | { type: "START_REWORK"; quantity: number; reason: string; returnToPosition: number }
+  | {
+      type: "RECORD_SCRAP";
+      quantity: number;
+      reason: string;
+      reasonId?: string | null;
+      comment?: string | null;
+    }
+  | {
+      type: "RESOLVE_HOLD_TO_SCRAP";
+      holdId: string;
+      quantity: number;
+      reason: string;
+      reasonId?: string | null;
+      comment?: string | null;
+    }
+  | {
+      type: "START_REWORK";
+      quantity: number;
+      reason: string;
+      returnToPosition: number;
+      reasonId?: string | null;
+      comment?: string | null;
+    }
   | {
       type: "CORRECT_PART_NUMBER";
       toProductId: string;
@@ -305,6 +332,7 @@ function scrapEvents(
   rawReason: string,
   holdId: string | null,
   ctx: Ctx,
+  catalog: { reasonId?: string | null; comment?: string | null } = {},
 ): LoadEvent[] {
   const reason = nonBlank(rawReason, "el motivo del scrap");
   assertPositiveQty(qty, s.quantity, "scrap");
@@ -319,6 +347,8 @@ function scrapEvents(
         from: s.quantity,
         to,
         reason,
+        reasonId: catalog.reasonId ?? null,
+        comment: optional(catalog.comment),
         stepId,
         location,
         holdId,
@@ -405,6 +435,8 @@ const handlers: Handlers = {
               to,
               delta: to - s.quantity,
               reason,
+              reasonId: cmd.reasonId ?? null,
+              comment: optional(cmd.comment),
               cause: "DECREASE_BY_CC",
             },
           },
@@ -593,6 +625,7 @@ const handlers: Handlers = {
             stepId,
             location,
             reason: nonBlank(cmd.reason, "el motivo del HOLD"),
+            reasonId: cmd.reasonId ?? null,
             comment: optional(cmd.comment),
           },
         },
@@ -660,7 +693,16 @@ const handlers: Handlers = {
       const reason = nonBlank(cmd.reason, "el motivo del rechazo");
       const { stepId, location } = locationOf(s);
       return [
-        { type: "RCV_REJECTED", payload: { rcvReviewId: ctx.newId(), reason, location } },
+        {
+          type: "RCV_REJECTED",
+          payload: {
+            rcvReviewId: ctx.newId(),
+            reason,
+            reasonId: cmd.reasonId ?? null,
+            comment: optional(cmd.comment),
+            location,
+          },
+        },
         {
           type: "HOLD_CREATED",
           payload: {
@@ -724,7 +766,7 @@ const handlers: Handlers = {
       if (s.quantity < 1)
         throw new DomainError("INVALID_STATE", `La carga ${s.code} no tiene piezas.`);
     },
-    run: (s, cmd, _actor, ctx) => scrapEvents(s, cmd.quantity, cmd.reason, null, ctx),
+    run: (s, cmd, _actor, ctx) => scrapEvents(s, cmd.quantity, cmd.reason, null, ctx, cmd),
   },
 
   RESOLVE_HOLD_TO_SCRAP: {
@@ -754,7 +796,7 @@ const handlers: Handlers = {
           type: "HOLD_RELEASED",
           payload: { holdId: cmd.holdId, comment: reason, resolution: "SCRAP" },
         },
-        ...scrapEvents(s, cmd.quantity, reason, cmd.holdId, ctx),
+        ...scrapEvents(s, cmd.quantity, reason, cmd.holdId, ctx, cmd),
       ];
     },
   },
@@ -779,6 +821,8 @@ const handlers: Handlers = {
             reworkId: ctx.newId(),
             quantity: s.quantity,
             reason,
+            reasonId: cmd.reasonId ?? null,
+            comment: optional(cmd.comment),
             returnToPosition: target.position,
             returnToProcessCode: target.processCode,
             administrative: actor.role === "ADMIN",

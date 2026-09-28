@@ -331,7 +331,8 @@ export async function advanceCampaign(deps: Deps, actor: Actor, raw: unknown) {
             INSERT INTO inventory_snapshot_line
               (id, campaign_id, load_id, load_code, part_number, quantity, load_version, process_code, inventory_state, unit_price, taken_at)
             SELECT gen_random_uuid(), ${c.id}::uuid, l.id, l.code, p.part_number, l.quantity, l.version,
-                   s.process_code_snapshot, l.inventory_state, p.unit_price, ${ctx.now}
+                   s.process_code_snapshot, l.inventory_state,
+                   coalesce(product_price_at(p.id, ${ctx.now}), 0), ${ctx.now}
               FROM load l
               JOIN product p ON p.id = l.product_id
               LEFT JOIN load_route_step s ON s.id = l.current_step_id
@@ -556,7 +557,7 @@ export async function myCaptures(db: PrismaClient, actor: Actor, campaignLocatio
 
 // ───────────────────────── Reconciliation ─────────────────────────
 
-async function buildReconciliation(db: PrismaClient | Tx, campaignId: string) {
+export async function buildReconciliation(db: PrismaClient | Tx, campaignId: string) {
   const campaign = await db.inventoryCampaign.findUniqueOrThrow({ where: { id: campaignId } });
   const locs = await db.inventoryCampaignLocation.findMany({
     where: { campaignId },

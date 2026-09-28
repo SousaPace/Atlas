@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SHIFT_SCHEDULE as S, currentShift, sessionExpiry, zonedTimeToUtc } from "./shifts";
+import {
+  DEFAULT_SHIFT_SCHEDULE as S,
+  currentShift,
+  isWorkingDay,
+  scheduleOn,
+  sessionExpiry,
+  shiftDefProblems,
+  shiftInstancesBetween,
+  shiftNames,
+  zonedTimeToUtc,
+} from "./shifts";
 
 // America/Mexico_City is UTC-6 all year (no DST since 2022).
 const mx = (y: number, m: number, d: number, hh: number, mm = 0) =>
@@ -50,5 +60,68 @@ describe("shift sessions (BR-01)", () => {
     expect(sessionExpiry(new Date(start.getTime() + 60_000), ny).getTime() - start.getTime()).toBe(
       7 * 3600_000,
     );
+  });
+});
+
+describe("schedule versions (BR-41)", () => {
+  const mx = (y: number, m: number, d: number, hh: number, mm = 0) =>
+    zonedTimeToUtc(y, m, d, hh, mm, S.timeZone);
+  // From Wednesday 2026-09-30 the plant runs two 12-hour shifts on weekdays.
+  const twelve = {
+    timeZone: S.timeZone,
+    shifts: [1, 2, 3, 4, 5].flatMap((weekday) => [
+      { weekday, name: "Día", start: "07:00", end: "19:00" },
+      { weekday, name: "Noche", start: "19:00", end: "07:00" },
+    ]),
+  };
+  const history = [
+    { effectiveFrom: "1970-01-01", schedule: S },
+    { effectiveFrom: "2026-09-30", schedule: twelve },
+  ];
+
+  it("each day keeps the schedule in force that day", () => {
+    const tue = shiftInstancesBetween(mx(2026, 9, 29, 0), mx(2026, 9, 30, 0), history);
+    expect(tue.map((s) => s.name)).toEqual(["Turno 3", "Turno 1", "Turno 2", "Turno 3"]);
+    const wed = shiftInstancesBetween(mx(2026, 9, 30, 0), mx(2026, 10, 1, 0), history);
+    // Tuesday's T3 (old schedule) still runs into Wednesday morning.
+    expect(wed.map((s) => s.name)).toEqual(["Turno 3", "Día", "Noche"]);
+    expect(scheduleOn(history, "2026-09-29")).toBe(S);
+    expect(isWorkingDay(history, "2026-10-03")).toBe(false); // Saturday: no shifts in the new one
+    expect(isWorkingDay(history, "2026-09-26")).toBe(true); // Saturday under the old one
+    expect(shiftNames(history)).toEqual(["Turno 1", "Turno 2", "Turno 3", "Día", "Noche"]);
+  });
+
+  it("sessions use the schedule in force now", () => {
+    expect(sessionExpiry(mx(2026, 9, 30, 9), history)).toEqual(mx(2026, 9, 30, 19));
+    expect(sessionExpiry(mx(2026, 9, 29, 9), history)).toEqual(mx(2026, 9, 29, 15, 30));
+  });
+});
+
+describe("shift definitions", () => {
+  it("the default schedule is valid", () => {
+    expect(shiftDefProblems(S.shifts)).toEqual([]);
+  });
+  it("detects overlaps (also across midnight and Sunday→Monday) and zero-length shifts", () => {
+    expect(
+      shiftDefProblems([
+        { weekday: 1, name: "A", start: "07:00", end: "16:00" },
+        { weekday: 1, name: "B", start: "15:30", end: "23:30" },
+      ]),
+    ).toEqual(["A (lunes) se traslapa con B (lunes)."]);
+    expect(
+      shiftDefProblems([
+        { weekday: 1, name: "Noche", start: "22:00", end: "07:00" },
+        { weekday: 2, name: "Día", start: "06:00", end: "14:00" },
+      ]),
+    ).toHaveLength(1);
+    expect(
+      shiftDefProblems([
+        { weekday: 7, name: "Dom", start: "22:00", end: "06:30" },
+        { weekday: 1, name: "Lun", start: "06:00", end: "14:00" },
+      ]),
+    ).toHaveLength(1);
+    expect(shiftDefProblems([{ weekday: 1, name: "X", start: "08:00", end: "08:00" }])).toEqual([
+      "X: inicio y fin no pueden ser iguales.",
+    ]);
   });
 });
