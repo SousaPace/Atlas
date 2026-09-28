@@ -6,11 +6,36 @@ import { assertCan } from "@/domain/permissions";
 import { withIdempotency } from "@/infrastructure/db/idempotency";
 import { TX_OPTIONS, type Deps } from "./deps";
 
-export const publishRouteSchema = z.object({
-  clientActionId: z.uuid(),
-  partNumber: z.string().trim().min(1),
-  processCodes: z.array(z.string().trim().min(1)).min(1).max(MAX_ROUTE_STEPS),
+const stepSchema = z.object({
+  processCode: z.string().trim().min(1),
+  /** Source routing sequence; informational, may repeat. */
+  routingSeq: z.number().int().min(0).max(1_000_000).nullish(),
+  /** Omitted → BR-05: the step with routing_seq 900 requires Quality. */
+  requiresQualitySeal: z.boolean().nullish(),
+  stepClass: z.enum(["OPERATIONAL", "SYSTEM", "REVIEW_REQUIRED"]).nullish(),
 });
+export type RouteStepInput = z.infer<typeof stepSchema>;
+
+/** Steps in execution ORDER (array order = step_order). `processCodes` is the short form. */
+export const publishRouteSchema = z
+  .object({
+    clientActionId: z.uuid(),
+    partNumber: z.string().trim().min(1),
+    steps: z.array(stepSchema).min(1).max(MAX_ROUTE_STEPS).optional(),
+    processCodes: z.array(z.string().trim().min(1)).min(1).max(MAX_ROUTE_STEPS).optional(),
+  })
+  .refine((r) => r.steps || r.processCodes, { message: "La ruta necesita al menos un paso." });
+
+/** BR-05 (revised): Quality is required at the step whose routing_seq is 900, unless set. */
+export const QUALITY_ROUTING_SEQ = 900;
+export function normalizeSteps(steps: RouteStepInput[]) {
+  return steps.map((st) => ({
+    processCode: st.processCode.toUpperCase(),
+    routingSeq: st.routingSeq ?? null,
+    requiresQualitySeal: st.requiresQualitySeal ?? st.routingSeq === QUALITY_ROUTING_SEQ,
+    stepClass: st.stepClass ?? ("OPERATIONAL" as const),
+  }));
+}
 
 /**
  * Publishes a NEW immutable route version for a product and makes it current.
@@ -22,6 +47,10 @@ export async function publishProductRoute(deps: Deps, actor: Actor, raw: unknown
   if (!parsed.success)
     throw new DomainError("INVALID_INPUT", "Ruta inválida.", { issues: parsed.error.issues });
   const req = parsed.data;
+  const steps = normalizeSteps(
+    req.steps ?? req.processCodes!.map((processCode) => ({ processCode })),
+  );
+  const codes = [...new Set(steps.map((st) => st.processCode))];
 
   const { result } = await deps.db.$transaction(
     (tx) =>
@@ -41,10 +70,10 @@ export async function publishProductRoute(deps: Deps, actor: Actor, raw: unknown
           await tx.$queryRaw`SELECT id FROM product WHERE id = ${product.id}::uuid FOR UPDATE`;
 
           const processes = await tx.process.findMany({
-            where: { code: { in: req.processCodes } },
+            where: { code: { in: codes } },
           });
           const byCode = new Map(processes.map((p) => [p.code, p]));
-          const missing = req.processCodes.filter((c) => !byCode.get(c)?.active);
+          const missing = codes.filter((c) => !byCode.get(c)?.active);
           if (missing.length) {
             throw new DomainError(
               "INVALID_INPUT",
@@ -70,9 +99,13 @@ export async function publishProductRoute(deps: Deps, actor: Actor, raw: unknown
               isCurrent: true,
               createdById: actor.userId,
               steps: {
-                create: req.processCodes.map((code, i) => ({
-                  sequence: (i + 1) * 10,
-                  processId: byCode.get(code)!.id,
+                // sequence = step ORDER (identity inside the version); routing_seq may repeat.
+                create: steps.map((st, i) => ({
+                  sequence: i + 1,
+                  processId: byCode.get(st.processCode)!.id,
+                  routingSeq: st.routingSeq,
+                  requiresQualitySeal: st.requiresQualitySeal,
+                  stepClass: st.stepClass,
                 })),
               },
             },
@@ -86,10 +119,15 @@ export async function publishProductRoute(deps: Deps, actor: Actor, raw: unknown
               before: previous
                 ? {
                     version: previous.version,
-                    processCodes: previous.steps.map((s) => s.process.code),
+                    steps: previous.steps.map((s) => ({
+                      processCode: s.process.code,
+                      routingSeq: s.routingSeq,
+                      requiresQualitySeal: s.requiresQualitySeal,
+                      stepClass: s.stepClass,
+                    })),
                   }
                 : undefined,
-              after: { version, processCodes: req.processCodes },
+              after: { version, steps },
               metadata: { partNumber: product.partNumber },
               clientActionId: req.clientActionId,
             },

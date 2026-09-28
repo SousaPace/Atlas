@@ -56,8 +56,8 @@ async function filterOptions(schedule: ScheduleSource): Promise<FilterOptions> {
     }),
   ]);
   return {
-    products: products.map((p) => ({ pn: p.partNumber, description: p.description })),
-    processes,
+    products: products.map((p) => ({ pn: p.partNumber, description: p.description ?? "" })),
+    processes: processes.map((p) => ({ code: p.code, name: p.name ?? "" })),
     shifts: shiftNames(schedule),
     locations,
     users: users.map((u) => ({ username: u.username, name: u.displayName })),

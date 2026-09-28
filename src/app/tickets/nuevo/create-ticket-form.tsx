@@ -128,7 +128,8 @@ export function CreateTicketForm({ products }: { products: Product[] }) {
         </datalist>
         {product ? (
           <span className="text-sm font-normal text-ink-2">
-            {product.description} · Ruta vigente: {product.route.join(" → ")} → Almacén
+            {product.description ? `${product.description} · ` : ""}Ruta vigente:{" "}
+            {product.route.join(" → ")} → Pre-almacén → Almacén
           </span>
         ) : (
           partChecked &&

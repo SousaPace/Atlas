@@ -332,7 +332,7 @@ export async function advanceCampaign(deps: Deps, actor: Actor, raw: unknown) {
               (id, campaign_id, load_id, load_code, part_number, quantity, load_version, process_code, inventory_state, unit_price, taken_at)
             SELECT gen_random_uuid(), ${c.id}::uuid, l.id, l.code, p.part_number, l.quantity, l.version,
                    s.process_code_snapshot, l.inventory_state,
-                   coalesce(product_price_at(p.id, ${ctx.now}), 0), ${ctx.now}
+                   product_price_at(p.id, ${ctx.now}), ${ctx.now}
               FROM load l
               JOIN product p ON p.id = l.product_id
               LEFT JOIN load_route_step s ON s.id = l.current_step_id
@@ -613,7 +613,7 @@ export async function buildReconciliation(db: PrismaClient | Tx, campaignId: str
       loadVersion: s.loadVersion,
       processCode: s.processCode,
       inventoryState: s.inventoryState,
-      unitPrice: Number(s.unitPrice),
+      unitPrice: s.unitPrice === null ? null : Number(s.unitPrice),
     })),
     counts: rcounts,
     resolutions: resolutions.map((r) => ({

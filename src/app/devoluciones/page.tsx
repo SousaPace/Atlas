@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "Devoluciones" };
 const REASON = { RMA: "RMA", PHYSICAL_EXCHANGE: "Cambio físico", OTHER: "Otro" } as const;
 const RES = {
   PENDING: "PENDIENTE",
-  RESTOCK: "A inventario (vía RCV)",
+  RESTOCK: "A inventario (vía pre-almacén)",
   SCRAP: "Scrap",
   REWORK: "Retrabajo",
 } as const;

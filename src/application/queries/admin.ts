@@ -79,13 +79,21 @@ export type LoadRow = Row;
 // ───────────────────────── Dashboard ─────────────────────────
 
 export type Dashboard = {
-  stages: { stage: string; label: string; loads: number; pieces: number; value: number }[];
+  /** value only covers priced pieces; unpricedPieces are NOT counted as $0 (D9). */
+  stages: {
+    stage: string;
+    label: string;
+    loads: number;
+    pieces: number;
+    value: number;
+    unpricedPieces: number;
+  }[];
   activeInProduction: number;
   onHold: LoadRow[];
   blocked: LoadRow[];
   rework: LoadRow[];
   nearWarehouse: LoadRow[];
-  losses: { todayPieces: number; weekPieces: number; weekValue: number };
+  losses: { todayPieces: number; weekPieces: number; weekValue: number; weekUnpriced: number };
   recent: ActivityItem[];
 };
 
@@ -118,10 +126,12 @@ export async function getDashboard(
   timeZone = "America/Mexico_City",
 ): Promise<Dashboard> {
   const stageRows = await db.$queryRaw<
-    { stage: string; loads: bigint; pieces: bigint; value: string }[]
+    { stage: string; loads: bigint; pieces: bigint; value: string; unpriced: bigint }[]
   >`
     SELECT l.inventory_state::text AS stage, count(*) AS loads, coalesce(sum(l.quantity), 0) AS pieces,
-           coalesce(sum(l.quantity * coalesce(product_price_at(p.id, ${now}), 0)), 0)::text AS value
+           coalesce(sum(l.quantity * product_price_at(p.id, ${now})), 0)::text AS value,
+           -- D9: pieces whose PN has no price are NOT valued at 0; they are reported apart.
+           coalesce(sum(l.quantity) FILTER (WHERE product_price_at(p.id, ${now}) IS NULL), 0) AS unpriced
       FROM load l JOIN product p ON p.id = l.product_id
      WHERE l.workflow_state NOT IN ('DEPLETED', 'CLOSED') AND l.inventory_state <> 'OUT'
      GROUP BY l.inventory_state`;
@@ -133,6 +143,7 @@ export async function getDashboard(
       loads: Number(r?.loads ?? 0),
       pieces: Number(r?.pieces ?? 0),
       value: Number(r?.value ?? 0),
+      unpricedPieces: Number(r?.unpriced ?? 0),
     };
   });
 
@@ -162,10 +173,13 @@ export async function getDashboard(
 
   const today = startOfPlantDay(now, timeZone);
   const weekAgo = new Date(now.getTime() - 7 * 24 * 3600_000);
-  const [lossRow] = await db.$queryRaw<{ today: bigint; week: bigint; week_value: string }[]>`
+  const [lossRow] = await db.$queryRaw<
+    { today: bigint; week: bigint; week_value: string; week_unpriced: bigint }[]
+  >`
     SELECT coalesce(sum(CASE WHEN e.occurred_at >= ${today} THEN -(e.payload->>'delta')::int END), 0) AS today,
            coalesce(sum(-(e.payload->>'delta')::int), 0) AS week,
-           coalesce(sum(-(e.payload->>'delta')::int * coalesce(product_price_at(p.id, e.occurred_at), 0)), 0)::text AS week_value
+           coalesce(sum(-(e.payload->>'delta')::int * product_price_at(p.id, e.occurred_at)), 0)::text AS week_value,
+           coalesce(sum(-(e.payload->>'delta')::int) FILTER (WHERE product_price_at(p.id, e.occurred_at) IS NULL), 0) AS week_unpriced
       FROM load_event e JOIN load l ON l.id = e.load_id JOIN product p ON p.id = l.product_id
      WHERE e.type = 'QUANTITY_ADJUSTED' AND e.payload->>'cause' = 'DECREASE_BY_CC' AND e.occurred_at >= ${weekAgo}`;
 
@@ -180,6 +194,7 @@ export async function getDashboard(
       todayPieces: Number(lossRow.today),
       weekPieces: Number(lossRow.week),
       weekValue: Number(lossRow.week_value),
+      weekUnpriced: Number(lossRow.week_unpriced),
     },
     recent: await getRecentActivity(db, 25),
   };

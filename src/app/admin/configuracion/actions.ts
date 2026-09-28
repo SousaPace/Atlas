@@ -93,17 +93,46 @@ async function schedulePriceFromDate(deps: Deps, actor: Actor, raw: unknown) {
   return schedulePrice(deps, actor, { ...rest, effectiveFrom });
 }
 
-/** Route editor sends "100, 150, 200" (in order). */
+/**
+ * Route editor: one step per line, in execution order (line order = step order):
+ *   CODE [routing_seq] [Q | NOQ] [OP | SYS | REV]
+ * Without Q/NOQ the rule applies: the step with routing_seq 900 requires Quality (BR-05).
+ * A single comma-separated line of codes is still accepted (short form).
+ */
 async function publishRouteFromText(deps: Deps, actor: Actor, raw: unknown) {
   const r = (raw ?? {}) as Record<string, unknown>;
-  const codes =
-    typeof r.processCodes === "string"
-      ? r.processCodes
-          .split(/[\s,>→]+/)
-          .map((c) => c.trim().toUpperCase())
-          .filter(Boolean)
-      : r.processCodes;
-  return publishProductRoute(deps, actor, { ...r, processCodes: codes });
+  const text = typeof r.routeText === "string" ? r.routeText : "";
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const rows = lines.length === 1 && lines[0].includes(",") ? lines[0].split(",") : lines;
+  const CLASS: Record<string, "OPERATIONAL" | "SYSTEM" | "REVIEW_REQUIRED"> = {
+    OP: "OPERATIONAL",
+    SYS: "SYSTEM",
+    REV: "REVIEW_REQUIRED",
+  };
+  const steps = rows.map((row, i) => {
+    const [code, ...rest] = row.trim().split(/\s+/);
+    const step: Record<string, unknown> = { processCode: code };
+    for (const t of rest.map((x) => x.toUpperCase())) {
+      if (/^\d+$/.test(t)) step.routingSeq = Number(t);
+      else if (t === "Q") step.requiresQualitySeal = true;
+      else if (t === "NOQ") step.requiresQualitySeal = false;
+      else if (CLASS[t]) step.stepClass = CLASS[t];
+      else
+        throw new DomainError(
+          "INVALID_INPUT",
+          `Paso ${i + 1}: "${t}" no se reconoce (usa routing_seq, Q/NOQ, OP/SYS/REV).`,
+        );
+    }
+    return step;
+  });
+  return publishProductRoute(deps, actor, {
+    clientActionId: r.clientActionId,
+    partNumber: r.partNumber,
+    steps,
+  });
 }
 
 /** Printing form sends flat fields. */

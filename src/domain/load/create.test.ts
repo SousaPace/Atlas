@@ -35,6 +35,24 @@ describe("createLoad", () => {
     expect(frozenSteps.map((s) => s.processName)).toEqual(["Inyección", "Granallado"]);
   });
 
+  it.each(["SYSTEM", "REVIEW_REQUIRED"] as const)(
+    "BR-48: no load on a route with %s steps (behavior not defined yet; nothing assumed)",
+    (stepClass) => {
+      const route = [
+        step(1, "42CM000", ""),
+        { ...step(2, "42OT999", "System Generated Inventory"), stepClass },
+      ];
+      let err: unknown = null;
+      try {
+        createLoad({ ...base, route: { versionId: "rv", steps: route } }, CC, testCtx());
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(DomainError);
+      expect((err as DomainError).message).toMatch(new RegExp(`42OT999 ${stepClass}.*BR-48`));
+    },
+  );
+
   it("orders by sequence regardless of input order", () => {
     const route = [step(30, "300", "C"), step(10, "100", "A"), step(20, "200", "B")];
     const { frozenSteps } = createLoad(

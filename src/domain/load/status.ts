@@ -30,7 +30,6 @@ export type Requirement =
   | { kind: "CYCLE_SEAL"; step: string }
   | { kind: "QUALITY_SEAL"; step: string }
   | { kind: "MOVE"; to: string }
-  | { kind: "RCV" }
   | { kind: "WAREHOUSE_ENTRY" }
   | { kind: "NONE" };
 
@@ -48,7 +47,6 @@ export function nextRequirement(s: LoadSnapshot): Requirement {
     const next = s.steps.find((x) => x.position > st.position && x.status === "PENDING");
     return { kind: "MOVE", to: next ? stepLabel(next) : "Pre-almacén" };
   }
-  if (s.inventoryState === "PRE_WAREHOUSE")
-    return s.rcvApproved ? { kind: "WAREHOUSE_ENTRY" } : { kind: "RCV" };
+  if (s.inventoryState === "PRE_WAREHOUSE") return { kind: "WAREHOUSE_ENTRY" }; // BR-44: no digital RCV before the warehouse
   return { kind: "NONE" };
 }

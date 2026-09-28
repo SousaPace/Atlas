@@ -9,7 +9,6 @@ import {
   CC,
   FORK,
   QA,
-  RCV,
   ROUTE_WITH_900,
   WH,
   actor,
@@ -43,7 +42,6 @@ function toWarehouse(s: LoadSnapshot): LoadSnapshot {
   s = run(s, { type: "CONFIRM_CYCLE" }, CC);
   s = run(s, { type: "SEAL_QUALITY" }, QA);
   s = run(s, { type: "MOVE" }, FORK);
-  s = run(s, { type: "APPROVE_RCV" }, RCV);
   return run(s, { type: "ENTER_WAREHOUSE" }, WH);
 }
 
@@ -143,28 +141,27 @@ describe("BR-25: link only between production loads in the same, clean situation
   });
 });
 
-describe("BR-26: returns go back to inventory only through RCV", () => {
-  it("RESTOCK → pre-warehouse → RCV → warehouse; never available before RCV", () => {
+describe("BR-26: returns go back to inventory through pre-warehouse (RCV on paper, BR-44)", () => {
+  it("RESTOCK → pre-warehouse → warehouse; not in inventory while the disposition is pending", () => {
     let r = run(
       returnLoad(),
       { type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: "OK" },
       QA,
     );
     expect(r.inventoryState).toBe("PRE_WAREHOUSE");
-    expect(nextRequirement(r)).toEqual({ kind: "RCV" });
-    fails(() => cmd(r, { type: "ENTER_WAREHOUSE" }, WH), "RCV_MISSING");
-    r = run(r, { type: "APPROVE_RCV" }, RCV);
+    expect(nextRequirement(r)).toEqual({ kind: "WAREHOUSE_ENTRY" });
+    fails(() => cmd(returnLoad(), { type: "ENTER_WAREHOUSE" }, WH), "LOAD_ON_HOLD");
     r = run(r, { type: "ENTER_WAREHOUSE" }, WH);
     expect(r.inventoryState).toBe("WAREHOUSE");
   });
 
-  it("RCV rejection of a return places a HOLD; it does not enter inventory", () => {
+  it("a HOLD placed by Quality in pre-warehouse keeps a return out of inventory", () => {
     let r = run(
       returnLoad(),
       { type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: "OK" },
       QA,
     );
-    r = run(r, { type: "REJECT_RCV", reason: "Piezas golpeadas" }, RCV);
+    r = run(r, { type: "PLACE_HOLD", reason: "Piezas golpeadas" }, QA);
     expect(r).toMatchObject({ qualityState: "HOLD", inventoryState: "PRE_WAREHOUSE" });
     fails(() => cmd(r, { type: "ENTER_WAREHOUSE" }, WH), "LOAD_ON_HOLD");
   });

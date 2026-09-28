@@ -38,7 +38,6 @@ function toWarehouse(s: LoadSnapshot): LoadSnapshot {
   s = run(s, { type: "CONFIRM_CYCLE" }, CC);
   s = run(s, { type: "SEAL_QUALITY" }, QA);
   s = run(s, { type: "MOVE" }, FORK);
-  s = run(s, { type: "APPROVE_RCV" }, RCV);
   return run(s, { type: "ENTER_WAREHOUSE" }, WH);
 }
 
@@ -154,7 +153,7 @@ describe("full rework (BR-04, BR-20)", () => {
     );
   });
 
-  it("from the warehouse: back to production, RCV must approve again, completes with the route", () => {
+  it("from the warehouse: back to production, completes with the route, then pre-warehouse", () => {
     let s = toWarehouse(newLoad());
     s = run(
       s,
@@ -163,7 +162,6 @@ describe("full rework (BR-04, BR-20)", () => {
     );
     expect(s).toMatchObject({
       inventoryState: "PRODUCTION",
-      rcvApproved: false,
       qualityState: "REWORK",
     });
     s = run(s, { type: "CONFIRM_CYCLE" }, CC);
@@ -175,8 +173,8 @@ describe("full rework (BR-04, BR-20)", () => {
     ]);
     s = run(d.state, { type: "MOVE" }, FORK);
     expect(s.qualityState).toBe("OK");
-    expect(nextRequirement(s)).toEqual({ kind: "RCV" });
-    fails(() => cmd(s, { type: "ENTER_WAREHOUSE" }, WH), "RCV_MISSING");
+    expect(s.inventoryState).toBe("PRE_WAREHOUSE");
+    expect(nextRequirement(s)).toEqual({ kind: "WAREHOUSE_ENTRY" });
   });
 
   it("a load already in rework cannot start another", () => {
@@ -430,7 +428,7 @@ describe("customer returns (BR-14, BR-26)", () => {
     fails(() => receiveReturn(orig, input, WH, testCtx()), "FORBIDDEN");
   });
 
-  it("RESTOCK releases the return hold and goes through RCV to the warehouse", () => {
+  it("RESTOCK releases the return hold and goes through pre-warehouse to the warehouse", () => {
     let ret = receiveReturn(shippedOriginal(), input, QA, testCtx()).created.state;
     fails(
       () => cmd(ret, { type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: "ok" }, ADMIN),
@@ -438,8 +436,7 @@ describe("customer returns (BR-14, BR-26)", () => {
     );
     ret = run(ret, { type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: "Material OK" }, QA);
     expect(ret).toMatchObject({ qualityState: "OK", pendingReturn: null });
-    expect(nextRequirement(ret)).toEqual({ kind: "RCV" });
-    ret = run(ret, { type: "APPROVE_RCV" }, RCV);
+    expect(nextRequirement(ret)).toEqual({ kind: "WAREHOUSE_ENTRY" });
     ret = run(ret, { type: "ENTER_WAREHOUSE" }, WH);
     expect(ret.inventoryState).toBe("WAREHOUSE");
   });

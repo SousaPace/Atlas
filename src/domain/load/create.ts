@@ -1,19 +1,25 @@
 import { DomainError } from "../errors";
 import type { LoadEvent } from "../events";
 import { formatLoadCode } from "../ids";
+import { stepLabel } from "./snapshot";
 import { assertCan } from "../permissions";
-import type { Actor, Ctx, LoadSnapshot, StepSnapshot } from "./snapshot";
+import type { Actor, Ctx, LoadSnapshot, StepClass, StepSnapshot } from "./snapshot";
 
-export const MAX_ROUTE_STEPS = 20;
+/** Technical guard only (not a plant rule): real routes already have 23 steps. */
+export const MAX_ROUTE_STEPS = 50;
 
 export type RouteTemplateStep = {
   sequence: number;
   processId: string;
   processCode: string;
+  /** "" when the operation has no description in the source. */
   processName: string;
+  /** From the ROUTE STEP (BR-05 revised), never from the operation. */
   requiresQualitySeal: boolean;
   targetMinutes: number | null;
   processActive: boolean;
+  routingSeq: number | null;
+  stepClass: StepClass;
 };
 
 export type CreateLoadInput = {
@@ -48,11 +54,23 @@ export function freezeRoute(steps: RouteTemplateStep[], ctx: Ctx): FrozenStep[] 
   if (steps.length > MAX_ROUTE_STEPS) {
     throw new DomainError("INVALID_STATE", `La ruta excede ${MAX_ROUTE_STEPS} procesos.`);
   }
+  // BR-48 (pending): what a SYSTEM or REVIEW_REQUIRED step does on the floor is NOT defined.
+  // Instead of assuming CC / Quality / forklift / skipping, no load can be created on such a
+  // route until its steps are classified in a new route version (explicit, versioned action).
+  const unclassified = steps.filter((s) => s.stepClass !== "OPERATIONAL");
+  if (unclassified.length) {
+    throw new DomainError(
+      "INVALID_STATE",
+      `La ruta vigente tiene ${unclassified.length} paso(s) sin comportamiento definido ` +
+        `(${[...new Set(unclassified.map((s) => `${s.processCode} ${s.stepClass}`))].join(", ")}). ` +
+        "No se pueden crear cargas hasta clasificarlos (BR-48).",
+    );
+  }
   const inactive = steps.find((s) => !s.processActive);
   if (inactive) {
     throw new DomainError(
       "INVALID_STATE",
-      `La ruta usa el proceso inactivo ${inactive.processCode} ${inactive.processName}.`,
+      `La ruta usa el proceso inactivo ${stepLabel(inactive)}.`,
     );
   }
   const ordered = [...steps].sort((a, b) => a.sequence - b.sequence);
@@ -64,6 +82,8 @@ export function freezeRoute(steps: RouteTemplateStep[], ctx: Ctx): FrozenStep[] 
     processName: s.processName,
     requiresQualitySeal: s.requiresQualitySeal,
     targetMinutes: s.targetMinutes,
+    routingSeq: s.routingSeq,
+    stepClass: s.stepClass,
     kind: "NORMAL",
     status: i === 0 ? "IN_PROCESS" : "PENDING",
     arrivedAt: i === 0 ? ctx.now : null,
@@ -107,7 +127,6 @@ export function createLoad(input: CreateLoadInput, actor: Actor, ctx: Ctx): Crea
     steps: frozenSteps,
     openHolds: [],
     pendingDiscrepancy: null,
-    rcvApproved: false,
     activeRework: null,
     pendingReturn: null,
     printCount: 0,
@@ -129,6 +148,7 @@ export function createLoad(input: CreateLoadInput, actor: Actor, ctx: Ctx): Crea
           processCode: s.processCode,
           processName: s.processName,
           requiresQualitySeal: s.requiresQualitySeal,
+          routingSeq: s.routingSeq ?? null,
         })),
       },
     },

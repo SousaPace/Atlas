@@ -39,6 +39,15 @@ const db = new PrismaClient({
 });
 const PASSWORD = process.env.SEED_PASSWORD ?? "planta123";
 
+/** Never write simulated data into a database that holds the REAL catalog (B6). */
+async function assertNotRealDatabase() {
+  const mode = await db.systemConfig.findUnique({ where: { key: "dataMode" } });
+  if (mode?.value === "REAL") {
+    console.error("Seed refused: this database is marked DATA_MODE=REAL (real catalog imported).");
+    process.exit(1);
+  }
+}
+
 // Fake clock: starts 6 days ago and advances with every operation.
 let clock = Date.now() - 6 * 24 * 3600_000;
 const tick = (minutes: number) => (clock += minutes * 60_000);
@@ -52,6 +61,7 @@ async function user(username: string, displayName: string, role: Role): Promise<
 }
 
 async function main() {
+  await assertNotRealDatabase();
   if ((await db.user.count()) > 0) {
     console.error(
       "The database already has data. Use `pnpm db:reset` to recreate it from scratch.",
@@ -65,7 +75,7 @@ async function main() {
   const qa = await user("calidad1", "Laura Méndez", "QUALITY");
   const fork = await user("monta1", "Jorge Salas", "FORKLIFT");
   const wh = await user("almacen1", "Rosa Treviño", "WAREHOUSE");
-  const rcv = await user("rcv1", "Miguel Ortiz", "RCV");
+  // BR-44: no RCV user — RCV is done on paper by Quality, outside ATLAS.
 
   // BR-41: the agreed schedule (BR-01) as the first version, in force for all history.
   await db.shiftScheduleVersion.create({
@@ -78,7 +88,12 @@ async function main() {
     },
   });
   await db.systemConfig.createMany({
-    data: [{ key: "printing", value: DEFAULT_PRINTING, updatedById: admin.userId }],
+    data: [
+      { key: "printing", value: DEFAULT_PRINTING, updatedById: admin.userId },
+      // B6: the database itself says it holds SIMULATED data; the real catalog importer
+      // refuses to write into it.
+      { key: "dataMode", value: "MOCK", updatedById: admin.userId },
+    ],
   });
 
   await db.process.createMany({
@@ -91,7 +106,7 @@ async function main() {
       { code: "500", name: "Tratamiento térmico", targetMinutes: 240 },
       { code: "600", name: "Impregnado", targetMinutes: 60 },
       { code: "700", name: "Prueba de fuga", targetMinutes: 40 },
-      { code: "900", name: "Inspección final", targetMinutes: 30, requiresQualitySeal: true },
+      { code: "900", name: "Inspección final", targetMinutes: 30 },
     ],
   });
 
@@ -127,10 +142,11 @@ async function main() {
         },
       },
     });
+    // MOCK codes double as routing_seq; Quality comes from the step rule (routing_seq 900).
     await publishProductRoute(deps, admin, {
       clientActionId: randomUUID(),
       partNumber,
-      processCodes: route,
+      steps: route.map((code) => ({ processCode: code, routingSeq: Number(code) })),
     });
   }
 
@@ -195,21 +211,19 @@ async function main() {
 
   const done = await create("AL-4471-A", "SO-240101", 180); // warehouse
   await advance(done, 6);
-  await run(rcv, done, { type: "APPROVE_RCV" });
   await run(wh, done, { type: "ENTER_WAREHOUSE" });
 
   const noQuality = await create("AL-7710-D", "SO-240102", 400); // warehouse without 900
   await advance(noQuality, 3);
-  await run(rcv, noQuality, { type: "APPROVE_RCV" });
   await run(wh, noQuality, { type: "ENTER_WAREHOUSE" });
 
-  const awaitingRcv = await create("AL-5520-B", "SO-240103", 240); // pre-warehouse, RCV pending
-  await advance(awaitingRcv, 4);
+  const awaitingWh = await create("AL-5520-B", "SO-240103", 240); // pre-warehouse, awaiting entry
+  await advance(awaitingWh, 4);
 
-  const rejected = await create("AL-5520-B", "SO-240103", 210); // RCV rejected → HOLD
-  await advance(rejected, 4);
-  await run(rcv, rejected, {
-    type: "REJECT_RCV",
+  const heldPre = await create("AL-5520-B", "SO-240103", 210); // pre-warehouse, HOLD by Quality
+  await advance(heldPre, 4);
+  await run(qa, heldPre, {
+    type: "PLACE_HOLD",
     reason: "Etiqueta dañada / piezas sin identificar",
   });
 
@@ -319,8 +333,8 @@ async function main() {
     data: { name: "Inventario Septiembre 2026", createdById: admin.userId, notes: "Demo (MOCK)" },
   });
   const plan: [string, Actor, Actor, Actor][] = [
-    ["DC01", fork, qa, rcv],
-    ["AD20", wh, qa, rcv],
+    ["DC01", fork, qa, admin],
+    ["AD20", wh, qa, admin],
   ];
   for (const [code, counter, auditor, validator] of plan) {
     const loc = await db.inventoryLocation.findUniqueOrThrow({ where: { code } });
@@ -352,8 +366,6 @@ async function main() {
     ["HOLD", "IDENTIFICACION", "Piezas sin identificar"],
     ["REWORK", "REBABA", "Rebaba"],
     ["REWORK", "GOLPE", "Golpe o rayón"],
-    ["RCV_REJECT", "ETIQUETA", "Etiqueta dañada o ilegible"],
-    ["RCV_REJECT", "CANTIDAD", "Cantidad no coincide"],
     ["LOSS", "GOLPEADAS", "Piezas golpeadas"],
     ["LOSS", "FALTANTE", "Faltante en conteo"],
     ["SCRAP", "POROSIDAD", "Porosidad"],
@@ -361,7 +373,7 @@ async function main() {
   ];
   await db.reason.createMany({
     data: catalog.map(([category, code, label], i) => ({
-      category: category as "HOLD" | "REWORK" | "RCV_REJECT" | "LOSS" | "SCRAP",
+      category: category as "HOLD" | "REWORK" | "LOSS" | "SCRAP",
       code,
       label,
       sortOrder: i,
@@ -380,7 +392,7 @@ async function main() {
   });
   console.table(summary);
   console.log(
-    `Seed OK (MOCK). Users: admin, cc1, cc2, calidad1, monta1, almacen1, rcv1 · password: ${PASSWORD}`,
+    `Seed OK (MOCK). Users: admin, cc1, cc2, calidad1, monta1, almacen1 · password: ${PASSWORD}`,
   );
 }
 

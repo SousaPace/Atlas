@@ -55,10 +55,10 @@ async function expectDomainError(p: Promise<unknown>, code: string) {
 }
 
 describe("main flow end-to-end", () => {
-  it("create → CC/move ×3 → 900 CC+Quality → pre-warehouse → RCV → warehouse", async () => {
+  it("create → CC/move ×3 → routing_seq 900 CC+Quality → pre-warehouse → warehouse", async () => {
     const { code } = await create();
     expect(code).toBe("LOAD-000001");
-    const { cc, qa, fork, rcv, wh } = fx.users;
+    const { cc, qa, fork, wh } = fx.users;
 
     for (let i = 0; i < 3; i++) {
       await exec(cc, code, { type: "CONFIRM_CYCLE" });
@@ -68,9 +68,7 @@ describe("main flow end-to-end", () => {
     await expectDomainError(exec(fork, code, { type: "MOVE" }), "SEAL_MISSING");
     await exec(qa, code, { type: "SEAL_QUALITY" });
     await exec(fork, code, { type: "MOVE" });
-    await expectDomainError(exec(wh, code, { type: "ENTER_WAREHOUSE" }), "RCV_MISSING");
-    await exec(rcv, code, { type: "APPROVE_RCV" });
-    await exec(wh, code, { type: "ENTER_WAREHOUSE" });
+    await exec(wh, code, { type: "ENTER_WAREHOUSE" }); // BR-44: no digital RCV
 
     const load = await db.load.findUniqueOrThrow({
       where: { code },
@@ -101,12 +99,15 @@ describe("main flow end-to-end", () => {
       "QUALITY_SEALED",
       "PROCESS_COMPLETED",
       "PRE_WAREHOUSE_ENTERED",
-      "RCV_APPROVED",
       "WAREHOUSE_ENTERED",
     ]);
-    // version increments exactly once per successful command (1 create + 11 commands)
-    expect(load.version).toBe(12);
-    expect(await db.auditLog.count({ where: { entityId: load.id } })).toBe(12);
+    // version increments exactly once per successful command (1 create + 10 commands)
+    expect(load.version).toBe(11);
+    expect(await db.auditLog.count({ where: { entityId: load.id } })).toBe(11);
+    // The role at the moment of each action is kept (BR-37).
+    expect(new Set(events.map((e) => e.actorRole))).toEqual(
+      new Set(["CYCLE_COUNTER", "FORKLIFT", "QUALITY", "WAREHOUSE"]),
+    );
   });
 
   it("quantity decrease is recorded with before/after/delta and step", async () => {
@@ -381,7 +382,7 @@ describe("business rules decided 2026-09-25", () => {
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
   });
 
-  it("BR-12: RCV rejection persists the review and a HOLD; warehouse is blocked", async () => {
+  it("BR-44: the legacy RCV role cannot act; a Quality HOLD in pre-warehouse blocks entry", async () => {
     const { code } = await create();
     const { cc, qa, fork, rcv, wh } = fx.users;
     for (let i = 0; i < 3; i++) {
@@ -391,21 +392,19 @@ describe("business rules decided 2026-09-25", () => {
     await exec(cc, code, { type: "CONFIRM_CYCLE" });
     await exec(qa, code, { type: "SEAL_QUALITY" });
     await exec(fork, code, { type: "MOVE" });
-    await exec(rcv, code, { type: "REJECT_RCV", reason: "Etiqueta ilegible" });
-
-    expect(await db.rcvReview.findFirstOrThrow()).toMatchObject({
-      decision: "REJECTED",
-      reason: "Etiqueta ilegible",
-      userId: rcv.userId,
-    });
-    expect(await db.hold.findFirstOrThrow()).toMatchObject({
-      reason: "Rechazo RCV: Etiqueta ilegible",
-      locationSnapshot: "Pre-almacén",
-      releasedAt: null,
-    });
-    const load = await db.load.findUniqueOrThrow({ where: { code } });
-    expect(load).toMatchObject({ qualityState: "HOLD", inventoryState: "PRE_WAREHOUSE" });
+    await expectDomainError(exec(rcv, code, { type: "ENTER_WAREHOUSE" }), "FORBIDDEN");
+    await expectDomainError(
+      executeLoadCommand({ db }, rcv, {
+        clientActionId: id(),
+        loadCode: code,
+        expectedVersion: (await db.load.findUniqueOrThrow({ where: { code } })).version,
+        command: { type: "APPROVE_RCV" } as unknown as LoadCommand, // removed command
+      }),
+      "INVALID_INPUT",
+    );
+    await exec(qa, code, { type: "PLACE_HOLD", reason: "Etiqueta ilegible" });
     await expectDomainError(exec(wh, code, { type: "ENTER_WAREHOUSE" }), "LOAD_ON_HOLD");
+    expect(await db.rcvReview.count()).toBe(0);
   });
 
   it("BR-23: quantity 0 leaves a DEPLETED load that is kept, with full history", async () => {
@@ -468,5 +467,88 @@ describe("BR-22: forklift moves are fully recorded", () => {
     expect(ev.actorId).toBe(fx.users.fork.userId);
     expect(ev.occurredAt.getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
     expect(ev.payload).toMatchObject({ from: "100 Inyección", to: "200 Granallado" });
+  });
+});
+
+describe("frozen routes keep step order, routing_seq and step Quality (BR-05, BR-45)", () => {
+  it("a load created with V1 keeps V1; new loads use V2; Quality follows each load's own steps", async () => {
+    const a = (await create()).code; // V1: 100 → 200 → 300 → 900 (Quality at routing_seq 900)
+    await publishProductRoute(deps, fx.users.admin, {
+      clientActionId: id(),
+      partNumber: fx.partNumber,
+      steps: [
+        { processCode: "100", routingSeq: 100 },
+        { processCode: "300", routingSeq: 300, requiresQualitySeal: true },
+        { processCode: "900", routingSeq: 900, requiresQualitySeal: false },
+        { processCode: "900", routingSeq: 900 }, // duplicated source row: preserved (B4)
+      ],
+    });
+    const b = (await create()).code;
+    const frozen = async (code: string) =>
+      (
+        await db.loadRouteStep.findMany({
+          where: { load: { code } },
+          orderBy: { position: "asc" },
+        })
+      ).map((s) => [
+        s.position,
+        s.processCodeSnapshot,
+        s.routingSeqSnapshot,
+        s.requiresQualitySeal,
+      ]);
+    expect(await frozen(a)).toEqual([
+      [1, "100", 100, false],
+      [2, "200", 200, false],
+      [3, "300", 300, false],
+      [4, "900", 900, true],
+    ]);
+    expect(await frozen(b)).toEqual([
+      [1, "100", 100, false],
+      [2, "300", 300, true],
+      [3, "900", 900, false],
+      [4, "900", 900, true],
+    ]);
+    // B needs Quality at its step 2 (300); A does not.
+    await exec(fx.users.cc, b, { type: "CONFIRM_CYCLE" });
+    await exec(fx.users.fork, b, { type: "MOVE" });
+    await exec(fx.users.cc, b, { type: "CONFIRM_CYCLE" });
+    await expectDomainError(exec(fx.users.fork, b, { type: "MOVE" }), "SEAL_MISSING");
+    await exec(fx.users.qa, b, { type: "SEAL_QUALITY" });
+    await exec(fx.users.fork, b, { type: "MOVE" });
+    for (let i = 0; i < 2; i++) {
+      await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" });
+      await exec(fx.users.fork, a, { type: "MOVE" });
+    }
+    await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" });
+    await exec(fx.users.fork, a, { type: "MOVE" }); // 300 needs no Quality in V1
+    const created = await db.loadEvent.findFirstOrThrow({
+      where: { load: { code: a }, type: "LOAD_CREATED" },
+    });
+    expect(
+      (created.payload as { route: { routingSeq: number }[] }).route.map((r) => r.routingSeq),
+    ).toEqual([100, 200, 300, 900]);
+  });
+
+  it("rejects routes above the technical limit of 50 steps, accepts 23", async () => {
+    const steps = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        processCode: i % 2 ? "200" : "100",
+        routingSeq: 100 + i,
+      }));
+    await publishProductRoute(deps, fx.users.admin, {
+      clientActionId: id(),
+      partNumber: fx.partNumber,
+      steps: steps(23),
+    });
+    expect(await db.loadRouteStep.count({ where: { load: { code: (await create()).code } } })).toBe(
+      23,
+    );
+    await expect(
+      publishProductRoute(deps, fx.users.admin, {
+        clientActionId: id(),
+        partNumber: fx.partNumber,
+        steps: steps(51),
+      }),
+    ).rejects.toThrow();
   });
 });

@@ -34,7 +34,7 @@ export default async function NewTicketPage() {
         <CreateTicketForm
           products={products.map((p) => ({
             partNumber: p.partNumber,
-            description: p.description,
+            description: p.description ?? "",
             route: p.routeVersions[0]?.steps.map((s) => s.process.code) ?? [],
           }))}
         />

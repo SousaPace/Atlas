@@ -74,13 +74,12 @@ async function exec(who: Actor, code: string, command: LoadCommand) {
     command,
   });
 }
-/** PN-2002 route is 100 → 200: validate + move twice, RCV, warehouse. */
+/** PN-2002 route is 100 → 200: validate + move twice, warehouse (no digital RCV). */
 async function toWarehouse(code: string) {
   for (let i = 0; i < 2; i++) {
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
     await exec(fx.users.fork, code, { type: "MOVE" });
   }
-  await exec(fx.users.rcv, code, { type: "APPROVE_RCV" });
   await exec(fx.users.wh, code, { type: "ENTER_WAREHOUSE" });
 }
 async function rework(who: Actor, code: string, quantity: number, returnToPosition: number) {
@@ -115,7 +114,7 @@ describe("production statistics", () => {
 
     const s = await scope({ r: "rango", desde: "2026-09-28", hasta: "2026-09-29" });
     const p = await getProductionStats(db, s, S);
-    expect(p.totals).toEqual({ pieces: 130, loads: 2, value: 130 * 4 });
+    expect(p.totals).toEqual({ pieces: 130, loads: 2, value: 130 * 4, unpricedPieces: 0 });
     expect(p.series.map((x) => [x.key, x.pieces, x.target])).toEqual([
       ["2026-09-28", 90, 100],
       ["2026-09-29", 40, 100],
@@ -181,7 +180,6 @@ describe("production statistics", () => {
     await rework(fx.users.qa, a, 50, 2); // whole load back to 200, then warehouse again
     await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" });
     await exec(fx.users.fork, a, { type: "MOVE" });
-    await exec(fx.users.rcv, a, { type: "APPROVE_RCV" });
     await exec(fx.users.wh, a, { type: "ENTER_WAREHOUSE" });
     const b = await create("PN-2002", 30);
     await toWarehouse(b);
@@ -189,7 +187,6 @@ describe("production statistics", () => {
     const child = r.childCode!;
     await exec(fx.users.cc, child, { type: "CONFIRM_CYCLE" });
     await exec(fx.users.fork, child, { type: "MOVE" });
-    await exec(fx.users.rcv, child, { type: "APPROVE_RCV" });
     await exec(fx.users.wh, child, { type: "ENTER_WAREHOUSE" });
     const p = await getProductionStats(db, await scope({ r: "mes" }), S);
     expect(p.totals).toMatchObject({ pieces: 50 + 30, loads: 2 });
@@ -203,7 +200,7 @@ describe("operation statistics over one plant day", () => {
    * Monday 2026-09-28, PN-2002 (100 → 200, $4) unless noted:
    *  A 100 → loss 5 at 100 → warehouse (95) → 45 shipped → 5 returned (return load, HOLD)
    *  B 60  → at 200, HOLD, resolved to scrap 10 (50 left, still at 200, not validated)
-   *  C 40  → pre-warehouse, RCV rejected (HOLD open)
+   *  C 40  → pre-warehouse, HOLD by Quality (open)
    *  D PN-1001 30 → just created at 100
    */
   let codes: Record<"A" | "B" | "C" | "D", string>;
@@ -228,7 +225,7 @@ describe("operation statistics over one plant day", () => {
       await exec(fx.users.cc, C, { type: "CONFIRM_CYCLE" });
       await exec(fx.users.fork, C, { type: "MOVE" });
     }
-    await exec(fx.users.rcv, C, { type: "REJECT_RCV", reason: "Etiqueta dañada" });
+    await exec(fx.users.qa, C, { type: "PLACE_HOLD", reason: "Etiqueta dañada" });
     const D = await create("PN-1001", 30);
 
     tick();
@@ -304,16 +301,15 @@ describe("operation statistics over one plant day", () => {
     expect(onlyScrapUser.totals).toMatchObject({ countPieces: 0, scrapPieces: 10 });
   });
 
-  it("quality: holds, RCV and returns", async () => {
+  it("quality: holds and returns (no RCV indicators, BR-44)", async () => {
     const q = await getQualityStats(db, await scope({ r: "hoy" }, "2026-09-28"));
-    expect(q.holds.created).toBe(3); // B porosity, C RCV rejection, return hold
+    expect(q.holds.created).toBe(3); // B porosity, C label, return hold
     expect(q.holds.active.map((h) => h.code).sort()).toEqual(
       [codes.C, expect.stringMatching(/^RETURN-/)].sort(),
     );
     expect(q.holds.released.count).toBe(1);
     expect(q.holds.byResolution).toContainEqual({ resolution: "SCRAP", count: 1 });
-    expect(q.rcv).toMatchObject({ reviews: 2, approved: 1, rejected: 1, approvalPct: 50 });
-    expect(q.rcv.rejectReasons[0].label).toBe("Etiqueta dañada");
+    expect(q).not.toHaveProperty("rcv");
     const sh = await getShipmentStats(db, await scope({ r: "hoy" }, "2026-09-28"));
     expect(sh.totals).toMatchObject({ shipments: 1, pieces: 45, value: 180, produced: 95 });
     expect(sh.returns).toMatchObject({ count: 1, pieces: 5, value: 20 });
@@ -355,7 +351,6 @@ describe("operation statistics over one plant day", () => {
       inventory: { pieces: 175 },
       losses: { countPieces: 5, scrapPieces: 10 },
       holds: { active: 2, created: 3 },
-      rcv: { approvalPct: 50 },
       shipments: { pieces: 45 },
       physical: null,
       validations: { pending: 2 },
@@ -436,5 +431,34 @@ describe("physical inventory statistics", () => {
     expect((await getProductionStats(db, unknownLoc, S)).totals.pieces).toBe(130);
     const prev = await getPhysicalStats(db, await scope({ r: "mes-anterior" }));
     expect(prev.total).toBeNull();
+  });
+});
+
+describe("unknown price is never $0 (D9)", () => {
+  it("pieces of a PN without price are left out of every value and reported apart", async () => {
+    at(28, 8);
+    await db.product.create({ data: { partNumber: "PN-NOPRICE", description: null } });
+    const { publishProductRoute } = await import("@/application/product-routes");
+    await publishProductRoute(deps, fx.users.admin, {
+      clientActionId: id(),
+      partNumber: "PN-NOPRICE",
+      steps: [100, 200].map((n) => ({ processCode: String(n), routingSeq: n })),
+    });
+    const priced = await create("PN-2002", 10); // $4
+    await toWarehouse(priced);
+    const unpriced = await create("PN-NOPRICE", 30);
+    await exec(fx.users.cc, unpriced, {
+      type: "CHANGE_QUANTITY",
+      newQuantity: 25,
+      reason: "golpe",
+    });
+    await toWarehouse(unpriced);
+    const s = await scope({ r: "hoy" }, "2026-09-28");
+    const prod = await getProductionStats(db, s, S);
+    expect(prod.totals).toMatchObject({ pieces: 35, value: 40, unpricedPieces: 25 });
+    const inv = await currentInventory(db, s);
+    expect(inv.totals).toMatchObject({ pieces: 35, value: 40, unpricedPieces: 25 });
+    const loss = await getLossStats(db, s);
+    expect(loss.totals).toMatchObject({ countPieces: 5, countValue: 0, unpricedPieces: 5 });
   });
 });

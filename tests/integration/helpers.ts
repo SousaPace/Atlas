@@ -48,7 +48,7 @@ export async function seedBasics(db: PrismaClient): Promise<Fixture> {
     cc2: await user(db, "cc2", "CYCLE_COUNTER"),
     qa: await user(db, "qa", "QUALITY"),
     fork: await user(db, "fork", "FORKLIFT"),
-    rcv: await user(db, "rcv", "RCV"),
+    rcv: await user(db, "rcv", "RCV"), // legacy role (BR-44): read-only
     wh: await user(db, "wh", "WAREHOUSE"),
   };
   await db.process.createMany({
@@ -56,7 +56,7 @@ export async function seedBasics(db: PrismaClient): Promise<Fixture> {
       { code: "100", name: "Inyección", targetMinutes: 60 },
       { code: "200", name: "Granallado", targetMinutes: 45 },
       { code: "300", name: "Maquinado", targetMinutes: 90 },
-      { code: "900", name: "Inspección final", targetMinutes: 30, requiresQualitySeal: true },
+      { code: "900", name: "Inspección final", targetMinutes: 30 },
     ],
   });
   await db.product.create({
@@ -65,7 +65,8 @@ export async function seedBasics(db: PrismaClient): Promise<Fixture> {
   await publishProductRoute({ db }, users.admin, {
     clientActionId: randomUUID(),
     partNumber: "PN-1001",
-    processCodes: ["100", "200", "300", "900"],
+    // Test codes double as routing_seq: the step with routing_seq 900 requires Quality (BR-05).
+    steps: [100, 200, 300, 900].map((n) => ({ processCode: String(n), routingSeq: n })),
   });
   await db.product.create({
     data: { partNumber: "PN-2002", description: "Tapa", prices: initialPrice("4") },
@@ -73,7 +74,7 @@ export async function seedBasics(db: PrismaClient): Promise<Fixture> {
   await publishProductRoute({ db }, users.admin, {
     clientActionId: randomUUID(),
     partNumber: "PN-2002",
-    processCodes: ["100", "200"],
+    steps: [100, 200].map((n) => ({ processCode: String(n), routingSeq: n })),
   });
   return { users, partNumber: "PN-1001" };
 }

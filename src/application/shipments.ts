@@ -305,6 +305,7 @@ export async function confirmShipmentUseCase(deps: Deps, actor: Actor, raw: unkn
             );
           }
           let total = new Prisma.Decimal(0);
+          let itemsWithoutPrice = 0;
           for (const item of items) {
             await runLoadCommandInTx(tx, actor, ctx, {
               code: item.load.code,
@@ -318,9 +319,11 @@ export async function confirmShipmentUseCase(deps: Deps, actor: Actor, raw: unkn
               clientActionId: req.clientActionId,
             });
             // BR-13/BR-36: the price in force at confirmation is frozen on the item.
+            // No price configured → the snapshot stays NULL (unknown), never $0 (D9).
             const price = await priceAt(tx, item.load.productId, ctx.now);
-            const value = price.mul(item.quantity);
-            total = total.add(value);
+            const value = price ? price.mul(item.quantity) : null;
+            if (value) total = total.add(value);
+            else itemsWithoutPrice += 1;
             await tx.shipmentItem.update({
               where: { id: item.id },
               data: { unitPriceSnapshot: price, valueSnapshot: value },
@@ -334,8 +337,14 @@ export async function confirmShipmentUseCase(deps: Deps, actor: Actor, raw: unkn
             number: shipment.number,
             items: items.map((i) => ({ loadCode: i.loadCodeSnapshot, quantity: i.quantity })),
             totalValue: total.toString(),
+            itemsWithoutPrice, // > 0 → totalValue is incomplete
           });
-          return { number: shipment.number, items: items.length, totalValue: total.toString() };
+          return {
+            number: shipment.number,
+            items: items.length,
+            totalValue: total.toString(),
+            itemsWithoutPrice,
+          };
         },
       ),
     TX_OPTIONS,

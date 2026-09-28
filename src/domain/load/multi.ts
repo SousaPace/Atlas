@@ -271,7 +271,6 @@ export function splitForRework(
     steps: [],
     openHolds: [],
     pendingDiscrepancy: null,
-    rcvApproved: false,
     activeRework: null,
     pendingReturn: null,
     printCount: 0,
@@ -349,7 +348,7 @@ const REASON_LABEL = { RMA: "RMA", PHYSICAL_EXCHANGE: "Cambio físico", OTHER: "
 /**
  * Returned pieces become a NEW load linked to the original load and shipment item. The
  * original is never reactivated. The new load starts in pre-warehouse with a HOLD until
- * Quality decides the disposition (RESTOCK → RCV → warehouse, or SCRAP).
+ * Quality decides the disposition (RESTOCK → pre-warehouse → warehouse, or SCRAP).
  */
 export function receiveReturn(
   original: LoadSnapshot,
@@ -416,7 +415,6 @@ export function receiveReturn(
     steps: [],
     openHolds: [],
     pendingDiscrepancy: null,
-    rcvApproved: false,
     activeRework: null,
     pendingReturn: { id: input.returnId, holdId },
     printCount: 0,

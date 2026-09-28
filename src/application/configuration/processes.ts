@@ -4,11 +4,15 @@ import type { Actor } from "@/domain/load/snapshot";
 import type { Deps } from "../deps";
 import { base, configAction, reasonText, text } from "./shared";
 
+/**
+ * Operation data. Quality is NOT here: it belongs to the route step (BR-05 revised).
+ * Name/department may stay unknown (null) when the source does not provide them (D4).
+ */
 const fields = {
-  name: text(80).min(1, "Escribe el nombre del proceso."),
+  name: text(80).nullish(),
+  department: z.number().int().min(0).max(99_999).nullish(),
   /** Minutes; null = no target. Only NEW routes/loads use a change (loads keep their snapshot). */
-  targetMinutes: z.number().int().min(1).max(100_000).nullable(),
-  requiresQualitySeal: z.boolean(),
+  targetMinutes: z.number().int().min(1).max(100_000).nullish(),
 };
 
 export async function createProcess(deps: Deps, actor: Actor, raw: unknown) {
@@ -26,9 +30,9 @@ export async function createProcess(deps: Deps, actor: Actor, raw: unknown) {
       throw new DomainError("INVALID_INPUT", `El proceso ${req.code} ya existe.`);
     const data = {
       code: req.code,
-      name: req.name,
-      targetMinutes: req.targetMinutes,
-      requiresQualitySeal: req.requiresQualitySeal,
+      name: req.name?.trim() || null,
+      department: req.department ?? null,
+      targetMinutes: req.targetMinutes ?? null,
     };
     const p = await tx.process.create({ data });
     await audit({ action: "CREATE_PROCESS", entityType: "process", entityId: p.id, after: data });
@@ -37,9 +41,8 @@ export async function createProcess(deps: Deps, actor: Actor, raw: unknown) {
 }
 
 /**
- * Name, target time and the Quality-seal flag. Frozen routes of existing loads keep their own
- * snapshot (BR-05 flag and target are copied when a load is created), so this never changes
- * history — only loads created afterwards.
+ * Name, department and target time. Frozen routes of existing loads keep their own snapshot,
+ * so this never changes history — only loads created afterwards.
  */
 export async function updateProcess(deps: Deps, actor: Actor, raw: unknown) {
   const schema = z.object({ ...base, processId: z.uuid(), ...fields });
@@ -48,9 +51,9 @@ export async function updateProcess(deps: Deps, actor: Actor, raw: unknown) {
     if (!before) throw new DomainError("NOT_FOUND", "Proceso no encontrado.");
     const { processId } = req;
     const data = {
-      name: req.name,
-      targetMinutes: req.targetMinutes,
-      requiresQualitySeal: req.requiresQualitySeal,
+      name: req.name?.trim() || null,
+      department: req.department ?? null,
+      targetMinutes: req.targetMinutes ?? null,
     };
     await tx.process.update({ where: { id: processId }, data });
     await audit({
@@ -59,8 +62,8 @@ export async function updateProcess(deps: Deps, actor: Actor, raw: unknown) {
       entityId: processId,
       before: {
         name: before.name,
+        department: before.department,
         targetMinutes: before.targetMinutes,
-        requiresQualitySeal: before.requiresQualitySeal,
       },
       after: data,
       metadata: { code: before.code },

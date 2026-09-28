@@ -12,7 +12,7 @@ import {
 import { REASON_CATEGORY_LABELS } from "@/application/reasons";
 import { requirePermission } from "@/app/lib/session";
 import { plantDateOf, plantTimeZone, scheduleOn, shiftNames } from "@/domain/shifts";
-import { ROLE_LABELS, ROLES } from "@/domain/states";
+import { ASSIGNABLE_ROLES, ROLE_LABELS } from "@/domain/states";
 import { addDays } from "@/domain/stats/filters";
 import { getShiftHistory } from "@/infrastructure/config/shift-schedule";
 import { getConfig } from "@/infrastructure/config/system-config";
@@ -104,7 +104,13 @@ export default async function ConfigPage({ searchParams }: PageProps<"/admin/con
         ))}
       </nav>
 
-      {tab === "productos" && <ProductsTab now={now} />}
+      {tab === "productos" && (
+        <ProductsTab
+          now={now}
+          q={typeof sp.q === "string" ? sp.q.trim() : ""}
+          review={sp.rev === "REVIEW" || sp.rev === "OK" ? sp.rev : ""}
+        />
+      )}
       {tab === "procesos" && <ProcessesTab />}
       {tab === "metas" && <TargetsTab today={today} shifts={shiftNames(history)} />}
       {tab === "usuarios" && <UsersTab now={now} />}
@@ -153,8 +159,14 @@ export default async function ConfigPage({ searchParams }: PageProps<"/admin/con
 
 // ───────────────────────── Productos y precios ─────────────────────────
 
-async function ProductsTab({ now }: { now: Date }) {
-  const products = await getProductsConfig(prisma, now);
+async function ProductsTab({ now, q, review }: { now: Date; q: string; review: string }) {
+  const all = await getProductsConfig(prisma, now);
+  const matching = all.filter(
+    (p) =>
+      (!q || p.partNumber.includes(q.toUpperCase())) && (!review || p.dataReviewStatus === review),
+  );
+  const total = matching.length;
+  const products = matching.slice(0, 50);
   const processes = await getProcessesConfig(prisma);
   const activeCodes = processes.filter((p) => p.active).map((p) => `${p.code} ${p.name}`);
   return (
@@ -166,12 +178,11 @@ async function ProductsTab({ now }: { now: Date }) {
             submitLabel="Crear"
             fields={[
               { name: "partNumber", label: "Número de parte", required: true },
-              { name: "description", label: "Descripción", required: true },
+              { name: "description", label: "Descripción" },
               {
                 name: "unitPrice",
                 label: "Precio inicial",
-                required: true,
-                help: "Aplica a todo el histórico.",
+                help: "Opcional. Sin precio = desconocido (nunca $0).",
               },
             ]}
           />
@@ -180,7 +191,36 @@ async function ProductsTab({ now }: { now: Date }) {
           </p>
         </div>
       </Section>
-      <Section title="Números de parte" count={products.length}>
+      <Section title="Números de parte" count={total}>
+        <form className="flex flex-wrap items-end gap-2 p-2 text-xs font-bold uppercase text-ink-2">
+          <input type="hidden" name="tab" value="productos" />
+          <label className="flex flex-col">
+            Buscar PN
+            <input
+              name="q"
+              defaultValue={q}
+              className="h-9 rounded border-2 border-ink px-2 font-mono text-sm normal-case"
+            />
+          </label>
+          <label className="flex flex-col">
+            Datos
+            <select
+              name="rev"
+              defaultValue={review}
+              className="h-9 rounded border-2 border-ink bg-white px-2 text-sm normal-case"
+            >
+              <option value="">Todos</option>
+              <option value="REVIEW">Con revisión pendiente</option>
+              <option value="OK">Sin pendientes</option>
+            </select>
+          </label>
+          <button className="h-9 rounded bg-brand px-3 text-sm font-black text-white">
+            Filtrar
+          </button>
+          <span className="normal-case">
+            {products.length < total ? `Mostrando ${products.length} de ${total}` : ""}
+          </span>
+        </form>
         {products.map((p) => {
           const route = p.routes.find((r) => r.isCurrent);
           return (
@@ -189,9 +229,18 @@ async function ProductsTab({ now }: { now: Date }) {
               summary={
                 <>
                   <b className="font-mono">{p.partNumber}</b>
-                  <span>{p.description}</span>
+                  <span className={p.description ? "" : "text-ink-3"}>
+                    {p.description ?? "Sin descripción"}
+                  </span>
                   <Pill on={p.active} />
-                  <span className="text-ink-2">Precio: {money(p.currentPrice)}</span>
+                  {p.dataReviewStatus === "REVIEW" && (
+                    <span className="rounded bg-warn-bg px-1.5 text-xs font-black text-warn">
+                      DATA REVIEW
+                    </span>
+                  )}
+                  <span className="text-ink-2">
+                    Precio: {p.currentPrice === null ? "sin precio" : money(p.currentPrice)}
+                  </span>
                   {p.nextPrice && (
                     <span className="text-wait">
                       → {money(p.nextPrice.price)} desde {formatDateTime(p.nextPrice.from)}
@@ -204,6 +253,13 @@ async function ProductsTab({ now }: { now: Date }) {
                 </>
               }
             >
+              {p.dataReviewNotes.length > 0 && (
+                <ul className="mt-2 rounded border border-warn bg-warn-bg p-2 text-xs text-warn">
+                  {p.dataReviewNotes.map((n) => (
+                    <li key={n}>DATA REVIEW REQUIRED: {n}</li>
+                  ))}
+                </ul>
+              )}
               <h3 className="pt-2 text-xs font-black uppercase text-ink-2">Precio (BR-36)</h3>
               <ConfigForm
                 command="schedulePrice"
@@ -272,22 +328,65 @@ async function ProductsTab({ now }: { now: Date }) {
                 confirm="Solo las cargas nuevas usarán esta ruta; las existentes conservan la suya. ¿Publicar?"
                 fields={[
                   {
-                    name: "processCodes",
-                    label: "Procesos en orden",
+                    name: "routeText",
+                    label: "Pasos en orden (uno por línea)",
+                    type: "textarea",
                     required: true,
-                    value: route?.codes.join(", ") ?? "",
-                    help: `Activos: ${activeCodes.join(" · ")}`,
+                    value:
+                      route?.steps
+                        .map((st) =>
+                          [
+                            st.code,
+                            st.routingSeq ?? "",
+                            st.requiresQualitySeal !== (st.routingSeq === 900)
+                              ? st.requiresQualitySeal
+                                ? "Q"
+                                : "NOQ"
+                              : "",
+                            st.stepClass === "OPERATIONAL"
+                              ? ""
+                              : st.stepClass === "SYSTEM"
+                                ? "SYS"
+                                : "REV",
+                          ]
+                            .filter((x) => x !== "")
+                            .join(" "),
+                        )
+                        .join("\n") ?? "",
+                    help: `Formato: CÓDIGO [routing_seq] [Q|NOQ] [OP|SYS|REV]. Sin Q/NOQ, el paso con routing_seq 900 requiere Calidad. Activos: ${activeCodes.length} procesos.`,
                   },
                 ]}
               />
-              <ul className="text-xs text-ink-2">
-                {p.routes.map((r) => (
-                  <li key={r.version}>
-                    v{r.version} {r.isCurrent ? "(vigente)" : ""} — {r.codes.join(" → ")} ·{" "}
+              {p.routes.map((r) => (
+                <details key={r.version} open={r.isCurrent} className="text-xs">
+                  <summary className="cursor-pointer text-ink-2">
+                    v{r.version} {r.isCurrent ? "(vigente)" : ""} · {r.steps.length} pasos ·{" "}
                     {formatDateTime(r.createdAt)}
-                  </li>
-                ))}
-              </ul>
+                  </summary>
+                  <StatTable
+                    rows={r.steps}
+                    rowKey={(st) => String(st.order)}
+                    columns={[
+                      { header: "Orden", cell: (st) => st.order, align: "right" },
+                      { header: "Routing seq", cell: (st) => st.routingSeq ?? "—", align: "right" },
+                      {
+                        header: "Proceso",
+                        cell: (st) => <span className="font-mono">{st.code}</span>,
+                      },
+                      { header: "Calidad", cell: (st) => (st.requiresQualitySeal ? "Sí" : "") },
+                      {
+                        header: "Clase",
+                        cell: (st) =>
+                          st.stepClass === "OPERATIONAL"
+                            ? "Operativo"
+                            : st.stepClass === "SYSTEM"
+                              ? "Sistema"
+                              : "Por revisar",
+                      },
+                    ]}
+                  />
+                </details>
+              ))}
               <h3 className="pt-2 text-xs font-black uppercase text-ink-2">Datos y estado</h3>
               <ConfigForm
                 command="updateProduct"
@@ -297,8 +396,7 @@ async function ProductsTab({ now }: { now: Date }) {
                   {
                     name: "description",
                     label: "Descripción",
-                    value: p.description,
-                    required: true,
+                    value: p.description ?? "",
                   },
                 ]}
               />
@@ -327,19 +425,19 @@ async function ProductsTab({ now }: { now: Date }) {
 async function ProcessesTab() {
   const processes = await getProcessesConfig(prisma);
   const fields = (p?: (typeof processes)[number]): Field[] => [
-    { name: "name", label: "Nombre", value: p?.name ?? "", required: true },
+    { name: "name", label: "Descripción", value: p?.name ?? "", help: "Vacío = desconocida." },
+    {
+      name: "department",
+      label: "Departamento",
+      type: "number",
+      value: p?.department?.toString() ?? "",
+    },
     {
       name: "targetMinutes",
       label: "Tiempo meta (min)",
       type: "number",
       value: p?.targetMinutes?.toString() ?? "",
       help: "Vacío = sin meta.",
-    },
-    {
-      name: "requiresQualitySeal",
-      label: "Requiere sello de Calidad",
-      type: "checkbox",
-      value: String(p?.requiresQualitySeal ?? false),
     },
   ];
   return (
@@ -355,8 +453,9 @@ async function ProcessesTab() {
       </Section>
       <Section title="Procesos" count={processes.length}>
         <p className="px-2 py-1 text-xs text-ink-2">
-          Los cambios aplican a cargas creadas después: cada carga conserva el nombre, tiempo meta y
-          sello de su ruta congelada.
+          Los cambios aplican a cargas creadas después: cada carga conserva la descripción y tiempo
+          meta de su ruta congelada. El sello de Calidad se define en cada paso de la ruta, no en el
+          proceso (BR-05).
         </p>
         {processes.map((p) => (
           <Row
@@ -364,14 +463,17 @@ async function ProcessesTab() {
             summary={
               <>
                 <b className="font-mono">{p.code}</b>
-                <span>{p.name}</span>
+                <span className={p.name ? "" : "text-ink-3"}>{p.name ?? "Sin descripción"}</span>
                 <Pill on={p.active} />
+                {p.department !== null && <span className="text-ink-2">Depto {p.department}</span>}
+                {p.dataReviewStatus === "REVIEW" && (
+                  <span className="rounded bg-warn-bg px-1.5 text-xs font-black text-warn">
+                    DATA REVIEW
+                  </span>
+                )}
                 <span className="text-ink-2">
                   Meta: {p.targetMinutes ? `${p.targetMinutes} min` : "—"}
                 </span>
-                {p.requiresQualitySeal && (
-                  <span className="font-bold text-wait">Sello Calidad</span>
-                )}
                 <span className="text-ink-3">
                   {p.inCurrentRoutes.length
                     ? `En rutas vigentes: ${p.inCurrentRoutes.join(", ")}`
@@ -528,7 +630,8 @@ async function TargetsTab({ today, shifts }: { today: string; shifts: string[] }
 
 async function UsersTab({ now }: { now: Date }) {
   const users = await getUsersConfig(prisma, now);
-  const roleOptions = ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }));
+  // BR-44: RCV is not assignable (legacy users keep it until changed).
+  const roleOptions = ASSIGNABLE_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }));
   return (
     <>
       <Section title="Nuevo usuario">
@@ -627,7 +730,10 @@ async function UsersTab({ now }: { now: Date }) {
 
 async function ReasonsTab() {
   const reasons = await getReasonsConfig(prisma);
-  const categories = Object.keys(REASON_CATEGORY_LABELS) as (keyof typeof REASON_CATEGORY_LABELS)[];
+  const all = Object.keys(REASON_CATEGORY_LABELS) as (keyof typeof REASON_CATEGORY_LABELS)[];
+  // BR-44: no new RCV rejection reasons; old ones are listed only if they exist (history).
+  const creatable = all.filter((c) => c !== "RCV_REJECT");
+  const categories = all.filter((c) => c !== "RCV_REJECT" || reasons.some((r) => r.category === c));
   return (
     <>
       <Section title="Nuevo motivo (BR-39)">
@@ -641,7 +747,7 @@ async function ReasonsTab() {
                 label: "Categoría",
                 type: "select",
                 value: "HOLD",
-                options: categories.map((c) => ({ value: c, label: REASON_CATEGORY_LABELS[c] })),
+                options: creatable.map((c) => ({ value: c, label: REASON_CATEGORY_LABELS[c] })),
               },
               { name: "code", label: "Código", required: true },
               { name: "label", label: "Motivo", required: true },

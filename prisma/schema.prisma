@@ -155,6 +155,32 @@ enum ConfigVersionStatus {
   CANCELLED
 }
 
+/// Data quality of imported catalog records (separate from `active`): REVIEW = some source data
+/// needs confirmation, NOT "forbidden".
+enum DataReviewStatus {
+  OK
+  REVIEW
+}
+
+/// Nature of a route step (BR-45). Only REVIEW_REQUIRED is assigned by the importer; the floor
+/// behavior of SYSTEM steps is not defined yet, so every class currently behaves like OPERATIONAL.
+enum StepClass {
+  OPERATIONAL
+  SYSTEM
+  REVIEW_REQUIRED
+}
+
+enum CatalogImportMode {
+  DRY_RUN
+  APPLY
+}
+
+enum CatalogImportResult {
+  OK
+  WARNINGS
+  ERRORS
+}
+
 /// Where a catalog reason can be used (BR-39).
 enum ReasonCategory {
   HOLD
@@ -207,15 +233,21 @@ model Session {
 
 // ───────────────────────── Master data ─────────────────────────
 
+/// An operation (e.g. 42SF000 SAND/FILE). The Quality requirement belongs to the ROUTE STEP
+/// (ProductRouteStep.requiresQualitySeal), never to the operation (BR-05 revised).
 model Process {
-  id                  String   @id @default(uuid()) @db.Uuid
-  code                String   @unique // e.g. "100", "900"
-  name                String
-  targetMinutes       Int?     @map("target_minutes")
-  requiresQualitySeal Boolean  @default(false) @map("requires_quality_seal")
-  active              Boolean  @default(true)
-  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id               String           @id @default(uuid()) @db.Uuid
+  code             String           @unique // source process_no, e.g. "42SH000"
+  name             String? // null = unknown in the source (DATA REVIEW)
+  department       Int?
+  targetMinutes    Int?             @map("target_minutes")
+  active           Boolean          @default(true)
+  dataReviewStatus DataReviewStatus @default(OK) @map("data_review_status")
+  dataReviewNotes  String[]         @default([]) @map("data_review_notes")
+  /// Import metadata kept for audit only (e.g. is_core_107). Never drives behavior.
+  sourceMetadata   Json?            @map("source_metadata")
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   routeSteps ProductRouteStep[]
   loadSteps  LoadRouteStep[]
@@ -225,12 +257,14 @@ model Process {
 }
 
 model Product {
-  id          String   @id @default(uuid()) @db.Uuid
-  partNumber  String   @unique @map("part_number")
-  description String
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id               String           @id @default(uuid()) @db.Uuid
+  partNumber       String           @unique @map("part_number")
+  description      String? // null = not captured yet
+  active           Boolean          @default(true)
+  dataReviewStatus DataReviewStatus @default(OK) @map("data_review_status")
+  dataReviewNotes  String[]         @default([]) @map("data_review_notes")
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   routeVersions ProductRouteVersion[]
   loads         Load[]
@@ -280,11 +314,17 @@ model ProductRouteVersion {
   @@map("product_route_version")
 }
 
+/// One step of a master route version. `sequence` is the step ORDER (identity inside the version);
+/// `routingSeq` is informational data of the source routing and may repeat.
 model ProductRouteStep {
-  id             String @id @default(uuid()) @db.Uuid
-  routeVersionId String @map("route_version_id") @db.Uuid
-  sequence       Int
-  processId      String @map("process_id") @db.Uuid
+  id                  String    @id @default(uuid()) @db.Uuid
+  routeVersionId      String    @map("route_version_id") @db.Uuid
+  sequence            Int
+  processId           String    @map("process_id") @db.Uuid
+  routingSeq          Int?      @map("routing_seq")
+  /// BR-05 (revised): Quality belongs to the step; frozen into each load.
+  requiresQualitySeal Boolean   @default(false) @map("requires_quality_seal")
+  stepClass           StepClass @default(OPERATIONAL) @map("step_class")
 
   routeVersion ProductRouteVersion @relation(fields: [routeVersionId], references: [id])
   process      Process             @relation(fields: [processId], references: [id])
@@ -357,6 +397,25 @@ model ShiftScheduleVersion {
   createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@map("shift_schedule_version")
+}
+
+/// One run of the catalog importer (APPLY only; a dry run writes nothing).
+model CatalogImport {
+  id         String              @id @default(uuid()) @db.Uuid
+  sourceFile String              @map("source_file")
+  sha256     String
+  mode       CatalogImportMode
+  result     CatalogImportResult
+  runBy      String              @map("run_by") // OS user / process that ran it
+  dataMode   String              @map("data_mode")
+  startedAt  DateTime            @map("started_at") @db.Timestamptz(6)
+  finishedAt DateTime            @map("finished_at") @db.Timestamptz(6)
+  counts     Json
+  warnings   Json
+  errors     Json
+  report     Json
+
+  @@map("catalog_import")
 }
 
 /// Configurable reasons (BR-39). Deactivated, never deleted; records keep id + label used.
@@ -441,6 +500,8 @@ model LoadRouteStep {
   processNameSnapshot   String     @map("process_name_snapshot")
   requiresQualitySeal   Boolean    @map("requires_quality_seal")
   targetMinutesSnapshot Int?       @map("target_minutes_snapshot")
+  routingSeqSnapshot    Int?       @map("routing_seq_snapshot")
+  stepClassSnapshot     StepClass  @default(OPERATIONAL) @map("step_class_snapshot")
   kind                  StepKind   @default(NORMAL)
   reworkId              String?    @map("rework_id") @db.Uuid
   status                StepStatus @default(PENDING)
@@ -763,7 +824,7 @@ model InventorySnapshotLine {
   loadVersion    Int            @map("load_version")
   processCode    String?        @map("process_code")
   inventoryState InventoryState @map("inventory_state")
-  unitPrice      Decimal        @map("unit_price") @db.Decimal(14, 4)
+  unitPrice      Decimal?       @map("unit_price") @db.Decimal(14, 4) // null = no price configured
   takenAt        DateTime       @map("taken_at") @db.Timestamptz(6)
 
   campaign InventoryCampaign @relation(fields: [campaignId], references: [id])

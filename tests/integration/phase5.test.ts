@@ -59,7 +59,7 @@ async function rejects(p: Promise<unknown>, code: string) {
 }
 /** 100 → 200 → 300 → 900 → pre-warehouse → RCV → warehouse */
 async function toWarehouse(code: string) {
-  const { cc, qa, fork, rcv, wh } = fx.users;
+  const { cc, qa, fork, wh } = fx.users;
   for (let i = 0; i < 3; i++) {
     await exec(cc, code, { type: "CONFIRM_CYCLE" });
     await exec(fork, code, { type: "MOVE" });
@@ -67,7 +67,6 @@ async function toWarehouse(code: string) {
   await exec(cc, code, { type: "CONFIRM_CYCLE" });
   await exec(qa, code, { type: "SEAL_QUALITY" });
   await exec(fork, code, { type: "MOVE" });
-  await exec(rcv, code, { type: "APPROVE_RCV" });
   await exec(wh, code, { type: "ENTER_WAREHOUSE" });
 }
 
@@ -126,7 +125,7 @@ describe("link (FORKLIFT)", () => {
 });
 
 describe("rework", () => {
-  it("full rework appends REWORK steps with a rework record and invalidates RCV", async () => {
+  it("full rework appends REWORK steps with a rework record", async () => {
     const code = await create(100);
     await toWarehouse(code);
     await rejects(
@@ -172,14 +171,15 @@ describe("rework", () => {
       requestedById: fx.users.qa.userId,
       administrative: false,
     });
-    // finish the rework route → rework completed, but RCV must approve again
+    // finish the rework route → rework completed → pre-warehouse → warehouse (no digital RCV)
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
     await exec(fx.users.fork, code, { type: "MOVE" });
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
     await exec(fx.users.qa, code, { type: "SEAL_QUALITY" });
     expect((await db.rework.findFirstOrThrow()).status).toBe("COMPLETED");
     await exec(fx.users.fork, code, { type: "MOVE" });
-    await rejects(exec(fx.users.wh, code, { type: "ENTER_WAREHOUSE" }), "RCV_MISSING");
+    await exec(fx.users.wh, code, { type: "ENTER_WAREHOUSE" });
+    expect((await db.load.findUniqueOrThrow({ where: { code } })).inventoryState).toBe("WAREHOUSE");
   });
 
   it("partial rework creates LOAD-…-R1 (then -R2) with its own route and genealogy", async () => {
@@ -508,9 +508,7 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
       resolution: "RESTOCK",
       note: "OK",
     });
-    await rejects(exec(fx.users.wh, r2.returnLoadCode, { type: "ENTER_WAREHOUSE" }), "RCV_MISSING");
-    await exec(fx.users.rcv, r2.returnLoadCode, { type: "APPROVE_RCV" });
-    await exec(fx.users.wh, r2.returnLoadCode, { type: "ENTER_WAREHOUSE" });
+    await exec(fx.users.wh, r2.returnLoadCode, { type: "ENTER_WAREHOUSE" }); // no digital RCV
     const returns = await db.customerReturn.findMany({ orderBy: { createdAt: "asc" } });
     expect(returns.map((x) => x.resolution)).toEqual(["SCRAP", "RESTOCK"]);
   });

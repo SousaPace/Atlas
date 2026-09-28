@@ -14,6 +14,7 @@ export default async function AdminDashboard() {
   const d = await getDashboard(prisma, new Date(), timeZone);
   const [prod, pre, wh] = d.stages;
   const totalValue = d.stages.reduce((a, s) => a + s.value, 0);
+  const unpriced = d.stages.reduce((a, s) => a + s.unpricedPieces, 0);
   return (
     <>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
@@ -23,7 +24,7 @@ export default async function AdminDashboard() {
         <Kpi
           label="Valor inventario"
           value={`$${formatMoney(totalValue)}`}
-          sub="a precio vigente"
+          sub={unpriced ? `incompleto: ${formatQty(unpriced)} pzs sin precio` : "a precio vigente"}
         />
         <Kpi
           label="Pérdidas hoy"
@@ -34,7 +35,11 @@ export default async function AdminDashboard() {
         <Kpi
           label="Pérdidas 7 días"
           value={formatQty(d.losses.weekPieces)}
-          sub={`$${formatMoney(d.losses.weekValue)} a precio vigente`}
+          sub={
+            d.losses.weekUnpriced
+              ? `$${formatMoney(d.losses.weekValue)} + ${formatQty(d.losses.weekUnpriced)} pzs sin precio`
+              : `$${formatMoney(d.losses.weekValue)} a precio de su fecha`
+          }
           tone={d.losses.weekPieces ? "hold" : undefined}
         />
       </div>

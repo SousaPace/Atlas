@@ -56,7 +56,6 @@ export type LoadView = {
     by: string;
     at: string;
   } | null;
-  rcvApproved: boolean;
   isPendingReturn: boolean;
   inRework: boolean;
   /** Completed NORMAL steps a rework can return to. */
@@ -72,7 +71,6 @@ const REQUIREMENT_COMMAND: Partial<Record<Requirement["kind"], LoadCommandType>>
   CYCLE_SEAL: "CONFIRM_CYCLE",
   QUALITY_SEAL: "SEAL_QUALITY",
   MOVE: "MOVE",
-  RCV: "APPROVE_RCV",
   WAREHOUSE_ENTRY: "ENTER_WAREHOUSE",
   RELEASE_HOLD: "RELEASE_HOLD",
   RESOLVE_DISCREPANCY: "RESOLVE_INCREASE",
@@ -161,7 +159,6 @@ export async function getLoadView(
           at: s.pendingDiscrepancy.requestedAt.toISOString(),
         }
       : null,
-    rcvApproved: s.rcvApproved,
     isPendingReturn: !!s.pendingReturn,
     inRework: !!s.activeRework,
     // Return loads use the original's frozen route as reference (BR-28).

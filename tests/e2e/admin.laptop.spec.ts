@@ -33,7 +33,7 @@ test("load detail shows route, seals, holds and the immutable timeline", async (
   await page.goto("/admin/cargas/LOAD-000004");
   await expect(page.getByRole("heading", { name: "Ruta congelada y sellos" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Historial (inmutable)" })).toBeVisible();
-  await expect(page.getByText("RCV rechazado", { exact: true })).toBeVisible();
+  await expect(page.getByText("HOLD colocado", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("900 Inspección final → Pre-almacén")).toBeVisible();
   await expect(page.getByRole("button", { name: /LIBERAR HOLD/ })).toBeVisible();
   // the timeline offers no edit/delete controls

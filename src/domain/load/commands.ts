@@ -28,8 +28,6 @@ export type LoadCommand =
   | { type: "MOVE" }
   | { type: "PLACE_HOLD"; reason: string; reasonId?: string | null; comment?: string | null }
   | { type: "RELEASE_HOLD"; holdId: string; comment: string }
-  | { type: "APPROVE_RCV"; comment?: string | null }
-  | { type: "REJECT_RCV"; reason: string; reasonId?: string | null; comment?: string | null }
   | { type: "ENTER_WAREHOUSE" }
   /** Print vs reprint is decided by the server from the load history (BR-27). */
   | { type: "RECORD_TICKET_PRINT"; copies: number; format: string; reason?: string | null }
@@ -95,8 +93,6 @@ const COMMAND_ACTION: Record<LoadCommandType, Action> = {
   MOVE: "load.move",
   PLACE_HOLD: "hold.place",
   RELEASE_HOLD: "hold.release",
-  APPROVE_RCV: "rcv.approve",
-  REJECT_RCV: "rcv.reject",
   ENTER_WAREHOUSE: "warehouse.enter",
   RECORD_TICKET_PRINT: "ticket.print",
   RECORD_SCRAP: "scrap.record",
@@ -302,6 +298,8 @@ export function planReworkSteps(
       processName: st.processName,
       requiresQualitySeal: st.requiresQualitySeal,
       targetMinutes: st.targetMinutes ?? null,
+      routingSeq: st.routingSeq ?? null,
+      stepClass: st.stepClass ?? "OPERATIONAL",
     })),
   };
 }
@@ -664,59 +662,6 @@ const handlers: Handlers = {
     },
   },
 
-  APPROVE_RCV: {
-    guard: (s) => {
-      assertOperable(s);
-      if (s.inventoryState !== "PRE_WAREHOUSE") {
-        throw new DomainError(
-          "INVALID_STATE",
-          `RCV solo se aprueba en pre-almacén. La carga ${s.code} no ha completado su ruta.`,
-        );
-      }
-      if (s.rcvApproved) {
-        throw new DomainError("SEAL_DUPLICATE", `La carga ${s.code} ya tiene RCV aprobado.`);
-      }
-    },
-    run: (_s, cmd, _actor, ctx) => [
-      {
-        type: "RCV_APPROVED",
-        payload: { rcvReviewId: ctx.newId(), comment: optional(cmd.comment) },
-      },
-    ],
-  },
-
-  // BR-12: a rejection never routes the load back automatically (the cause is unknown).
-  // It places a HOLD that Quality/Admin resolve; the load cannot enter the warehouse meanwhile.
-  REJECT_RCV: {
-    guard: (s, actor) => handlers.APPROVE_RCV.guard(s, actor),
-    run: (s, cmd, _actor, ctx) => {
-      const reason = nonBlank(cmd.reason, "el motivo del rechazo");
-      const { stepId, location } = locationOf(s);
-      return [
-        {
-          type: "RCV_REJECTED",
-          payload: {
-            rcvReviewId: ctx.newId(),
-            reason,
-            reasonId: cmd.reasonId ?? null,
-            comment: optional(cmd.comment),
-            location,
-          },
-        },
-        {
-          type: "HOLD_CREATED",
-          payload: {
-            holdId: ctx.newId(),
-            stepId,
-            location,
-            reason: `Rechazo RCV: ${reason}`,
-            comment: null,
-          },
-        },
-      ];
-    },
-  },
-
   ENTER_WAREHOUSE: {
     guard: (s) => {
       assertOperable(s);
@@ -728,9 +673,6 @@ const handlers: Handlers = {
           "INVALID_STATE",
           `La carga ${s.code} debe completar su ruta y pasar por pre-almacén.`,
         );
-      }
-      if (!s.rcvApproved) {
-        throw new DomainError("RCV_MISSING", `No puede entrar a almacén: falta aprobación de RCV.`);
       }
     },
     run: () => [{ type: "WAREHOUSE_ENTERED", payload: { from: "Pre-almacén", to: "Almacén" } }],
@@ -961,7 +903,7 @@ const handlers: Handlers = {
         ];
       }
       if (cmd.resolution === "RESTOCK") {
-        // BR-26: back to the normal gate — pre-warehouse → RCV → warehouse.
+        // BR-26: back to the normal gate — pre-warehouse → warehouse (RCV is on paper, BR-44).
         return [
           head,
           {

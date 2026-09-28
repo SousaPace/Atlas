@@ -2,7 +2,7 @@ import { devices, expect, test } from "@playwright/test";
 import { login } from "./helpers";
 
 // Seed: DRAFT "Inventario Septiembre 2026" with DC01 (counter monta1) and AD20 ALMACÉN FG
-// (counter almacen1, auditor calidad1, validator rcv1). LOAD-000002 = 400 pcs in warehouse.
+// (counter almacen1, auditor calidad1, validator admin). LOAD-000002 = 400 pcs in warehouse.
 
 test("monthly blind inventory: open, blind count, close counting, audit", async ({
   page,
@@ -61,8 +61,8 @@ test("monthly blind inventory: open, blind count, close counting, audit", async 
   await expect(qa.locator("tr", { hasText: "LOAD-000002" })).toContainText("Recontado: faltan 10");
 
   // 5. VALIDATOR cannot validate while other lines of AD20 remain unreviewed
-  const rcv = await (await browser.newContext()).newPage();
-  await login(rcv, "rcv1");
-  await rcv.goto(`/inventario/conciliar/${clid}`);
-  await expect(rcv.getByRole("button", { name: "VALIDAR LOCALIZACIÓN" })).toBeDisabled();
+  const validator = await (await browser.newContext()).newPage();
+  await login(validator, "admin");
+  await validator.goto(`/inventario/conciliar/${clid}`);
+  await expect(validator.getByRole("button", { name: "VALIDAR LOCALIZACIÓN" })).toBeDisabled();
 });

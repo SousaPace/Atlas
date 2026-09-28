@@ -21,7 +21,8 @@ type LossRow = {
   at: Date;
   loadCode: string;
   pn: string;
-  unitPrice: number;
+  /** null = no price configured at that date (value unknown, never 0). */
+  unitPrice: number | null;
   pieces: number;
   process: string;
   reason: string;
@@ -35,7 +36,7 @@ export async function lossRows(db: PrismaClient, s: StatsScope): Promise<LossRow
       at: Date;
       code: string;
       part_number: string;
-      unit_price: string;
+      unit_price: string | null;
       pieces: number;
       process: string | null;
       reason: string | null;
@@ -44,7 +45,7 @@ export async function lossRows(db: PrismaClient, s: StatsScope): Promise<LossRow
     }[]
   >`
     SELECT e.occurred_at AS at, l.code, p.part_number,
-           coalesce(product_price_at(p.id, e.occurred_at), 0)::text AS unit_price,
+           product_price_at(p.id, e.occurred_at)::text AS unit_price,
            -((e.payload->>'delta')::int) AS pieces, e.payload->>'processCode' AS process,
            coalesce(rs.label, e.payload->>'reason') AS reason, rs.id AS reason_id, u.username
       FROM load_event e
@@ -61,7 +62,7 @@ export async function lossRows(db: PrismaClient, s: StatsScope): Promise<LossRow
       at: Date;
       code: string;
       part_number: string;
-      unit_price: string;
+      unit_price: string | null;
       pieces: number;
       process: string;
       reason: string;
@@ -70,7 +71,7 @@ export async function lossRows(db: PrismaClient, s: StatsScope): Promise<LossRow
     }[]
   >`
     SELECT sr.created_at AS at, l.code, p.part_number,
-           coalesce(product_price_at(p.id, sr.created_at), 0)::text AS unit_price,
+           product_price_at(p.id, sr.created_at)::text AS unit_price,
            sr.quantity AS pieces, coalesce(st.process_code_snapshot, sr.location) AS process,
            coalesce(rs.label, sr.reason) AS reason, sr.reason_id, u.username
       FROM scrap_record sr
@@ -88,7 +89,7 @@ export async function lossRows(db: PrismaClient, s: StatsScope): Promise<LossRow
       at: r.at,
       loadCode: r.code,
       pn: r.part_number,
-      unitPrice: Number(r.unit_price),
+      unitPrice: r.unit_price === null ? null : Number(r.unit_price),
       pieces: r.pieces,
       process: r.process ?? "Sin proceso",
       reason: r.reason ?? "Sin motivo",
@@ -100,7 +101,7 @@ export async function lossRows(db: PrismaClient, s: StatsScope): Promise<LossRow
       at: r.at,
       loadCode: r.code,
       pn: r.part_number,
-      unitPrice: Number(r.unit_price),
+      unitPrice: r.unit_price === null ? null : Number(r.unit_price),
       pieces: r.pieces,
       process: r.process,
       reason: r.reason,
@@ -110,10 +111,24 @@ export async function lossRows(db: PrismaClient, s: StatsScope): Promise<LossRow
   ];
 }
 
-type Split = { countPieces: number; scrapPieces: number; countValue: number; scrapValue: number };
-const empty = (): Split => ({ countPieces: 0, scrapPieces: 0, countValue: 0, scrapValue: 0 });
+/** Values only add pieces with a known price; the rest are counted in *Unpriced (D9). */
+type Split = {
+  countPieces: number;
+  scrapPieces: number;
+  countValue: number;
+  scrapValue: number;
+  unpricedPieces: number;
+};
+const empty = (): Split => ({
+  countPieces: 0,
+  scrapPieces: 0,
+  countValue: 0,
+  scrapValue: 0,
+  unpricedPieces: 0,
+});
 function add(acc: Split, r: LossRow) {
-  const v = r.pieces * r.unitPrice;
+  const v = r.unitPrice === null ? 0 : r.pieces * r.unitPrice;
+  if (r.unitPrice === null) acc.unpricedPieces += r.pieces;
   if (r.kind === "COUNT") {
     acc.countPieces += r.pieces;
     acc.countValue = round2(acc.countValue + v);

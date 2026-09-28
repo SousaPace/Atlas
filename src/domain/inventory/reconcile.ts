@@ -24,7 +24,8 @@ export type RSnapshot = {
   loadVersion: number;
   processCode: string | null;
   inventoryState: InventoryState;
-  unitPrice: number;
+  /** null = no price configured at the cut-off (value unknown, never 0). */
+  unitPrice: number | null;
 };
 
 export type RCount = {
@@ -170,7 +171,8 @@ export function reconcile(input: {
       locationIds: [...new Set([...expected, ...countedLocs])],
       countedQty,
       diff,
-      valueDiff: diff === null ? null : Math.round(diff * s.unitPrice * 100) / 100,
+      valueDiff:
+        diff === null || s.unitPrice === null ? null : Math.round(diff * s.unitPrice * 100) / 100,
       status,
       resolution,
       needsReview: status !== "MATCH" || flags.length > 0,
@@ -228,6 +230,8 @@ export type LocationSummary = {
   absDiffPieces: number;
   netDiffPieces: number;
   netDiffValue: number;
+  /** Lines with a difference whose value is unknown (no price): netDiffValue is incomplete. */
+  unpricedDiffLines: number;
 };
 
 export function summarize(lines: Line[]): LocationSummary {
@@ -256,6 +260,7 @@ export function summarize(lines: Line[]): LocationSummary {
     absDiffPieces: decided.reduce((a, l) => a + Math.abs(l.diff!), 0),
     netDiffPieces: decided.reduce((a, l) => a + l.diff!, 0),
     netDiffValue: Math.round(decided.reduce((a, l) => a + (l.valueDiff ?? 0), 0) * 100) / 100,
+    unpricedDiffLines: decided.filter((l) => l.diff !== 0 && l.valueDiff === null).length,
   };
 }
 

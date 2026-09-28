@@ -315,22 +315,24 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
             </ul>
           </Section>
 
-          <Section title="RCV" count={d.rcv.length}>
-            {d.rcv.length === 0 && <p className="p-2 text-sm text-ink-3">Sin revisiones de RCV.</p>}
-            <ul className="divide-y divide-line text-sm">
-              {d.rcv.map((r, i) => (
-                <li key={i} className="p-2">
-                  <b className={r.decision === "REJECTED" ? "text-hold" : "text-ok"}>
-                    {r.decision === "APPROVED" ? "✓ Aprobado" : "✕ Rechazado"}
-                  </b>{" "}
-                  {r.reason ?? r.comment ?? ""}
-                  <div className="text-xs text-ink-2">
-                    {r.by} · {formatDateTime(r.at)}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </Section>
+          {/* BR-44: RCV is no longer digital; old reviews stay visible as history only. */}
+          {d.rcv.length > 0 && (
+            <Section title="RCV (histórico)" count={d.rcv.length}>
+              <ul className="divide-y divide-line text-sm">
+                {d.rcv.map((r, i) => (
+                  <li key={i} className="p-2">
+                    <b className={r.decision === "REJECTED" ? "text-hold" : "text-ok"}>
+                      {r.decision === "APPROVED" ? "✓ Aprobado" : "✕ Rechazado"}
+                    </b>{" "}
+                    {r.reason ?? r.comment ?? ""}
+                    <div className="text-xs text-ink-2">
+                      {r.by} · {formatDateTime(r.at)}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
 
           {d.returnInfo && (
             <Section title="Devolución de cliente" tone="warn">
@@ -355,7 +357,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                     {
                       {
                         PENDING: "PENDIENTE",
-                        RESTOCK: "Regresa a inventario (vía RCV)",
+                        RESTOCK: "Regresa a inventario (vía pre-almacén)",
                         SCRAP: "Scrap",
                         REWORK: "Retrabajo",
                       }[d.returnInfo.resolution]

@@ -1,14 +1,17 @@
 import { z } from "zod";
 import { DomainError } from "@/domain/errors";
 import type { Actor } from "@/domain/load/snapshot";
-import { ROLES } from "@/domain/states";
+import { ASSIGNABLE_ROLES, type Role } from "@/domain/states";
 import { hashPassword } from "@/infrastructure/auth/password";
 import type { Tx } from "@/infrastructure/db/types";
 import type { Deps } from "../deps";
 import { base, configAction, reasonText, text } from "./shared";
 
 const password = z.string().min(8, "La contraseña debe tener al menos 8 caracteres.").max(200);
-const role = z.enum(ROLES);
+// BR-44: RCV is no longer a digital role; it cannot be assigned.
+const role = z
+  .enum(ASSIGNABLE_ROLES as unknown as [string, ...string[]])
+  .transform((r) => r as Role);
 
 /** Closes every open session of a user (role change, deactivation, password reset). */
 async function revokeSessions(tx: Tx, userId: string, now: Date) {

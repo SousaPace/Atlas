@@ -19,6 +19,8 @@ export type LoadEventPayloads = {
       processCode: string;
       processName: string;
       requiresQualitySeal: boolean;
+      /** Absent on loads created before the real catalog. */
+      routingSeq?: number | null;
     }[];
   };
   /** BR-10: the shop order was already used by loads of other part numbers. Informative, auditable. */
@@ -225,6 +227,8 @@ export type NewStep = {
   processName: string;
   requiresQualitySeal: boolean;
   targetMinutes: number | null;
+  routingSeq?: number | null;
+  stepClass?: "OPERATIONAL" | "SYSTEM" | "REVIEW_REQUIRED";
 };
 
 export type LoadEventType = keyof LoadEventPayloads;

@@ -30,7 +30,6 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
       steps: { orderBy: { position: "asc" }, include: { seals: true } },
       holds: { where: { releasedAt: null }, orderBy: { createdAt: "asc" } },
       discrepancies: { where: { status: "PENDING" } },
-      rcvReviews: { select: { decision: true, createdAt: true }, orderBy: { createdAt: "asc" } },
       reworks: {
         select: { id: true, status: true, startedAt: true, requestedAt: true },
         orderBy: { requestedAt: "asc" },
@@ -61,17 +60,14 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
     arrivedAt: st.arrivedAt,
     completedAt: st.completedAt,
     targetMinutes: st.targetMinutesSnapshot,
+    routingSeq: st.routingSeqSnapshot,
+    stepClass: st.stepClassSnapshot,
     seals: Object.fromEntries(
       st.seals.map((s) => [s.type, { userId: s.userId, quantity: s.quantity, at: s.createdAt }]),
     ),
   }));
 
   const d = load.discrepancies[0];
-  // A rework invalidates earlier RCV approvals: only approvals after the latest rework count.
-  const lastReworkAt = load.reworks.at(-1)?.startedAt ?? load.reworks.at(-1)?.requestedAt ?? null;
-  const rcvApproved = load.rcvReviews.some(
-    (r) => r.decision === "APPROVED" && (!lastReworkAt || r.createdAt >= lastReworkAt),
-  );
   const active = load.reworks.find((r) => r.status === "IN_PROGRESS");
   const activeLast = active
     ? [...load.steps].reverse().find((st) => st.reworkId === active.id)
@@ -110,7 +106,6 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
           requestedAt: d.requestedAt,
         }
       : null,
-    rcvApproved,
     activeRework: active && activeLast ? { id: active.id, lastStepId: activeLast.id } : null,
     pendingReturn:
       ret && ret.resolution === "PENDING" && ret.holdId ? { id: ret.id, holdId: ret.holdId } : null,
@@ -124,6 +119,8 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
           processName: st.processNameSnapshot,
           requiresQualitySeal: st.requiresQualitySeal,
           targetMinutes: st.targetMinutesSnapshot,
+          routingSeq: st.routingSeqSnapshot,
+          stepClass: st.stepClassSnapshot,
           kind: st.kind,
           status: st.status,
           arrivedAt: st.arrivedAt,
@@ -343,6 +340,8 @@ async function project(
           processNameSnapshot: n.processName,
           requiresQualitySeal: n.requiresQualitySeal,
           targetMinutesSnapshot: n.targetMinutes,
+          routingSeqSnapshot: n.routingSeq ?? null,
+          stepClassSnapshot: n.stepClass ?? "OPERATIONAL",
           kind: "REWORK" as const,
           reworkId: p.reworkId,
           status: i === 0 ? ("IN_PROCESS" as const) : ("PENDING" as const),
@@ -525,6 +524,8 @@ export async function insertNewLoad(
       processNameSnapshot: st.processName,
       requiresQualitySeal: st.requiresQualitySeal,
       targetMinutesSnapshot: st.targetMinutes,
+      routingSeqSnapshot: st.routingSeq ?? null,
+      stepClassSnapshot: st.stepClass ?? "OPERATIONAL",
       kind: st.kind,
       status: st.status,
       arrivedAt: st.arrivedAt,

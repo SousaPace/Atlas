@@ -25,6 +25,7 @@ export function step(
   code: string,
   name: string,
   requiresQualitySeal = false,
+  routingSeq: number | null = null,
 ): RouteTemplateStep {
   return {
     sequence,
@@ -32,6 +33,8 @@ export function step(
     processCode: code,
     processName: name,
     requiresQualitySeal,
+    routingSeq,
+    stepClass: "OPERATIONAL",
     targetMinutes: 60,
     processActive: true,
   };

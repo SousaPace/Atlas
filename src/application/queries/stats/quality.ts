@@ -16,12 +16,9 @@ import {
 const HOLD_PLACE = Prisma.sql`coalesce(st.process_code_snapshot, h.location_snapshot)`;
 
 export async function getQualityStats(db: PrismaClient, s: StatsScope) {
-  const [holds, reworks, rcv] = await Promise.all([
-    holdStats(db, s),
-    reworkStats(db, s),
-    rcvStats(db, s),
-  ]);
-  return { holds, reworks, rcv };
+  const [holds, reworks] = await Promise.all([holdStats(db, s), reworkStats(db, s)]);
+  // RCV is not a digital step anymore (BR-44): no RCV indicators.
+  return { holds, reworks };
 }
 export type QualityStats = Awaited<ReturnType<typeof getQualityStats>>;
 
@@ -174,33 +171,5 @@ async function reworkStats(db: PrismaClient, s: StatsScope) {
       (r) => r.quantity,
       (r) => r.reason_id,
     ),
-  };
-}
-
-export async function rcvStats(db: PrismaClient, s: StatsScope) {
-  // RCV happens in pre-warehouse, after the route: the process filter does not apply.
-  const rows = await db.$queryRaw<
-    { decision: "APPROVED" | "REJECTED"; reason: string | null; reason_id: string | null }[]
-  >`
-    SELECT r.decision::text AS decision, coalesce(rs.label, r.reason) AS reason, r.reason_id
-      FROM rcv_review r
-      JOIN load l ON l.id = r.load_id
-      LEFT JOIN reason rs ON rs.id = r.reason_id
-     WHERE ${inPeriod(Prisma.sql`r.created_at`, s)} AND ${pnCond(Prisma.sql`l`, s)}
-       AND ${userCond(Prisma.sql`r.user_id`, s)}`;
-  const approved = rows.filter((r) => r.decision === "APPROVED").length;
-  const rejected = rows.length - approved;
-  return {
-    reviews: rows.length,
-    approved,
-    rejected,
-    approvalPct: pct(approved, rows.length),
-    rejectReasons: groupReasons(
-      rows.filter((r) => r.decision === "REJECTED"),
-      (r) => r.reason ?? "Sin motivo",
-      () => 0,
-      (r) => r.reason_id,
-    ),
-    notApplicable: s.processCode !== null,
   };
 }

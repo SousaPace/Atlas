@@ -26,7 +26,6 @@ export type DomainErrorCode =
   | "SEAL_MISSING"
   | "SEAL_DUPLICATE"
   | "SEAL_NOT_REQUIRED"
-  | "RCV_MISSING"
   | "DUPLICATE_ACTION_CONFLICT";
 
 export function isDomainError(e: unknown): e is DomainError {

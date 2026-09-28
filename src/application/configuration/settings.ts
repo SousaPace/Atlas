@@ -13,7 +13,8 @@ import { base, configAction, dateOnly, planDate, reasonText, text } from "./shar
 
 // ───────────────────────── Reason catalog (BR-39) ─────────────────────────
 
-const category = z.enum(["HOLD", "REWORK", "RCV_REJECT", "LOSS", "SCRAP"]);
+// RCV_REJECT stays in the database for history only (BR-44): no new reasons for it.
+const category = z.enum(["HOLD", "REWORK", "LOSS", "SCRAP"]);
 
 export async function createReason(deps: Deps, actor: Actor, raw: unknown) {
   const schema = z.object({

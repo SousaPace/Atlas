@@ -20,7 +20,9 @@ export function evolve(
     case "RETURN_RECEIVED": // informative on the original load
     case "RETURN_DISPOSITIONED": // the accompanying HOLD_RELEASED/SCRAP events change state
     case "SHOP_ORDER_PN_DIFFERS":
-    case "RCV_REJECTED": // the accompanying HOLD_CREATED blocks the load
+    // Legacy (BR-44): RCV is no longer a digital step; old events stay in history untouched.
+    case "RCV_APPROVED":
+    case "RCV_REJECTED":
     case "VALIDATION_CANCELLED":
       return s;
 
@@ -155,7 +157,6 @@ export function evolve(
         workflowState: "IN_PROCESS",
         inventoryState: "PRODUCTION",
         qualityState: s.openHolds.length > 0 ? "HOLD" : "REWORK",
-        rcvApproved: false,
         activeRework: { id: e.payload.reworkId, lastStepId: added[added.length - 1].id },
       };
     }
@@ -197,9 +198,6 @@ export function evolve(
         inventoryState: "PRE_WAREHOUSE",
         currentStepId: null,
       };
-
-    case "RCV_APPROVED":
-      return { ...s, rcvApproved: true };
 
     case "WAREHOUSE_ENTERED":
       return { ...s, inventoryState: "WAREHOUSE" };

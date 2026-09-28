@@ -73,12 +73,12 @@ test("Cycle Counter cannot declare scrap; Quality can", async ({ page, browser }
   await expect(qa.getByText("295", { exact: true })).toBeVisible();
 });
 
-test("return disposition RESTOCK sends the return load to RCV", async ({ page }) => {
+test("return disposition RESTOCK sends the return load to pre-warehouse", async ({ page }) => {
   await login(page, "calidad1");
   await scan(page, "RETURN-LOAD-000001-R1");
   await act(page, "DEVOLUCIÓN: REGRESAR A INVENTARIO", {
     "Nota de resolución": "Material OK tras inspección",
   });
   await expectRegistered(page);
-  await expect(page.getByText("En pre-almacén: falta revisión de RCV.")).toBeVisible();
+  await expect(page.getByText("En pre-almacén: lista para entrada a almacén.")).toBeVisible();
 });

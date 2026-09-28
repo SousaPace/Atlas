@@ -22,8 +22,10 @@ export async function createProduct(deps: Deps, actor: Actor, raw: unknown) {
   const schema = z.object({
     ...base,
     partNumber,
-    description: text(200).min(1, "Escribe la descripción."),
-    unitPrice: money,
+    /** Optional (D8): the source may not provide it. */
+    description: text(200).nullish(),
+    /** Optional (D9): unknown price is NULL, never 0. */
+    unitPrice: money.nullish(),
   });
   return configAction(deps, actor, raw, schema, "CREATE_PRODUCT", async (tx, req, ctx, audit) => {
     if (await tx.product.findUnique({ where: { partNumber: req.partNumber } }))
@@ -31,23 +33,31 @@ export async function createProduct(deps: Deps, actor: Actor, raw: unknown) {
     const p = await tx.product.create({
       data: {
         partNumber: req.partNumber,
-        description: req.description,
-        // The first price covers the product's whole history (BR-36).
-        prices: {
-          create: {
-            unitPrice: req.unitPrice,
-            effectiveFrom: new Date(0),
-            reason: "Precio inicial",
-            createdById: actor.userId,
-          },
-        },
+        description: req.description?.trim() || null,
+        // The first price covers the product's whole history (BR-36); none = unknown.
+        ...(req.unitPrice
+          ? {
+              prices: {
+                create: {
+                  unitPrice: req.unitPrice,
+                  effectiveFrom: new Date(0),
+                  reason: "Precio inicial",
+                  createdById: actor.userId,
+                },
+              },
+            }
+          : {}),
       },
     });
     await audit({
       action: "CREATE_PRODUCT",
       entityType: "product",
       entityId: p.id,
-      after: { partNumber: p.partNumber, description: p.description, unitPrice: req.unitPrice },
+      after: {
+        partNumber: p.partNumber,
+        description: p.description,
+        unitPrice: req.unitPrice ?? null,
+      },
     });
     return { productId: p.id, partNumber: p.partNumber, at: ctx.now.toISOString() };
   });
@@ -57,14 +67,14 @@ export async function updateProduct(deps: Deps, actor: Actor, raw: unknown) {
   const schema = z.object({
     ...base,
     productId: z.uuid(),
-    description: text(200).min(1, "Escribe la descripción."),
+    description: text(200).nullish(),
   });
   return configAction(deps, actor, raw, schema, "UPDATE_PRODUCT", async (tx, req, _ctx, audit) => {
     const before = await tx.product.findUnique({ where: { id: req.productId } });
     if (!before) throw new DomainError("NOT_FOUND", "Número de parte no encontrado.");
     await tx.product.update({
       where: { id: req.productId },
-      data: { description: req.description },
+      data: { description: req.description?.trim() || null },
     });
     await audit({
       action: "UPDATE_PRODUCT",

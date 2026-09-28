@@ -52,7 +52,7 @@ const info = (title: string, body: string): StatNote => ({ kind: "INFO", title, 
 export const HISTORY_NOTES = {
   price: info(
     "Valores (BR-36)",
-    "Cada evento se valúa con el precio vigente en su fecha (historial de precios de Configuración): pérdidas y scrap a la fecha del evento, producción a la entrada a almacén, evolución de inventario al cierre de cada periodo; inventario actual al precio de hoy. Embarques, devoluciones e inventario físico conservan su precio congelado.",
+    'Cada evento se valúa con el precio vigente en su fecha (historial de precios de Configuración): pérdidas y scrap a la fecha del evento, producción a la entrada a almacén, evolución de inventario al cierre de cada periodo; inventario actual al precio de hoy. Embarques, devoluciones e inventario físico conservan su precio congelado. Un PN sin precio es valor DESCONOCIDO, nunca $0: esas piezas se excluyen del monto y se indica cuántas faltan ("incompleto").',
   ),
   role: info(
     "Rol (BR-37)",
@@ -146,7 +146,7 @@ export const TAB_NOTES: Record<StatsTab, StatNote[]> = {
   calidad: [
     info(
       "HOLD",
-      "Creados = HOLDs colocados en el periodo (incluye rechazos RCV y devoluciones). Tiempo promedio = HOLDs liberados en el periodo. Activos = abiertos ahora.",
+      "Creados = HOLDs colocados en el periodo (incluye devoluciones y rechazos RCV históricos). Tiempo promedio = HOLDs liberados en el periodo. Activos = abiertos ahora.",
     ),
     BUSINESS_RULES.formulas,
     HISTORY_NOTES.reasons,

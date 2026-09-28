@@ -102,7 +102,7 @@ describe("prices with effective dates (BR-36)", () => {
       unitPrice: "10",
       effectiveFrom: tuesday.toISOString(),
     });
-    expect((await priceAt(db, p, now)).toString()).toBe("4");
+    expect((await priceAt(db, p, now))?.toString()).toBe("4");
     at(9, 29, 9);
     await exec(fx.users.cc, a, { type: "CHANGE_QUANTITY", newQuantity: 85, reason: "golpe" });
     const s = await resolveStatsScope(
@@ -173,7 +173,7 @@ describe("prices with effective dates (BR-36)", () => {
     });
     const old = await db.productPrice.findUniqueOrThrow({ where: { id: initial.id } });
     expect(old).toMatchObject({ status: "SUPERSEDED", supersededById: fixed.priceId });
-    expect((await priceAt(db, p, now)).toString()).toBe("4.5");
+    expect((await priceAt(db, p, now))?.toString()).toBe("4.5");
     expect(await audits("CORRECT_PRICE")).toHaveLength(1);
 
     // History rows cannot be deleted or rewritten, even directly in the database.
@@ -264,7 +264,7 @@ describe("products and processes (BR-38)", () => {
       processId: proc.id,
       name: "Inyección alta presión",
       targetMinutes: 75,
-      requiresQualitySeal: false,
+      department: 100,
     });
     const b = await create("PN-2002", 10);
     const step = async (code: string) =>

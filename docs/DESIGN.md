@@ -133,10 +133,10 @@ debe depender de datos maestros que pueden cambiar.
 | ------- | ------------ | ----- |
 | `User` | username (único), displayName, passwordHash, role, active | Un rol por usuario |
 | `Session` | tokenHash (único), userId, createdAt, expiresAt, lastSeenAt, revokedAt, userAgent | Vence al fin del turno (BR-01); logout revoca |
-| `Process` | code (único, p.ej. `900`), name, targetMinutes, requiresQualitySeal, active | Catálogo; sólo 900 requiere Quality (BR-05) |
+| `Process` | code (único, `process_no` de la fuente, p.ej. `42SH000`), name?, department?, targetMinutes, active, data_review_status | Operación. **No** decide Quality (eso es del paso, BR-05) |
 | `Product` | partNumber (único), description, unitPrice (decimal), active | Cambios de precio → auditoría |
 | `ProductRouteVersion` | productId, version, createdBy, createdAt, isCurrent | **Nunca se edita**: cambiar ruta = nueva versión |
-| `ProductRouteStep` | routeVersionId, sequence, processId | UNIQUE(routeVersionId, sequence); 1–15 pasos |
+| `ProductRouteStep` | routeVersionId, sequence (= step_order), processId, routing_seq?, requiresQualitySeal, step_class | UNIQUE(routeVersionId, sequence). `routing_seq` es dato de la fuente y puede repetirse. Límite técnico `MAX_ROUTE_STEPS = 50` (guard, no regla de planta) |
 | `ShopOrder` | number (único), plannedQty, source (MANUAL/EXTERNAL) | **Sin PN fijo** (BR-10); el PN vive en cada carga |
 | `InventorySection` | code, name, referenceImage, active | Croquis = imagen estática |
 | `ProductionTarget` | period (DAY/WEEK/MONTH), productId nullable, quantity, effectiveFrom | |
@@ -194,14 +194,14 @@ dominio a partir de los 4 ejes; nunca se guarda.
 
 ## 6. Invariantes del dominio
 
-1. Una carga no avanza de paso sin sello CYCLE; si el paso requiere Quality (900), además sello QUALITY posterior al CYCLE.
+1. Una carga no avanza de paso sin sello CYCLE; si el paso requiere Quality (bandera congelada del paso; por regla, el de routing_seq 900), además sello QUALITY posterior al CYCLE.
 2. Un paso tiene como máximo un sello de cada tipo (dominio + UNIQUE en BD).
 3. Sólo el rol autorizado puede sellar (servidor; la UI sólo oculta).
 4. La ruta de una carga es inmutable desde su creación; el retrabajo **agrega** pasos
    (kind=REWORK), nunca borra ni reescribe los originales.
 5. Pre-almacén sólo después de completar el último paso de la ruta.
-6. RCV sólo en pre-almacén. Entrada a almacén sólo con RCV aprobado vigente. Un rechazo de RCV
-   exige motivo y coloca un HOLD; nunca regresa la carga a un proceso automáticamente (BR-12).
+6. Pre-almacén → almacén directamente por Warehouse (sin RCV digital, BR-44); un HOLD abierto lo
+   impide.
 7. Carga con HOLD abierto no puede moverse, sellarse, enlazarse, entrar a almacén ni
    embarcarse (ver BR-06 para excepciones).
 8. `quantity ≥ 0`; toda variación de cantidad genera un evento (anterior → nueva → diferencia).
@@ -225,7 +225,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | ---- | --------- | ----------------------- |
 | 0 | Bootstrap: Next, Prisma, PG, Vitest, lint, README | ✅ app levanta, health `db: up`, lint/typecheck/tests verdes |
 | 1 ✅ | Schema + migraciones + triggers; dominio (estados, eventos, permisos, rutas congeladas, sellos, guards); executor con idempotencia y locking | tests de dominio + integración (duplicado, concurrencia, ruta congelada) |
-| 2 ✅ | Flujo principal: crear carga → ticket → escanear → sellos → mover → … → RCV → almacén | flujo completo probado end-to-end contra BD |
+| 2 ✅ | Flujo principal: crear carga → ticket → escanear → sellos → mover → … → pre-almacén → almacén (RCV digital retirado en BR-44) | flujo completo probado end-to-end contra BD |
 | 3 ✅ | Admin: dashboard, buscador global, inventario, ficha de carga, timeline | consultas con tests de integración + e2e laptop/tablet |
 | 4 ✅ | Piso: login por turno, scanner (HID con/sin Enter, cámara), acciones por rol | adelantado en Fase 2; e2e en viewport móvil |
 | 5 ✅ | Enlace, hold, retrabajo, scrap, embarques, devoluciones, corrección de PN | dominio + integración + e2e (teléfono y laptop) |
@@ -244,17 +244,17 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-02 | **Enlace: B conserva su Load ID**; `revision` de B se incrementa (se muestra `LOAD-000002-m1`). El ticket físico de B sigue siendo válido (el QR codifica sólo `LOAD-000002`). |
 | BR-03 | **Enlace: mismo PN y mismo paso actual, sin HOLD; retiro parcial de A permitido.** A queda activa con el remanente, o CERRADA si se retiró completa. Genealogía `A → B (cantidad)`. |
 | BR-04 | **Retrabajo regresa al proceso X y repite X y todos los pasos siguientes** de la ruta congelada. Se agregan pasos `REWORK`; los originales pendientes quedan `SKIPPED`, nunca se borran. |
-| BR-05 | **Sello Quality sólo en el proceso 900.** Procesos que no son 900 → sólo Cycle Counter; Quality no aparece como pendiente. Proceso 900 → Cycle Counter y **después** Quality; el paso se completa sólo con ambos. Implementación: bandera `requiresQualitySeal` en `Process` (activa sólo en 900 en el seed), **copiada a cada paso** al congelar la ruta. |
+| BR-05 | **(Revisada 2026-09-29) Quality en el paso con `routing_seq = 900`.** "900" es el **routing_seq** (hoy `42SH000` SHIP (FINISH)), **no** un `process.code`. Pasos anteriores → sólo Cycle Counter; el paso routing_seq 900 → Cycle Counter y **después** Quality. La necesidad de Quality pertenece al **paso de la ruta** (`ProductRouteStep.requiresQualitySeal`, por defecto `routing_seq == 900`), se congela en `LoadRouteStep.requires_quality_seal` y una versión futura de la ruta puede cambiarla sin tocar cargas existentes. `step_order` = orden real; `routing_seq` = dato de la fuente; `process_no` = operación. |
 | BR-07 | **Validación de Cycle Counter en cada paso**: `Escanear → revisar cantidad → [Confirmar \| Cambiar cantidad \| Cancelar \| Hold]`. Confirmar = sello CC, no modifica cantidad. Cambiar cantidad (disminución) = evento con anterior → nueva → diferencia, proceso, usuario, timestamp; cuenta como pérdida en estadísticas; **no sella** (CC confirma después con la nueva cantidad). Aumento = solicitud de discrepancia que **bloquea** la carga hasta ser aprobada/rechazada (ver BR-17). Cancelar = no cambia estado; se registra evento con motivo. |
 | BR-08 | **Cycle Counter crea cargas.** La impresión se rige por BR-27. |
 | BR-06 | **Colocar HOLD: Cycle Counter, Quality y Admin, directamente** (sin aprobación). Motivo obligatorio, usuario, proceso/ubicación, timestamp, comentario opcional. Bloquea el avance de inmediato. **Liberar HOLD: Quality o Admin**, con comentario. |
-| BR-18 | **El 900 no es obligatorio en toda ruta.** La ruta congelada de cada carga determina qué es obligatorio. Si la ruta incluye 900 → CC + Quality en ese paso. Si no lo incluye → puede llegar a almacén sin 900. Nunca usar `process === 900` como condición universal de entrada a almacén. |
+| BR-18 | **El 900 no es obligatorio en toda ruta.** La ruta congelada de cada carga determina qué es obligatorio (sus pasos con `requiresQualitySeal`). Nunca usar `routing_seq`/`process` 900 como condición universal de entrada a almacén. (Hoy las 416 rutas reales terminan en routing_seq 900.) |
 | BR-17 | **Aumento de cantidad**: CC solicita (anterior, propuesta, diferencia, motivo, proceso, usuario, timestamp); la carga queda bloqueada. **ADMIN aprueba o rechaza** en V1. Aprobado → cambia la cantidad con evento. Rechazado → conserva la cantidad y registra el rechazo. Quality no participa. |
-| BR-12 | **Rechazo de RCV**: motivo obligatorio; la carga queda en **HOLD** en pre-almacén, sin poder entrar a almacén. No regresa automáticamente a ningún proceso. Quality o Admin liberan el HOLD; después RCV vuelve a revisar. |
+| BR-12 | ~~Rechazo de RCV~~ **Retirada por BR-44.** Si Quality detecta un problema en pre-almacén coloca un HOLD normal (BR-06). |
 | BR-10 | **Shop Order**: captura manual o por escaneo. No está atado a un único PN; si se usa con otro PN se permite y se registra `SHOP_ORDER_PN_DIFFERS` (auditable). La identidad de trazabilidad es el Load ID. |
 | BR-23 | **Cantidad 0**: CC puede llevar la carga a 0 con motivo obligatorio. Queda `DEPLETED` (terminal), no se borra, conserva todo el historial y no puede continuar ni entrar a almacén. |
 | BR-24 | **FOB**: un embarque que salió es definitivo. No hay flujo de "reabrir embarque"; todo retorno pasa por devolución/RMA. |
-| BR-22 | **FORKLIFT** mueve físicamente la carga al siguiente proceso y a pre-almacén; no valida nada (ni CC, ni Quality, ni RCV). Flujo: CC valida → FORKLIFT mueve → siguiente proceso; al terminar la ruta: última validación → FORKLIFT a pre-almacén → RCV → almacén. Cada movimiento registra carga, origen, destino, usuario y timestamp. |
+| BR-22 | **FORKLIFT** mueve físicamente la carga al siguiente proceso y a pre-almacén; no valida nada (ni CC, ni Quality, ni RCV). Flujo: CC valida → FORKLIFT mueve → siguiente proceso; al terminar la ruta: última validación (routing_seq 900: CC + Quality) → FORKLIFT a pre-almacén → almacén. Cada movimiento registra carga, origen, destino, usuario y timestamp. |
 | BR-20 | **Enlace: FORKLIFT** (escanea origen, luego destino, confirma). **Retrabajo: QUALITY** solicita/autoriza; **ADMIN** como excepción administrativa (queda marcado `administrative`). CC y FORKLIFT no autorizan retrabajos. |
 | BR-04b | **Retrabajo parcial = carga hija** con Load ID nuevo `LOAD-000001-R1` (`-R2`, …; anidable) y ticket propio. El padre conserva su ID y el resto de piezas. El historial NO se copia: la hija referencia al padre por genealogía (`SPLIT`). La hija corre la ruta de retrabajo (X y siguientes, pasos `REWORK`). |
 | Scrap | **QUALITY y ADMIN** registran scrap. CC registra *pérdida de conteo*, nunca scrap (eventos distintos: `QUANTITY_ADJUSTED` vs `SCRAP_RECORDED`). Con HOLD abierto el scrap normal está bloqueado; existe la acción explícita **"Resolver HOLD a scrap"** (libera con resolución `SCRAP` + registra scrap, auditado). Todo a scrap ⇒ cantidad 0, `DEPLETED` + calidad `SCRAP`. |
@@ -263,26 +263,31 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-11 | **Corrección de PN (ADMIN)**: evento `PN_CORRECTED` con PN anterior, nuevo, motivo, usuario y hora; **la ruta congelada no cambia**. Cambiar la ruta de una carga existente sería otra operación administrativa explícita (no implementada en V1). |
 | Login | Auditoría de acceso: `LOGIN_SUCCESS`, `LOGIN_FAILED` (con razón: usuario desconocido/inactivo/contraseña), `LOGIN_BLOCKED` (intentos durante el bloqueo), con usuario intentado, IP y user agent. Nunca se guardan contraseñas. (Registros previos al 2026-09-25 usan `LOGIN`.) |
 | BR-25 | **Enlace (V1, sin excepciones):** ambas cargas en **producción**, **mismo PN** (aunque otra PN tenga la misma ruta), **mismo proceso**, **mismo estado de validación**, **misma ruta restante**, ninguna en **HOLD**, **retrabajo**, **almacén** ni **embarcada**. Se suman cantidades; ambas conservan ID, historial y genealogía; el origen vaciado queda `CLOSED`, nunca se borra. Otros estados serán una regla independiente. |
-| BR-26 | **Devolución que vuelve a inventario pasa por RCV:** devolución → carga de devolución (HOLD) → disposición de Calidad → pre-almacén → **RCV** → almacén. Nunca aparece como inventario disponible antes. Si RCV rechaza: HOLD (BR-12). Vínculos conservados: carga original, embarque, ShipmentItem, cantidad, motivo, disposición. El HOLD automático de la devolución **solo** se resuelve con la disposición (no con "liberar HOLD" ni "HOLD a scrap"). |
-| BR-27 | **Impresión:** crear carga ≠ imprimir. Permisos: **Cycle Counter** (cualquier carga), **Warehouse** (devoluciones y material en pre-almacén/almacén), **Admin** (cualquiera). Quality/Forklift/RCV no imprimen. El servidor decide PRINT vs **REPRINT** (según historial); la reimpresión exige **motivo**, nunca crea otra carga ni otro Load ID. Auditoría `TICKET_PRINT` / `TICKET_REPRINT` con Load ID, usuario, timestamp y motivo. |
+| BR-26 | **Devolución que vuelve a inventario pasa por pre-almacén:** devolución → carga de devolución (HOLD) → disposición de Calidad → pre-almacén → almacén (RCV en papel, BR-44). Nunca aparece como inventario disponible antes. Vínculos conservados: carga original, embarque, ShipmentItem, cantidad, motivo, disposición. El HOLD automático de la devolución **solo** se resuelve con la disposición (no con "liberar HOLD" ni "HOLD a scrap"). |
+| BR-27 | **Impresión:** crear carga ≠ imprimir. Permisos: **Cycle Counter** (cualquier carga), **Warehouse** (devoluciones y material en pre-almacén/almacén), **Admin** (cualquiera). Quality/Forklift no imprimen (el rol RCV es legado, BR-44). El servidor decide PRINT vs **REPRINT** (según historial); la reimpresión exige **motivo**, nunca crea otra carga ni otro Load ID. Auditoría `TICKET_PRINT` / `TICKET_REPRINT` con Load ID, usuario, timestamp y motivo. |
 | BR-28 | **Un retrabajo abierto a la vez** por carga, y **nunca con HOLD abierto** (total o parcial). Primero se resuelve la situación actual. Una **devolución** puede ir a retrabajo por disposición (`REWORK`), **como la carga de devolución**, usando la ruta congelada de la carga original como referencia; la original nunca se reabre. (Interpretación: el retrabajo de una carga hija es de la hija; el padre puede separar otra hija si él mismo no tiene retrabajo ni HOLD abiertos.) |
 | BR-15 | **Inventario físico = verificación, no ajuste.** Una diferencia (sistema 500, físico 487 → −13) se registra y concilia; ATLAS **nunca** modifica cantidades por el inventario. Cualquier corrección posterior se hace con los flujos operativos auditados. El resultado de cada campaña se conserva para medir precisión y detectar localizaciones con discrepancias recurrentes. |
 | BR-29 | **Inventario mensual por campañas**, independiente de los roles globales. ADMIN crea la campaña, agrega localizaciones (catálogo con alcance esperado: procesos y/o etapas) y asigna personas por localización con **funciones temporales**: CONTADOR, AUDITOR, VALIDADOR, CORREDOR, recolección de marbetes, coordinación (varias personas por función). Ciclo: Preparación → Conteo (se toma el **corte** de ATLAS) → Conciliación → Cerrada. **CONTADOR** captura a ciegas (nunca ve sistema ni diferencia). **AUDITOR** concilia línea por línea; **VALIDADOR** valida la localización (todas las líneas con diferencia/alerta conciliadas); **ADMIN** supervisa todo. Quien fue contador de una localización (asignado o con capturas) no audita ni valida esa localización. Capturas inmutables (solo anulación propia con motivo mientras el conteo está abierto). |
 | BR-30 | **Duplicados:** se conservan todas las capturas, no se bloquean ni reemplazan, y **no se suman**. Misma localización → "posible doble conteo"; distinta → "posible error de ubicación". El Auditor elige la captura válida o la cantidad verificada. También se marcan: fuera de su localización, cambió durante el conteo, creada después del corte, inactiva en ATLAS, código desconocido, no contada (faltante). |
-| BR-16 | Almacén es una etapa posterior a la ruta (pre-almacén → RCV → almacén), no un paso de la ruta. RCV aplica a toda carga antes de almacén (requisito del documento maestro). |
+| BR-16 | Almacén es una etapa posterior a la ruta (pre-almacén → almacén), no un paso de la ruta. `42SH000` SHIP (FINISH) es el **último paso productivo** de la ruta, no el embarque: no crea un Shipment (BR-13 sigue siendo independiente). |
 | BR-36 | **Precios con historial y vigencia (2026-09-28).** Cada PN tiene registros `precio + vigente desde`; un cambio nunca sobrescribe ni borra el anterior. Se pueden programar precios futuros. Nunca dos precios vigentes al mismo tiempo para un PN (único por PN + vigencia). Un precio ya vigente no se borra: se **corrige** con motivo (queda el registro reemplazado); un precio futuro que aún no aplica se puede **cancelar** con motivo. Todo auditado (usuario, hora). Estadísticas valúan con el precio vigente en la fecha del evento; los embarques conservan su precio congelado. Cierra DG-01. |
 | BR-37 | **Cambio de rol permitido.** ADMIN puede cambiar el rol de un usuario (se cierran sus sesiones). Cada evento guarda el rol del actor en ese momento (`actor_role`). Cierra DG-02 (eventos anteriores sin rol: se muestra el rol actual, marcado). |
 | BR-38 | **Desactivación lógica, nunca borrado.** Producto inactivo: no permite cargas nuevas ni aparece para nuevas operaciones; las cargas existentes siguen normal y conserva rutas, precios e historial. Proceso inactivo: no se agrega a rutas nuevas; **no puede desactivarse mientras esté en una ruta vigente** (primero se publica una ruta sin él); las cargas con ese proceso en su ruta congelada lo completan normal. Nunca se modifica una ruta congelada. Activar/desactivar exige motivo y queda auditado; reactivar es la misma entidad. |
-| BR-39 | **Catálogo de motivos (DG-04).** Motivos configurables por categoría (HOLD, retrabajo, rechazo RCV, pérdida de conteo, scrap). En piso se elige un motivo del catálogo y se puede agregar comentario libre. Los motivos se desactivan, nunca se borran; los registros guardan el motivo usado (id + texto al momento). |
+| BR-39 | **Catálogo de motivos (DG-04).** Motivos configurables por categoría (HOLD, retrabajo, pérdida de conteo, scrap; "rechazo RCV" sólo como histórico, BR-44). En piso se elige un motivo del catálogo y se puede agregar comentario libre. Los motivos se desactivan, nunca se borran; los registros guardan el motivo usado (id + texto al momento). |
 | BR-40 | **Metas por PN y opcionalmente turno/proceso (DG-05).** No se exige configurar todas las combinaciones; se usa la meta más específica que exista (ver §10). Una meta nueva con vigencia reemplaza a la anterior desde su fecha; nunca se borra historial. |
 | BR-41 | **Turnos con vigencia (DG-06).** El horario de turnos tiene fecha de vigencia; un cambio no modifica el histórico: cada evento se interpreta con el horario vigente el día en que ocurrió. Todo cambio de configuración queda auditado y no se borra configuración histórica referenciada. |
+| BR-44 | **RCV se realiza externamente en papel por Quality y no forma parte del workflow digital de ATLAS (2026-09-29).** Flujo: … → routing_seq 900 (CC + Quality) → FORKLIFT → pre-almacén → almacén (Warehouse). No hay sello, aprobación ni rechazo RCV digital; la entrada a almacén no lo exige. Legado conservado sólo para historia/auditoría: eventos `RCV_APPROVED`/`RCV_REJECTED`, tabla `rcv_review`, enum `RcvDecision`, categoría de motivo `RCV_REJECT` y el rol `RCV` (no asignable; usuarios existentes sólo consultan). |
+| BR-45 | **Clase del paso de ruta** (`OPERATIONAL` / `SYSTEM` / `REVIEW_REQUIRED`), versionada con la ruta y congelada en la carga. Definición conceptual (2026-09-29): **OPERATIONAL** → puede requerir CC y movimiento físico según la ruta; **SYSTEM** → paso administrativo/de sistema, por defecto sin sello CC ni movimiento físico; **REVIEW_REQUIRED** → comportamiento no confirmado. La importación no decide por el nombre: todo paso importado queda `REVIEW_REQUIRED`. Reclasificar = publicar una nueva versión de la ruta (nunca cambia rutas congeladas). La mecánica de piso de SYSTEM y REVIEW_REQUIRED sigue pendiente (BR-48). |
+| BR-46 | **Calidad del dato ≠ estado operativo.** `data_review_status` (OK / REVIEW) + notas en Product y Process; `REVIEW` no desactiva nada. Los PN importados quedan activos. |
+| BR-47 | **Precio desconocido ≠ $0.** Un PN puede no tener precio (NULL). Ningún valor monetario lo suma como $0: se excluye del monto y se indica cuántas piezas/líneas quedan sin precio ("incompleto"). Los embarques guardan `unit_price_snapshot` NULL si no había precio. |
+| B6 | **Datos simulados vs reales.** Además de `DATA_MODE` del entorno, la base guarda su marca en `system_config.dataMode` (el seed pone `MOCK`; la importación real pone `REAL`). El seed se niega en una base `REAL`; el importador se niega con `DATA_MODE≠REAL`, en una base `MOCK`, o en una base sin marca que ya tenga productos/procesos. |
 
 ### 8.2 BUSINESS RULE REQUIRED (pendientes)
 
 | ID | Situación | Comportamiento provisional (sin inventar regla) |
 | -- | --------- | ------------------------------------------------ |
 | BR-31 | **Canal lateral del conteo ciego:** un Contador con rol global (p. ej. Calidad o Cycle Counter) puede abrir la ficha de piso de una carga y ver su cantidad mientras la campaña está en conteo. ¿Se oculta la cantidad en todas las pantallas para quien es Contador durante el conteo, o basta con la disciplina operativa (normalmente la operación se detiene durante el inventario)? | Hoy la pantalla de conteo no revela cantidades; las fichas de piso sí (sin cambios). |
-| BR-19 | ¿Se requiere alguna validación adicional para entrar a almacén cuando la ruta no incluye 900? | Sólo aplica lo general: ruta completa + pre-almacén + RCV. |
+| BR-19 | ¿Se requiere alguna validación adicional para entrar a almacén cuando la ruta no incluye 900? | Sólo aplica lo general: ruta completa + pre-almacén, sin HOLD. |
 | BR-06c | ¿Qué acciones siguen permitidas con HOLD abierto (scrap, retrabajo)? | Bloquea todo excepto consultar, liberar y colocar otro HOLD. |
 | BR-09 | ¿Alguien marca "inicio de proceso" o el tiempo se mide desde la llegada al paso? | Se registra llegada (movimiento) y completado (sello). No hay acción "iniciar". |
 | BR-21 | ¿ADMIN puede dar sellos CC/Quality o crear cargas? | No (sólo los roles nombrados). |
@@ -292,6 +297,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-35 | **Fórmulas**: % de cumplimiento de validaciones (¿cantidad o también oportunidad/tiempo?) y % de producción que entra a retrabajo (¿sobre qué base?). | Validaciones = sellos dados ÷ sellos requeridos de los pasos alcanzados en el periodo (sin límite de tiempo). Retrabajo = piezas enviadas a retrabajo ÷ piezas producidas (BR-32) en el mismo periodo. |
 | BR-42 | **Catálogo de motivos vacío.** ¿Qué pasa si una categoría no tiene motivos configurados? | Se acepta texto libre en esa categoría (no se bloquea la planta). En cuanto hay un motivo activo, la lista es obligatoria y el texto libre se rechaza. |
 | BR-43 | **Vigencias y correcciones de configuración.** ¿Quién/cuándo? | Horario de turnos: desde mañana o después (cancelable antes de iniciar). Metas: desde hoy o después; una meta ya aplicada no se corrige, se reemplaza con otra fila (no hay corrección retroactiva de metas). Precio: futuro o "desde ahora"; corregir un precio aplicado revalúa lo que se valuó con él (excepto embarques). Un Admin no puede cambiar su propio rol ni desactivarse. Contraseña mínima 8 caracteres. |
+| BR-48 | **Qué hacen en piso los pasos `SYSTEM` y `REVIEW_REQUIRED`** (qué representan `42OT999` System Generated Inventory, `42CM000` y demás ambiguos; ¿cómo avanza la carga por un paso SYSTEM?). | Nada se asume: un paso SYSTEM/REVIEW_REQUIRED no pide CC, Quality ni montacargas, no se salta y no bloquea cargas existentes. Candado provisional: **no se pueden crear cargas** cuya ruta vigente tenga pasos SYSTEM o REVIEW_REQUIRED (mensaje BR-48) hasta clasificarlos en una nueva versión de ruta. Las cargas ya existentes (rutas congeladas OPERATIONAL) no cambian. |
 
 ## 9. Deuda técnica conocida
 
@@ -353,6 +359,26 @@ Guardas en la base (además de la aplicación): `product_price` y `shift_schedul
 pasan de ACTIVE a SUPERSEDED/CANCELLED; `production_target` es inmutable; `reason` no se borra; índices únicos
 parciales impiden dos precios u horarios vigentes a la vez y dos metas de la misma serie en la misma fecha.
 
-En piso, HOLD, rechazo RCV, pérdida de conteo (disminución), scrap y retrabajo eligen motivo del catálogo
+En piso, HOLD, pérdida de conteo (disminución), scrap y retrabajo eligen motivo del catálogo
 (+ comentario libre); los registros guardan id y texto del motivo al momento (BR-39, BR-42).
+
+## 12. Catálogo real: importación inicial (bootstrap)
+
+Flujo: `bd_inicial_trazabilidad.xlsx` → `pnpm catalog:import` → PostgreSQL → ATLAS. La aplicación **nunca** lee
+Excel; después de importar, el catálogo se administra en Configuración (versiones de ruta, activar/desactivar,
+precios). `process colored 1.xlsb` es sólo fuente original/validación.
+
+- `pnpm catalog:import <archivo.xlsx>` → **DRY-RUN** por defecto (no escribe nada; `--report salida.json`).
+  `--apply` escribe en una sola transacción (candados B6) y registra `catalog_import` (hash, fecha, quién,
+  conteos, warnings, reporte) + `audit_log` por cada alta.
+- Idempotente por claves naturales: Process por `code`, Product por `part_number`; nunca sobrescribe lo que
+  ya existe (sólo completa campos NULL y reporta conflictos). Ruta idéntica (orden, operación, routing_seq) →
+  nada; distinta → **nueva** `ProductRouteVersion`. Las cargas existentes conservan su ruta congelada.
+- Fiel a la fuente: se conservan todas las filas en `step_order` (duplicados incluidos, B4); `routing_seq` no
+  es clave; `requiresQualitySeal = (routing_seq == 900)`; clase `REVIEW_REQUIRED`; descripción de PN y precio
+  NULL (D8, D9); procesos sin descripción/departamento con NULL y `REVIEW` (D4/D5); `is_core_107` sólo como
+  `source_metadata` (D10); discrepancias Sheet1 vs Sheet4 (AC126X01R0, AC205X15, AC206X05R1) quedan como nota
+  DATA REVIEW del PN (se usa Sheet4, D1–D3).
+- Sin decisión humana nada se "limpia": todo lo sospechoso queda como **DATA REVIEW** en el reporte y en las
+  notas del PN/proceso (visible en Configuración).
 

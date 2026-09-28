@@ -9,10 +9,8 @@ export function requirementText(r: Requirement): string {
       return `Falta sello de Calidad en ${r.step}.`;
     case "MOVE":
       return `Lista para mover a ${r.to}.`;
-    case "RCV":
-      return "En pre-almacén: falta revisión de RCV.";
     case "WAREHOUSE_ENTRY":
-      return "RCV aprobado: lista para entrada a almacén.";
+      return "En pre-almacén: lista para entrada a almacén.";
     case "RELEASE_HOLD":
       return "En HOLD: Calidad o Admin deben liberarla.";
     case "RESOLVE_DISCREPANCY":

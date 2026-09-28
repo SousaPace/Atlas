@@ -63,7 +63,16 @@ export async function getProductsConfig(db: PrismaClient, now: Date) {
         isCurrent: r.isCurrent,
         createdAt: r.createdAt.toISOString(),
         codes: r.steps.map((s) => s.process.code),
+        steps: r.steps.map((s) => ({
+          order: s.sequence,
+          code: s.process.code,
+          routingSeq: s.routingSeq,
+          requiresQualitySeal: s.requiresQualitySeal,
+          stepClass: s.stepClass,
+        })),
       })),
+      dataReviewStatus: p.dataReviewStatus,
+      dataReviewNotes: p.dataReviewNotes,
     };
   });
 }
@@ -83,9 +92,11 @@ export async function getProcessesConfig(db: PrismaClient) {
     id: p.id,
     code: p.code,
     name: p.name,
+    department: p.department,
     targetMinutes: p.targetMinutes,
-    requiresQualitySeal: p.requiresQualitySeal,
     active: p.active,
+    dataReviewStatus: p.dataReviewStatus,
+    dataReviewNotes: p.dataReviewNotes,
     inCurrentRoutes: [...new Set(p.routeSteps.map((s) => s.routeVersion.product.partNumber))],
   }));
 }

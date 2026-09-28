@@ -10,7 +10,6 @@ const REQUIREMENT_ACTION: Record<Exclude<Requirement["kind"], "NONE">, Action> =
   CYCLE_SEAL: "cycle.confirm",
   QUALITY_SEAL: "quality.seal",
   MOVE: "load.move",
-  RCV: "rcv.approve",
   WAREHOUSE_ENTRY: "warehouse.enter",
   RELEASE_HOLD: "hold.release",
   RESOLVE_DISCREPANCY: "quantity.resolveIncrease",
@@ -20,7 +19,6 @@ export const REQUIREMENT_LABELS: Record<Exclude<Requirement["kind"], "NONE">, st
   CYCLE_SEAL: "Validación Cycle Counter",
   QUALITY_SEAL: "Sello de Calidad",
   MOVE: "Mover (montacargas)",
-  RCV: "Revisión RCV",
   WAREHOUSE_ENTRY: "Entrada a almacén",
   RELEASE_HOLD: "Liberar HOLD",
   RESOLVE_DISCREPANCY: "Aprobar/rechazar aumento",
@@ -32,7 +30,6 @@ const ACTIVITY = {
   cycleSeals: ["CYCLE_SEALED"],
   qualitySeals: ["QUALITY_SEALED"],
   moves: ["PROCESS_MOVED", "PRE_WAREHOUSE_ENTERED"],
-  rcv: ["RCV_APPROVED", "RCV_REJECTED"],
   warehouse: ["WAREHOUSE_ENTERED"],
   holds: ["HOLD_CREATED"],
   quantity: ["QUANTITY_ADJUSTED", "QUANTITY_INCREASE_REQUESTED"],
@@ -109,7 +106,7 @@ export async function getUserStats(db: PrismaClient, s: StatsScope) {
   }
   for (const c of counts) get(c.username, c.display_name, c.role).inventoryCounts += Number(c.n);
 
-  // Validations (seals and RCV decisions) by the role the actor HAD at that moment (BR-37).
+  // Validations (CC and Quality seals) by the role the actor HAD at that moment (BR-37).
   // Events recorded before the role was stored fall back to the current role (counted apart).
   const byRole = new Map<
     Role,
@@ -117,7 +114,6 @@ export async function getUserStats(db: PrismaClient, s: StatsScope) {
       role: Role;
       cycleSeals: number;
       qualitySeals: number;
-      rcv: number;
       users: Set<string>;
       legacy: number;
     }
@@ -127,15 +123,12 @@ export async function getUserStats(db: PrismaClient, s: StatsScope) {
       ? "cycleSeals"
       : ACTIVITY.qualitySeals.includes(e.type as never)
         ? "qualitySeals"
-        : ACTIVITY.rcv.includes(e.type as never)
-          ? "rcv"
-          : null;
+        : null;
     if (!kind) continue;
     const g = byRole.get(e.event_role) ?? {
       role: e.event_role,
       cycleSeals: 0,
       qualitySeals: 0,
-      rcv: 0,
       users: new Set<string>(),
       legacy: 0,
     };

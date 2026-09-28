@@ -7,7 +7,7 @@ import type { Tx } from "@/infrastructure/db/types";
 export const REASON_CATEGORY_LABELS: Record<ReasonCategory, string> = {
   HOLD: "HOLD",
   REWORK: "Retrabajo",
-  RCV_REJECT: "Rechazo RCV",
+  RCV_REJECT: "Rechazo RCV (legado)",
   LOSS: "Pérdida de conteo",
   SCRAP: "Scrap",
 };
@@ -54,18 +54,11 @@ export async function withCatalogReason(
 ): Promise<LoadCommand> {
   switch (cmd.type) {
     case "PLACE_HOLD":
-    case "REJECT_RCV":
     case "RECORD_SCRAP":
     case "RESOLVE_HOLD_TO_SCRAP":
     case "START_REWORK": {
       const category: ReasonCategory =
-        cmd.type === "PLACE_HOLD"
-          ? "HOLD"
-          : cmd.type === "REJECT_RCV"
-            ? "RCV_REJECT"
-            : cmd.type === "START_REWORK"
-              ? "REWORK"
-              : "SCRAP";
+        cmd.type === "PLACE_HOLD" ? "HOLD" : cmd.type === "START_REWORK" ? "REWORK" : "SCRAP";
       const r = await resolveCatalogReason(tx, category, cmd);
       return { ...cmd, reason: r.reason ?? "", reasonId: r.reasonId };
     }

@@ -266,8 +266,6 @@ describe("moving", () => {
       "CONFIRM_CYCLE",
       "CHANGE_QUANTITY",
       "SEAL_QUALITY",
-      "APPROVE_RCV",
-      "REJECT_RCV",
       "ENTER_WAREHOUSE",
       "PLACE_HOLD",
       "RELEASE_HOLD",
@@ -287,8 +285,9 @@ describe("roles (server-side authorization in the domain)", () => {
     [CC, { type: "MOVE" }],
     [FORK, { type: "PLACE_HOLD", reason: "x" }],
     [CC, { type: "RELEASE_HOLD", holdId: "h", comment: "x" }],
-    [QA, { type: "APPROVE_RCV" }],
+    // Legacy RCV role (BR-44): keeps read access only.
     [RCV, { type: "ENTER_WAREHOUSE" }],
+    [RCV, { type: "SEAL_QUALITY" }],
   ] as [Actor, LoadCommand][])("%o cannot %o", (who, cmd) => {
     expectFail(newLoad(), cmd, who, "FORBIDDEN");
   });
@@ -335,7 +334,7 @@ describe("HOLD (BR-06)", () => {
   });
 });
 
-describe("RCV and warehouse", () => {
+describe("pre-warehouse and warehouse (RCV is on paper, BR-44)", () => {
   function completeRoute(s: LoadSnapshot): LoadSnapshot {
     s = advanceToStep(s, "900");
     s = run(s, { type: "CONFIRM_CYCLE" }, CC);
@@ -343,28 +342,28 @@ describe("RCV and warehouse", () => {
     return run(s, { type: "MOVE" }, FORK);
   }
 
-  it("RCV before finishing the route fails", () => {
-    expectFail(newLoad(), { type: "APPROVE_RCV" }, RCV, "INVALID_STATE", /pre-almacén/);
-    const at900 = advanceToStep(newLoad(), "900");
-    expectFail(at900, { type: "APPROVE_RCV" }, RCV, "INVALID_STATE");
-  });
-
-  it("last move goes to pre-warehouse", () => {
+  it("last move goes to pre-warehouse, which is ready for warehouse entry", () => {
     const s = completeRoute(newLoad());
     expect(s.inventoryState).toBe("PRE_WAREHOUSE");
     expect(s.workflowState).toBe("ROUTE_COMPLETED");
     expect(s.currentStepId).toBeNull();
-    expect(nextRequirement(s)).toEqual({ kind: "RCV" });
+    expect(nextRequirement(s)).toEqual({ kind: "WAREHOUSE_ENTRY" });
   });
 
-  it("warehouse without RCV fails; with RCV succeeds", () => {
+  it("warehouse entry needs no digital RCV", () => {
     let s = completeRoute(newLoad());
-    expectFail(s, { type: "ENTER_WAREHOUSE" }, WH, "RCV_MISSING");
-    s = run(s, { type: "APPROVE_RCV" }, RCV);
-    expectFail(s, { type: "APPROVE_RCV" }, RCV, "SEAL_DUPLICATE");
     s = run(s, { type: "ENTER_WAREHOUSE" }, WH);
     expect(s.inventoryState).toBe("WAREHOUSE");
     expect(displayStatus(s)).toBe("COMPLETED");
+    expectFail(s, { type: "ENTER_WAREHOUSE" }, WH, "INVALID_STATE");
+  });
+
+  it("there is no RCV command anymore", () => {
+    const s = completeRoute(newLoad());
+    expect(() =>
+      handleLoadCommand(s, { type: "APPROVE_RCV" } as unknown as LoadCommand, WH, testCtx()),
+    ).toThrow();
+    expect(availableCommands(s, WH)).toEqual(["ENTER_WAREHOUSE", "RECORD_TICKET_PRINT"]);
   });
 
   it("warehouse before pre-warehouse fails", () => {
@@ -377,46 +376,18 @@ describe("RCV and warehouse", () => {
     s = run(s, { type: "MOVE" }, FORK);
     s = run(s, { type: "CONFIRM_CYCLE" }, CC);
     s = run(s, { type: "MOVE" }, FORK);
-    s = run(s, { type: "APPROVE_RCV" }, RCV);
     s = run(s, { type: "ENTER_WAREHOUSE" }, WH);
     expect(s.inventoryState).toBe("WAREHOUSE");
     expect(s.steps.every((st) => !st.seals.QUALITY)).toBe(true);
   });
 
-  it("RCV rejection requires a reason and places a HOLD; no automatic return (BR-12)", () => {
-    const s0 = completeRoute(newLoad());
-    expectFail(s0, { type: "REJECT_RCV", reason: " " }, RCV, "INVALID_INPUT");
-    const d = handleLoadCommand(s0, { type: "REJECT_RCV", reason: "Rebaba" }, RCV, testCtx());
-    expect(d.events.map((e) => e.type)).toEqual(["RCV_REJECTED", "HOLD_CREATED"]);
-    let s = d.state;
-    expect(s.inventoryState).toBe("PRE_WAREHOUSE"); // stays where it was
-    expect(s.currentStepId).toBeNull();
-    expect(s.openHolds[0]).toMatchObject({
-      reason: "Rechazo RCV: Rebaba",
-      location: "Pre-almacén",
-      createdById: RCV.userId,
-    });
+  it("a HOLD in pre-warehouse blocks warehouse entry until Quality/Admin release it", () => {
+    let s = completeRoute(newLoad());
+    s = run(s, { type: "PLACE_HOLD", reason: "Etiqueta dañada" }, QA);
     expectFail(s, { type: "ENTER_WAREHOUSE" }, WH, "LOAD_ON_HOLD");
-    expectFail(s, { type: "APPROVE_RCV" }, RCV, "LOAD_ON_HOLD");
-    s = run(
-      s,
-      { type: "RELEASE_HOLD", holdId: s.openHolds[0].id, comment: "retrabajado fuera de sistema" },
-      QA,
-    );
-    s = run(s, { type: "APPROVE_RCV" }, RCV);
+    s = run(s, { type: "RELEASE_HOLD", holdId: s.openHolds[0].id, comment: "reetiquetada" }, QA);
     s = run(s, { type: "ENTER_WAREHOUSE" }, WH);
     expect(s.inventoryState).toBe("WAREHOUSE");
-  });
-
-  it("RCV cannot reject before pre-warehouse, and only RCV rejects", () => {
-    expectFail(newLoad(), { type: "REJECT_RCV", reason: "x" }, RCV, "INVALID_STATE");
-    expectFail(completeRoute(newLoad()), { type: "REJECT_RCV", reason: "x" }, QA, "FORBIDDEN");
-  });
-
-  it("held load cannot get RCV nor enter warehouse", () => {
-    let s = completeRoute(newLoad());
-    s = run(s, { type: "PLACE_HOLD", reason: "Auditoría" }, QA);
-    expectFail(s, { type: "APPROVE_RCV" }, RCV, "LOAD_ON_HOLD");
   });
 });
 

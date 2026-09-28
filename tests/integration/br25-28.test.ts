@@ -52,7 +52,7 @@ async function rejects(p: Promise<unknown>, code: string) {
   expect((e as DomainError).code).toBe(code);
 }
 async function toWarehouse(code: string) {
-  const { cc, qa, fork, rcv, wh } = fx.users;
+  const { cc, qa, fork, wh } = fx.users;
   for (let i = 0; i < 3; i++) {
     await exec(cc, code, { type: "CONFIRM_CYCLE" });
     await exec(fork, code, { type: "MOVE" });
@@ -60,7 +60,6 @@ async function toWarehouse(code: string) {
   await exec(cc, code, { type: "CONFIRM_CYCLE" });
   await exec(qa, code, { type: "SEAL_QUALITY" });
   await exec(fork, code, { type: "MOVE" });
-  await exec(rcv, code, { type: "APPROVE_RCV" });
   await exec(wh, code, { type: "ENTER_WAREHOUSE" });
 }
 async function shippedReturn() {
@@ -137,8 +136,8 @@ describe("BR-27 printing and reprinting", () => {
   });
 });
 
-describe("BR-28 return rework and BR-26 RCV gate", () => {
-  it("disposition REWORK reworks the RETURN load (original untouched), then pre-warehouse → RCV", async () => {
+describe("BR-28 return rework and BR-26 warehouse gate", () => {
+  it("disposition REWORK reworks the RETURN load (original untouched), then pre-warehouse → warehouse", async () => {
     const { original, ret } = await shippedReturn();
     const origBefore = await db.load.findUniqueOrThrow({
       where: { code: original },
@@ -177,12 +176,14 @@ describe("BR-28 return rework and BR-26 RCV gate", () => {
     await exec(fx.users.cc, ret, { type: "CONFIRM_CYCLE" });
     await exec(fx.users.qa, ret, { type: "SEAL_QUALITY" });
     await exec(fx.users.fork, ret, { type: "MOVE" });
-    await rejects(exec(fx.users.wh, ret, { type: "ENTER_WAREHOUSE" }), "RCV_MISSING");
-    await exec(fx.users.rcv, ret, { type: "REJECT_RCV", reason: "Faltan piezas" });
-    await rejects(exec(fx.users.wh, ret, { type: "ENTER_WAREHOUSE" }), "LOAD_ON_HOLD");
     expect(await db.load.findUniqueOrThrow({ where: { code: ret } })).toMatchObject({
-      qualityState: "HOLD",
+      qualityState: "OK",
       inventoryState: "PRE_WAREHOUSE",
+    });
+    // BR-44: no digital RCV — the warehouse enters it directly.
+    await exec(fx.users.wh, ret, { type: "ENTER_WAREHOUSE" });
+    expect(await db.load.findUniqueOrThrow({ where: { code: ret } })).toMatchObject({
+      inventoryState: "WAREHOUSE",
     });
   });
 

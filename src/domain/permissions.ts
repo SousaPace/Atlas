@@ -20,8 +20,6 @@ export const PERMISSIONS = {
   "load.move": ["FORKLIFT"], // BR-22: only records the physical move; validates nothing
   "hold.place": ["CYCLE_COUNTER", "QUALITY", "ADMIN"], // BR-06
   "hold.release": ["QUALITY", "ADMIN"], // BR-06
-  "rcv.approve": ["RCV"],
-  "rcv.reject": ["RCV"], // BR-12: rejection always places a HOLD
   "warehouse.enter": ["WAREHOUSE"],
   "load.link": ["FORKLIFT"], // BR-20
   "rework.start": ["QUALITY", "ADMIN"], // BR-20: request+authorize; ADMIN as administrative exception
@@ -50,8 +48,6 @@ export const ACTION_LABELS: Record<Action, string> = {
   "load.move": "mover cargas",
   "hold.place": "colocar HOLD",
   "hold.release": "liberar HOLD",
-  "rcv.approve": "aprobar RCV",
-  "rcv.reject": "rechazar en RCV",
   "warehouse.enter": "dar entrada a almacén",
   "load.link": "enlazar cargas",
   "rework.start": "solicitar/autorizar retrabajo",

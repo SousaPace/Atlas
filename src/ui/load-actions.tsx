@@ -112,16 +112,6 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
       build: () => ({ type: "MOVE" }),
       confirmText: () => `Mover de ${step} a ${view.nextStepLabel}.`,
     });
-  if (has("APPROVE_RCV"))
-    defs.push({
-      key: "rcv-ok",
-      type: "APPROVE_RCV",
-      label: "APROBAR RCV",
-      tone: "primary",
-      fields: ["comment"],
-      build: (v) => ({ type: "APPROVE_RCV", comment: v.comment || null }),
-      confirmText: () => `Aprobar RCV de ${formatQty(q)} piezas.`,
-    });
   if (has("ENTER_WAREHOUSE"))
     defs.push({
       key: "wh",
@@ -206,19 +196,6 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
         return `${formatQty(q)} → ${formatQty(n)}: pérdida de ${formatQty(q - n)} piezas en ${step}. Después debes CONFIRMAR.`;
       },
     });
-  if (has("REJECT_RCV"))
-    defs.push({
-      key: "rcv-no",
-      type: "REJECT_RCV",
-      label: "RECHAZAR EN RCV",
-      tone: "danger",
-      fields: ["reason", "comment"],
-      reasonLabel: "Motivo del rechazo",
-      reasonCatalog: () => pick("RCV_REJECT"),
-      check: (v) => (hasReason(v, pick("RCV_REJECT")) ? null : "Indica el motivo del rechazo."),
-      build: (v) => ({ type: "REJECT_RCV", ...reasonFields(v, pick("RCV_REJECT")) }),
-      confirmText: () => "La carga quedará en HOLD y no podrá entrar a almacén.",
-    });
   if (has("PLACE_HOLD"))
     defs.push({
       key: "hold",
@@ -267,7 +244,7 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
         check: (v) => (v.note.trim() ? null : "Escribe la nota de disposición."),
         build: (v) => ({ type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: v.note }),
         confirmText: () =>
-          "Se libera el HOLD de devolución; la carga pasa por RCV antes de entrar a almacén.",
+          "Se libera el HOLD de devolución; la carga vuelve a pre-almacén y de ahí a almacén.",
       },
       {
         key: "ret-rework",
@@ -289,7 +266,7 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
         }),
         confirmText: (v) => {
           const to = view.reworkTargets.find((t) => String(t.position) === v.returnTo)?.label ?? "";
-          return `Esta carga de devolución (no la original) regresa a ${to} y repite los procesos siguientes; después pre-almacén → RCV → almacén.`;
+          return `Esta carga de devolución (no la original) regresa a ${to} y repite los procesos siguientes; después pre-almacén → almacén.`;
         },
       },
       {

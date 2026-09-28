@@ -18,9 +18,10 @@ test("configuration: product + route + scheduled price, reason, user; every chan
   await page.getByText("AL-1234-Z").click(); // expand the row
   const row = page.locator("details").filter({ hasText: "AL-1234-Z" });
   page.once("dialog", (d) => d.accept());
-  await row.getByLabel(/Procesos en orden/).fill("100, 150, 200");
+  // One step per line: CODE routing_seq (the routing_seq 900 step requires Quality).
+  await row.getByLabel(/Pasos en orden/).fill("100 100\n150 150\n900 900");
   await row.getByRole("button", { name: "Publicar nueva versión" }).click();
-  await expect(row.getByText(/v1 \(vigente\) — 100 → 150 → 200/)).toBeVisible();
+  await expect(row.getByText(/v1 \(vigente\) · 3 pasos/)).toBeVisible();
 
   // A future price (BR-36): the current one stays in force until then.
   await row.getByLabel("Nuevo precio *").fill("12");

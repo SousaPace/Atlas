@@ -16,8 +16,13 @@ export type Ctx = { now: Date; newId: () => string };
 
 export type SealSnapshot = { userId: string; quantity: number; at: Date };
 
+export type StepClass = "OPERATIONAL" | "SYSTEM" | "REVIEW_REQUIRED";
+
 export type StepSnapshot = {
   targetMinutes?: number | null;
+  /** Source routing sequence (informational; may repeat). Order is `position`. */
+  routingSeq?: number | null;
+  stepClass?: StepClass;
   id: string;
   position: number;
   processId: string;
@@ -67,8 +72,6 @@ export type LoadSnapshot = {
   steps: StepSnapshot[]; // ordered by position
   openHolds: HoldSnapshot[];
   pendingDiscrepancy: DiscrepancySnapshot | null;
-  /** RCV approved AFTER the latest rework started (a rework invalidates earlier approvals). */
-  rcvApproved: boolean;
   /** Rework in progress on this load: completes when its last step completes. */
   activeRework: { id: string; lastStepId: string } | null;
   /** Customer-return load still waiting for Quality's disposition (BR-14). */
@@ -84,5 +87,6 @@ export function currentStep(s: LoadSnapshot): StepSnapshot | null {
 }
 
 export function stepLabel(st: Pick<StepSnapshot, "processCode" | "processName">): string {
-  return `${st.processCode} ${st.processName}`;
+  // An operation whose description is unknown in the source shows only its code.
+  return st.processName ? `${st.processCode} ${st.processName}` : st.processCode;
 }

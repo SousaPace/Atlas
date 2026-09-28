@@ -25,12 +25,14 @@ export async function currentInventory(db: PrismaClient, s: StatsScope) {
       loads: bigint;
       pieces: bigint;
       value: string;
+      unpriced: bigint;
     }[]
   >`
     SELECT l.inventory_state::text AS stage, p.part_number, p.description,
            st.process_code_snapshot AS process_code, st.process_name_snapshot AS process_name,
            count(*) AS loads, sum(l.quantity) AS pieces,
-           sum(l.quantity * coalesce(product_price_at(p.id, ${s.now}), 0))::text AS value
+           coalesce(sum(l.quantity * product_price_at(p.id, ${s.now})), 0)::text AS value,
+           coalesce(sum(l.quantity) FILTER (WHERE product_price_at(p.id, ${s.now}) IS NULL), 0) AS unpriced
       FROM load l
       JOIN product p ON p.id = l.product_id
       LEFT JOIN load_route_step st ON st.id = l.current_step_id
@@ -40,12 +42,13 @@ export async function currentInventory(db: PrismaClient, s: StatsScope) {
   const r = rows.map((x) => ({
     stage: x.stage,
     pn: x.part_number,
-    description: x.description,
+    description: x.description ?? "",
     processCode: x.process_code,
     processName: x.process_name,
     loads: Number(x.loads),
     pieces: Number(x.pieces),
     value: Number(x.value),
+    unpriced: Number(x.unpriced),
   }));
 
   const byStage = STAGES.map((stage) => {
@@ -56,6 +59,7 @@ export async function currentInventory(db: PrismaClient, s: StatsScope) {
       loads: g.reduce((a, x) => a + x.loads, 0),
       pieces: g.reduce((a, x) => a + x.pieces, 0),
       value: round2(g.reduce((a, x) => a + x.value, 0)),
+      unpricedPieces: g.reduce((a, x) => a + x.unpriced, 0),
     };
   });
 
@@ -97,6 +101,8 @@ export async function currentInventory(db: PrismaClient, s: StatsScope) {
       loads: byStage.reduce((a, x) => a + x.loads, 0),
       pieces: byStage.reduce((a, x) => a + x.pieces, 0),
       value: round2(byStage.reduce((a, x) => a + x.value, 0)),
+      /** D9: pieces without a price are not valued; value is incomplete when > 0. */
+      unpricedPieces: byStage.reduce((a, x) => a + x.unpricedPieces, 0),
     },
     byStage,
     byPn: [...pnMap.values()].sort((a, b) => b.pieces - a.pieces),
@@ -124,10 +130,11 @@ export async function inventoryEvolution(db: PrismaClient, s: StatsScope) {
     ? Prisma.sql`x.stage = 'PRODUCTION' AND x.process = ${s.processCode}`
     : Prisma.sql`TRUE`;
   const rows = await db.$queryRaw<
-    { key: string; stage: Stage; loads: bigint; pieces: bigint; value: string }[]
+    { key: string; stage: Stage; loads: bigint; pieces: bigint; value: string; unpriced: bigint }[]
   >`
     SELECT b.key, x.stage, count(*) AS loads, sum(x.qty) AS pieces,
-           sum(x.qty * coalesce(product_price_at(p.id, b.at), 0))::text AS value
+           coalesce(sum(x.qty * product_price_at(p.id, b.at)), 0)::text AS value,
+           coalesce(sum(x.qty) FILTER (WHERE product_price_at(p.id, b.at) IS NULL), 0) AS unpriced
       FROM unnest(${points.map((p) => p.key)}::text[],
                   ${points.map((p) => p.at.toISOString())}::text[]::timestamptz[]) AS b(key, at)
      CROSS JOIN load l
@@ -151,6 +158,7 @@ export async function inventoryEvolution(db: PrismaClient, s: StatsScope) {
       ...byStage,
       pieces: STAGES.reduce((a, st) => a + byStage[st], 0),
       value: round2(STAGES.reduce((a, st) => a + Number(at(st)?.value ?? 0), 0)),
+      unpricedPieces: STAGES.reduce((a, st) => a + Number(at(st)?.unpriced ?? 0), 0),
     };
   });
 }

@@ -2,7 +2,8 @@ import { expect, test } from "@playwright/test";
 import { act, expectRegistered, login, operator, scan, sql } from "./helpers";
 
 // Seed: LOAD-000011 AL-5520-B at 100 · LOAD-000012 AL-3308-C at 100 · LOAD-000010 waiting move
-// LOAD-000005 at 900 waiting Quality · LOAD-000003 pre-warehouse waiting RCV · LOAD-000008 blocked
+// LOAD-000005 at 900 waiting Quality · LOAD-000003 pre-warehouse awaiting entry ·
+// LOAD-000004 pre-warehouse on HOLD · LOAD-000008 blocked
 
 test("unauthenticated users are sent to login", async ({ page }) => {
   await page.goto("/piso/carga/LOAD-000001");
@@ -131,18 +132,19 @@ test("CC takes a load to zero: it becomes VACÍA and stays in the system", async
   await expect(page.getByRole("button", { name: /CONFIRMAR/ })).toHaveCount(0);
 });
 
-test("RCV rejects with reason → HOLD; warehouse cannot enter", async ({ page, browser }) => {
-  await login(page, "rcv1");
+test("pre-warehouse goes straight to the warehouse (no digital RCV); a HOLD blocks it", async ({
+  page,
+}) => {
+  await login(page, "almacen1");
+  await scan(page, "LOAD-000004"); // HOLD by Quality in pre-warehouse
+  await expect(page.getByRole("button", { name: /ALMACÉN/ })).toHaveCount(0);
   await scan(page, "LOAD-000003");
-  await act(page, "RECHAZAR EN RCV", {
-    "Motivo del rechazo": "Etiqueta dañada o ilegible",
-    Comentario: "Caja rota",
-  });
+  await expect(page.getByText("En pre-almacén: lista para entrada a almacén.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /RCV/ })).toHaveCount(0);
+  await act(page, "DAR ENTRADA A ALMACÉN");
   await expectRegistered(page);
-  await expect(page.getByText("HOLD: Rechazo RCV: Etiqueta dañada o ilegible")).toBeVisible();
-  const wh = await operator(browser, "almacen1", test.info().project.use);
-  await scan(wh, "LOAD-000003");
-  await expect(wh.getByRole("button", { name: /ALMACÉN/ })).toHaveCount(0);
+  const rcv = await sql<{ n: string }>("SELECT count(*)::text AS n FROM rcv_review");
+  expect(rcv[0].n).toBe("0");
 });
 
 test("Admin approves a pending quantity increase", async ({ page }) => {

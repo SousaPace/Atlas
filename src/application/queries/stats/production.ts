@@ -17,7 +17,7 @@ import {
  * at that moment. Provisional — BUSINESS RULE REQUIRED BR-32 (docs/DESIGN.md §8.2):
  * - only the FIRST warehouse entry of each load counts (a re-entry after rework is not new
  *   production);
- * - return loads (customer returns restocked through RCV) are not production;
+ * - return loads (customer returns restocked to the warehouse) are not production;
  * - a rework child split off a parent that had already entered the warehouse is not counted
  *   again (those pieces were already produced).
  */
@@ -27,7 +27,7 @@ export type ProducedRow = {
   productId: string;
   partNumber: string;
   description: string;
-  unitPrice: number;
+  unitPrice: number | null;
   qty: number;
   at: Date;
   startedAt: Date;
@@ -40,8 +40,8 @@ export async function producedRows(db: PrismaClient, s: StatsScope): Promise<Pro
       code: string;
       product_id: string;
       part_number: string;
-      description: string;
-      unit_price: string;
+      description: string | null;
+      unit_price: string | null;
       qty: number | null;
       at: Date;
       started_at: Date;
@@ -53,7 +53,7 @@ export async function producedRows(db: PrismaClient, s: StatsScope): Promise<Pro
        WHERE e.type = 'WAREHOUSE_ENTERED'
        ORDER BY e.load_id, e.id)
     SELECT l.id AS load_id, l.code, p.id AS product_id, p.part_number, p.description,
-           coalesce(product_price_at(p.id, f.occurred_at), 0)::text AS unit_price, f.occurred_at AS at,
+           product_price_at(p.id, f.occurred_at)::text AS unit_price, f.occurred_at AS at,
            ${qtyAfterEvent(Prisma.sql`f`)} AS qty,
            (SELECT min(c.occurred_at) FROM load_event c WHERE c.load_id = l.id) AS started_at
       FROM first_wh f
@@ -72,8 +72,8 @@ export async function producedRows(db: PrismaClient, s: StatsScope): Promise<Pro
     code: r.code,
     productId: r.product_id,
     partNumber: r.part_number,
-    description: r.description,
-    unitPrice: Number(r.unit_price),
+    description: r.description ?? "",
+    unitPrice: r.unit_price === null ? null : Number(r.unit_price),
     qty: r.qty ?? 0,
     at: r.at,
     startedAt: r.started_at,
@@ -165,7 +165,7 @@ export async function getProductionStats(
   for (const r of produced) {
     const g = byPnMap.get(r.partNumber) ?? {
       pn: r.partNumber,
-      description: r.description,
+      description: r.description ?? "",
       pieces: 0,
       loads: 0,
     };
@@ -197,7 +197,9 @@ export async function getProductionStats(
     totals: {
       pieces,
       loads: produced.length,
-      value: round2(produced.reduce((a, r) => a + r.qty * r.unitPrice, 0)),
+      value: round2(produced.reduce((a, r) => a + r.qty * (r.unitPrice ?? 0), 0)),
+      // D9: pieces without price are not valued at 0; the value is incomplete when > 0.
+      unpricedPieces: produced.filter((r) => r.unitPrice === null).reduce((a, r) => a + r.qty, 0),
     },
     target,
     series,

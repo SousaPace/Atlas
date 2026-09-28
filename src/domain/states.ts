@@ -4,6 +4,11 @@
  */
 export const ROLES = ["ADMIN", "CYCLE_COUNTER", "QUALITY", "FORKLIFT", "WAREHOUSE", "RCV"] as const;
 export type Role = (typeof ROLES)[number];
+/**
+ * Roles that can be given to users. RCV stays in ROLES only so legacy users and history keep
+ * working (BR-44: RCV is done on paper by Quality, outside ATLAS).
+ */
+export const ASSIGNABLE_ROLES = ROLES.filter((r) => r !== "RCV");
 
 export const WORKFLOW_STATES = [
   "IN_PROCESS",
@@ -38,5 +43,5 @@ export const ROLE_LABELS: Record<Role, string> = {
   QUALITY: "Calidad",
   FORKLIFT: "Montacargas",
   WAREHOUSE: "Almacén",
-  RCV: "RCV",
+  RCV: "RCV (legado)",
 };

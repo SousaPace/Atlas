@@ -18,6 +18,9 @@ import { BarList, ChartTable, StatTable } from "@/ui/stats";
 
 const q = formatQty;
 const money = (n: number) => `$${formatMoney(n)}`;
+/** D9: an unknown price is never $0 — say how much is missing instead. */
+const valueNote = (base: string, unpriced: number) =>
+  unpriced > 0 ? `incompleto: ${q(unpriced)} pzs sin precio` : base;
 const pctText = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("es-MX")} %`);
 const mins = (n: number | null) => (n === null ? "—" : formatMinutes(Math.round(n)));
 const hours = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("es-MX")} h`);
@@ -47,7 +50,7 @@ const RETURN_REASON: Record<string, string> = {
 const RETURN_RESOLUTION: Record<string, string> = {
   PENDING: "Pendiente",
   SCRAP: "Scrap",
-  RESTOCK: "A inventario (vía RCV)",
+  RESTOCK: "A inventario",
   REWORK: "Retrabajo",
 };
 
@@ -59,7 +62,7 @@ const two = "grid gap-3 xl:grid-cols-2";
 export function SummaryTiles({ s }: { s: StatsSummary }) {
   const t = s.production.target;
   return (
-    <div className="grid grid-cols-2 gap-2 md:grid-cols-4 2xl:grid-cols-8">
+    <div className="grid grid-cols-2 gap-2 md:grid-cols-4 2xl:grid-cols-7">
       <Kpi
         label="Producción"
         value={`${q(s.production.pieces)} pzs`}
@@ -72,12 +75,12 @@ export function SummaryTiles({ s }: { s: StatsSummary }) {
       <Kpi
         label="Inventario actual"
         value={`${q(s.inventory.pieces)} pzs`}
-        sub={`${money(s.inventory.value)} a precio de hoy`}
+        sub={`${money(s.inventory.value)} · ${valueNote("a precio de hoy", s.inventory.unpricedPieces)}`}
       />
       <Kpi
         label="Pérdidas"
         value={`${q(s.losses.countPieces + s.losses.scrapPieces)} pzs`}
-        sub={`conteo ${q(s.losses.countPieces)} · scrap ${q(s.losses.scrapPieces)} · ${money(s.losses.value)}`}
+        sub={`conteo ${q(s.losses.countPieces)} · scrap ${q(s.losses.scrapPieces)} · ${money(s.losses.value)}${s.losses.unpricedPieces ? ` (+${q(s.losses.unpricedPieces)} pzs sin precio)` : ""}`}
         tone={s.losses.countPieces + s.losses.scrapPieces ? "hold" : undefined}
       />
       <Kpi
@@ -85,11 +88,6 @@ export function SummaryTiles({ s }: { s: StatsSummary }) {
         value={q(s.holds.active)}
         sub={`${q(s.holds.created)} creados en el periodo`}
         tone={s.holds.active ? "hold" : undefined}
-      />
-      <Kpi
-        label="Aprobación RCV"
-        value={pctText(s.rcv.approvalPct)}
-        sub={`${q(s.rcv.reviews)} revisiones`}
       />
       <Kpi
         label="Embarcado"
@@ -139,7 +137,7 @@ export function ProductionTab({ d, buckets }: { d: ProductionStats; buckets: Buc
         <Kpi
           label="Valor producido"
           value={money(d.totals.value)}
-          sub="precio de la fecha de entrada"
+          sub={valueNote("precio de la fecha de entrada", d.totals.unpricedPieces)}
         />
       </div>
       <Section title="Tendencia de producción">
@@ -224,7 +222,11 @@ export function InventoryTab({ cur, evo }: { cur: CurrentInventory; evo: Invento
             sub={`${q(s.loads)} cargas · ${money(s.value)}`}
           />
         ))}
-        <Kpi label="Valor del inventario" value={money(cur.totals.value)} sub="a precio de hoy" />
+        <Kpi
+          label="Valor del inventario"
+          value={money(cur.totals.value)}
+          sub={valueNote("a precio de hoy", cur.totals.unpricedPieces)}
+        />
       </div>
       <Section title="Evolución histórica del inventario (al cierre de cada periodo)">
         <TimeChart
@@ -323,7 +325,7 @@ export function LossesTab({ d, buckets }: { d: LossStats; buckets: Bucket[] }) {
         <Kpi
           label="Valor perdido total"
           value={money(d.totals.countValue + d.totals.scrapValue)}
-          sub="precio vigente en la fecha de cada evento"
+          sub={valueNote("precio vigente en la fecha de cada evento", d.totals.unpricedPieces)}
         />
         <Kpi
           label="Aumentos aprobados"
@@ -523,7 +525,7 @@ export function ProcessesTab({ d }: { d: ProcessStats }) {
 // ───────────────────────── Calidad ─────────────────────────
 
 export function QualityTab({ d }: { d: QualityStats }) {
-  const { holds, reworks, rcv } = d;
+  const { holds, reworks } = d;
   const tally = (rows: { key: string; count: number; pieces: number }[]) => (
     <StatTable
       rows={rows}
@@ -626,28 +628,6 @@ export function QualityTab({ d }: { d: QualityStats }) {
           />
         </Section>
       </div>
-
-      <h2 className="mt-2 text-sm font-black uppercase tracking-wide text-ink-2">RCV</h2>
-      {rcv.notApplicable && (
-        <p className="text-xs text-ink-2">
-          RCV ocurre en pre-almacén: el filtro de proceso no aplica.
-        </p>
-      )}
-      <div className={grid}>
-        <Kpi label="Aprobaciones" value={q(rcv.approved)} />
-        <Kpi label="Rechazos" value={q(rcv.rejected)} tone={rcv.rejected ? "hold" : undefined} />
-        <Kpi
-          label="% de aprobación"
-          value={pctText(rcv.approvalPct)}
-          sub={`${q(rcv.reviews)} revisiones`}
-        />
-      </div>
-      <Section title="Principales motivos de rechazo RCV">
-        <BarList
-          rows={rcv.rejectReasons.map((r) => ({ key: r.label, label: r.label, value: r.count }))}
-          empty="Sin rechazos en el periodo."
-        />
-      </Section>
     </>
   );
 }
@@ -765,7 +745,13 @@ export function PhysicalTab({ d }: { d: PhysicalStats }) {
         <Kpi
           label="Diferencia sistema vs físico"
           value={t ? `${t.netDiffPieces > 0 ? "+" : ""}${q(t.netDiffPieces)} pzs` : "—"}
-          sub={t ? `${money(t.netDiffValue)} al precio del corte` : undefined}
+          sub={
+            t
+              ? t.unpricedDiffLines
+                ? `${money(t.netDiffValue)} · incompleto: ${t.unpricedDiffLines} líneas sin precio`
+                : `${money(t.netDiffValue)} al precio del corte`
+              : undefined
+          }
         />
         <Kpi
           label="Faltantes"
@@ -895,7 +881,6 @@ export function UsersTab({ d }: { d: UserStats }) {
               },
               { header: "Sellos CC", cell: (r) => q(r.cycleSeals), align: "right" },
               { header: "Sellos Calidad", cell: (r) => q(r.qualitySeals), align: "right" },
-              { header: "Decisiones RCV", cell: (r) => q(r.rcv), align: "right" },
               { header: "Usuarios", cell: (r) => q(r.users), align: "right" },
             ]}
           />
@@ -924,7 +909,6 @@ export function UsersTab({ d }: { d: UserStats }) {
             { header: "Sellos CC", cell: (r) => q(r.cycleSeals), align: "right" },
             { header: "Sellos Calidad", cell: (r) => q(r.qualitySeals), align: "right" },
             { header: "Movimientos", cell: (r) => q(r.moves), align: "right" },
-            { header: "RCV", cell: (r) => q(r.rcv), align: "right" },
             { header: "Entradas almacén", cell: (r) => q(r.warehouse), align: "right" },
             { header: "HOLD", cell: (r) => q(r.holds), align: "right" },
             { header: "Cantidad", cell: (r) => q(r.quantity), align: "right" },
