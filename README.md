@@ -29,20 +29,24 @@ deriva/proyecta a partir de esos eventos.
 ## Instalación
 
 ```bash
-git clone <repo> && cd <repo>
+git clone https://github.com/SousaPace/Atlas.git && cd Atlas
 pnpm install              # también ejecuta `prisma generate`
 cp .env.example .env      # editar credenciales y SESSION_SECRET
 ```
 
 ### Base de datos
 
-Crear un rol y dos bases (desarrollo y test). Ejemplo con `psql` como superusuario:
+Crear un rol y tres bases (desarrollo, pruebas de integración y pruebas de navegador). Ejemplo
+con `psql` como superusuario:
 
 ```sql
 CREATE ROLE trazabilidad LOGIN PASSWORD '<password>' CREATEDB;
 CREATE DATABASE trazabilidad OWNER trazabilidad;
 CREATE DATABASE trazabilidad_test OWNER trazabilidad;
+CREATE DATABASE trazabilidad_e2e OWNER trazabilidad;
 ```
+
+Después: `pnpm db:deploy` (migraciones) y `pnpm db:seed` (datos simulados) en la de desarrollo.
 
 `CREATEDB` es necesario para la *shadow database* que usa `prisma migrate dev`.
 
@@ -59,8 +63,8 @@ CREATE DATABASE trazabilidad_test OWNER trazabilidad;
 | `INSECURE_COOKIES`  | Solo para despliegues en HTTP sin TLS (ver Deployment)             |
 
 > **WSL con el repo en `/mnt/c`:** los cambios de archivos no generan eventos y el servidor de
-> desarrollo no recarga. Opciones: mover el repo a `~/` (recomendado) o arrancar con polling:
-> `NEXT_WATCH_POLL_MS=1000 pnpm dev` (usa más CPU).
+> desarrollo no recarga (el polling `NEXT_WATCH_POLL_MS=1000 pnpm dev` no siempre funciona con
+> Turbopack). Recomendado: clonar el repo dentro de Linux, en `~/`.
 
 ## Comandos
 
@@ -93,10 +97,37 @@ tiene eventos, sellos y auditoría reales.
 | `calidad1` | QUALITY | `planta123` |
 | `monta1` | FORKLIFT | `planta123` |
 | `almacen1` | WAREHOUSE | `planta123` |
-| `rcv1` | RCV | `planta123` |
 
 Para recrear la base de desarrollo desde cero: `pnpm db:reset` (**borra todos los datos**; solo
-en desarrollo).
+en desarrollo). RCV ya no es un rol digital: se hace en papel fuera de ATLAS (BR-44).
+
+### Catálogo real (importación inicial)
+
+Los archivos fuente están versionados en [`data/source/`](data/source/README.md). El importador
+carga Part Numbers, procesos y rutas en PostgreSQL; la app nunca lee Excel.
+
+```bash
+pnpm catalog:import data/source/bd_inicial_trazabilidad.xlsx                    # DRY-RUN (no escribe)
+pnpm catalog:import data/source/bd_inicial_trazabilidad.xlsx --report r.json    # + reporte completo
+DATA_MODE=REAL pnpm catalog:import data/source/bd_inicial_trazabilidad.xlsx --apply
+```
+
+`--apply` solo escribe con `DATA_MODE=REAL` y en una base que no esté marcada como simulada
+(`MOCK`); es idempotente (repetirlo no duplica nada). Detalles y reglas: `docs/DESIGN.md` §12.
+**Pendiente antes de producción:** BR-48 (pasos `SYSTEM`/`REVIEW_REQUIRED`).
+
+### Migrar a otra computadora
+
+Lo que **no** está en git y hay que recrear: `.env` (desde `.env.example`), las bases de datos
+(sección *Base de datos*; los datos simulados salen de `pnpm db:seed`) y `node_modules`
+(`pnpm install`). Pasos:
+
+1. Instalar Node 24+, pnpm (`corepack enable`) y PostgreSQL 15+.
+2. `git clone https://github.com/SousaPace/Atlas.git` (en WSL, dentro de `~/`).
+3. `pnpm install` y `cp .env.example .env` (llenar contraseñas y un `SESSION_SECRET` nuevo).
+4. Crear las tres bases, `pnpm db:deploy`, `pnpm db:test:deploy` y `pnpm db:seed`.
+5. Verificar: `pnpm check` (lint + tipos + pruebas) y `pnpm dev`.
+6. Pruebas de navegador (opcional): `pnpm exec playwright install --with-deps chromium`.
 
 ### Pruebas de navegador (e2e)
 
