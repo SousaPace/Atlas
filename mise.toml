@@ -1,0 +1,4 @@
+# Tool versions for ATLAS (https://mise.jdx.dev). `mise install` inside the repo installs them.
+# pnpm comes from package.json "packageManager" through corepack.
+[tools]
+node = "24.21.0"

@@ -116,18 +116,20 @@ DATA_MODE=REAL pnpm catalog:import data/source/bd_inicial_trazabilidad.xlsx --ap
 (`MOCK`); es idempotente (repetirlo no duplica nada). Detalles y reglas: `docs/DESIGN.md` §12.
 **Pendiente antes de producción:** BR-48 (pasos `SYSTEM`/`REVIEW_REQUIRED`).
 
-### Migrar a otra computadora
+### Migrar a otra computadora (Ubuntu / WSL2)
 
-Lo que **no** está en git y hay que recrear: `.env` (desde `.env.example`), las bases de datos
-(sección *Base de datos*; los datos simulados salen de `pnpm db:seed`) y `node_modules`
-(`pnpm install`). Pasos:
+```bash
+git clone https://github.com/SousaPace/Atlas.git ~/works/Atlas   # en WSL: dentro de Linux, no en /mnt/c
+cd ~/works/Atlas
+./setup.sh            # opciones: --no-system, --no-e2e, --check
+```
 
-1. Instalar Node 24+, pnpm (`corepack enable`) y PostgreSQL 15+.
-2. `git clone https://github.com/SousaPace/Atlas.git` (en WSL, dentro de `~/`).
-3. `pnpm install` y `cp .env.example .env` (llenar contraseñas y un `SESSION_SECRET` nuevo).
-4. Crear las tres bases, `pnpm db:deploy`, `pnpm db:test:deploy` y `pnpm db:seed`.
-5. Verificar: `pnpm check` (lint + tipos + pruebas) y `pnpm dev`.
-6. Pruebas de navegador (opcional): `pnpm exec playwright install --with-deps chromium`.
+`setup.sh` instala paquetes del sistema (PostgreSQL, compiladores), Node 24.21.0 con
+[mise](https://mise.jdx.dev) (versión fijada en `mise.toml`) y pnpm 12.6.0 con corepack; crea `.env`
+con contraseña y `SESSION_SECRET` aleatorios, el rol y las tres bases, aplica migraciones, carga
+los datos simulados e instala el navegador de pruebas. Se puede correr varias veces: nunca
+sobrescribe un `.env` existente ni borra bases. Lo que **no** viaja con git: `.env` y los datos de
+las bases (los simulados se regeneran; el catálogo real se importa con `pnpm catalog:import`).
 
 ### Pruebas de navegador (e2e)
 
