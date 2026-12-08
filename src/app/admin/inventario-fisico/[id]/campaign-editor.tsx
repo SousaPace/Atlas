@@ -20,6 +20,7 @@ import { ROLE_LABELS, type Role } from "@/domain/states";
 import { formatDateTime } from "@/ui/format";
 import { Section } from "@/ui/section";
 import { uuidv4 } from "@/ui/uuid";
+import { useReadOnly } from "@/ui/read-only";
 
 type Campaign = NonNullable<Awaited<ReturnType<typeof getCampaignAdmin>>>;
 
@@ -39,7 +40,8 @@ export function CampaignEditor({ campaign: c }: { campaign: Campaign }) {
     {},
   );
   const [addLoc, setAddLoc] = useState("");
-  const editable = c.status !== "CLOSED";
+  const readOnly = useReadOnly(); // ADMIN_READONLY: sees the campaign, changes nothing
+  const editable = c.status !== "CLOSED" && !readOnly;
 
   function run(fn: () => Promise<ActionResult<unknown>>, ok: string) {
     start(async () => {
@@ -58,13 +60,13 @@ export function CampaignEditor({ campaign: c }: { campaign: Campaign }) {
       {msg && (
         <p
           role={msg.ok ? "status" : "alert"}
-          className={`rounded border-2 p-2 font-bold ${msg.ok ? "border-ok bg-ok-bg text-ok" : "border-hold bg-hold-bg text-hold"}`}
+          className={`rounded-control border p-2 font-semibold ${msg.ok ? "border-ok/30 bg-ok-bg text-ok" : "border-hold/30 bg-hold-bg text-hold"}`}
         >
           {msg.text}
         </p>
       )}
 
-      {c.status !== "CLOSED" && (
+      {!readOnly && c.status !== "CLOSED" && (
         <div className="flex flex-wrap items-center gap-2">
           {!confirm ? (
             <button
@@ -72,16 +74,16 @@ export function CampaignEditor({ campaign: c }: { campaign: Campaign }) {
                 setConfirm(true);
                 advanceId.current = uuidv4();
               }}
-              className="h-12 rounded bg-brand px-4 font-black text-brand-ink"
+              className="h-12 rounded bg-brand px-4 font-semibold text-brand-ink"
             >
               {NEXT[c.status].label}
             </button>
           ) : (
             <>
-              <span className="font-bold">¿Confirmas? Este paso no se puede revertir.</span>
+              <span className="font-semibold">¿Confirmas? Este paso no se puede revertir.</span>
               <button
                 onClick={() => setConfirm(false)}
-                className="h-12 rounded border-2 border-ink px-4 font-bold"
+                className="h-12 rounded-control border border-line-strong px-4 font-semibold"
               >
                 No
               </button>
@@ -99,7 +101,7 @@ export function CampaignEditor({ campaign: c }: { campaign: Campaign }) {
                     return r;
                   }, "Campaña actualizada.")
                 }
-                className="h-12 rounded bg-ok px-4 font-black text-white"
+                className="h-12 rounded bg-ok px-4 font-semibold text-white"
               >
                 Sí, continuar
               </button>
@@ -108,12 +110,12 @@ export function CampaignEditor({ campaign: c }: { campaign: Campaign }) {
         </div>
       )}
 
-      {c.status === "DRAFT" && c.availableLocations.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded border border-line bg-panel p-2">
+      {editable && c.status === "DRAFT" && c.availableLocations.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-control border border-line bg-panel p-2">
           <select
             value={addLoc}
             onChange={(e) => setAddLoc(e.target.value)}
-            className="h-10 rounded border-2 border-ink px-2"
+            className="h-10 rounded-control border border-line-strong px-2"
           >
             <option value="">— Agregar localización —</option>
             {c.availableLocations.map((l) => (
@@ -130,7 +132,7 @@ export function CampaignEditor({ campaign: c }: { campaign: Campaign }) {
                 "Localización agregada.",
               )
             }
-            className="h-10 rounded bg-brand px-3 font-bold text-brand-ink disabled:opacity-40"
+            className="h-10 rounded bg-brand px-3 font-semibold text-brand-ink disabled:opacity-40"
           >
             Agregar
           </button>
@@ -147,7 +149,7 @@ export function CampaignEditor({ campaign: c }: { campaign: Campaign }) {
               title={`${l.code} · ${l.name}`}
               tone={l.validatedAt ? "neutral" : "wait"}
               actions={
-                c.status === "DRAFT" ? (
+                editable && c.status === "DRAFT" ? (
                   <button
                     onClick={() =>
                       run(
@@ -160,7 +162,7 @@ export function CampaignEditor({ campaign: c }: { campaign: Campaign }) {
                     Quitar
                   </button>
                 ) : l.validatedAt ? (
-                  <span className="text-xs font-bold text-ok">
+                  <span className="text-xs font-semibold text-ok">
                     ✓ Validada {formatDateTime(l.validatedAt)}
                   </span>
                 ) : null
@@ -208,7 +210,7 @@ export function CampaignEditor({ campaign: c }: { campaign: Campaign }) {
                       onChange={(e) =>
                         setAssign({ ...assign, [l.id]: { ...a, userId: e.target.value } })
                       }
-                      className="h-9 rounded border-2 border-ink px-1"
+                      className="h-9 rounded-control border border-line-strong px-1"
                     >
                       <option value="">— Persona —</option>
                       {c.users.map((u) => (
@@ -225,7 +227,7 @@ export function CampaignEditor({ campaign: c }: { campaign: Campaign }) {
                           [l.id]: { ...a, fn: e.target.value as InventoryFunction },
                         })
                       }
-                      className="h-9 rounded border-2 border-ink px-1"
+                      className="h-9 rounded-control border border-line-strong px-1"
                     >
                       {INVENTORY_FUNCTIONS.map((f) => (
                         <option key={f} value={f}>
@@ -246,7 +248,7 @@ export function CampaignEditor({ campaign: c }: { campaign: Campaign }) {
                           "Asignación guardada.",
                         )
                       }
-                      className="h-9 rounded bg-brand px-2 text-sm font-bold text-brand-ink disabled:opacity-40"
+                      className="h-9 rounded bg-brand px-2 text-sm font-semibold text-brand-ink disabled:opacity-40"
                     >
                       Asignar
                     </button>

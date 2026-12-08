@@ -7,31 +7,45 @@ import { ROLE_LABELS, type Role } from "./states";
  *
  * Empty arrays are deliberate: the business rule is not defined yet (BUSINESS RULE REQUIRED,
  * see docs/DESIGN.md §8.2). Nobody can perform those actions until the owner decides.
+ *
+ * SUPERADMIN can do everything, everywhere (owner's decision, 2026-12-08): it is in every list,
+ * and wherever the domain grants ADMIN something by role it uses hasAdminAuthority().
  */
 export const PERMISSIONS = {
-  "load.view": ["ADMIN", "CYCLE_COUNTER", "QUALITY", "FORKLIFT", "WAREHOUSE", "RCV"],
-  "load.create": ["CYCLE_COUNTER"], // BR-08
-  "ticket.print": ["CYCLE_COUNTER", "WAREHOUSE", "ADMIN"], // BR-27 (scope per role in the domain)
-  "cycle.confirm": ["CYCLE_COUNTER"], // BR-07
-  "cycle.changeQuantity": ["CYCLE_COUNTER"], // BR-07
-  "cycle.cancel": ["CYCLE_COUNTER"], // BR-07
-  "quantity.resolveIncrease": ["ADMIN"], // BR-17 (V1)
-  "quality.seal": ["QUALITY"], // BR-05
-  "load.move": ["FORKLIFT"], // BR-22: only records the physical move; validates nothing
-  "hold.place": ["CYCLE_COUNTER", "QUALITY", "ADMIN"], // BR-06
-  "hold.release": ["QUALITY", "ADMIN"], // BR-06
-  "warehouse.enter": ["WAREHOUSE"],
-  "load.link": ["FORKLIFT"], // BR-20
-  "rework.start": ["QUALITY", "ADMIN"], // BR-20: request+authorize; ADMIN as administrative exception
-  "scrap.record": ["QUALITY", "ADMIN"], // CC records quantity LOSS, never SCRAP
-  "hold.resolveToScrap": ["QUALITY", "ADMIN"], // explicit, audited HOLD resolution to scrap
-  "shipment.manage": ["WAREHOUSE", "ADMIN"], // BR-13: WAREHOUSE normal flow, ADMIN intervention
-  "return.register": ["QUALITY"], // BR-14
-  "return.disposition": ["QUALITY"], // BR-14
-  "pn.correct": ["ADMIN"], // BR-11
-  "admin.view": ["ADMIN"],
-  "stats.view": ["ADMIN"],
-  "config.manage": ["ADMIN"],
+  "load.view": [
+    "ADMIN",
+    "ADMIN_READONLY",
+    "CYCLE_COUNTER",
+    "QUALITY",
+    "FORKLIFT",
+    "WAREHOUSE",
+    "RCV",
+    "SUPERADMIN",
+  ],
+  "load.create": ["CYCLE_COUNTER", "SUPERADMIN"], // BR-08
+  "ticket.print": ["CYCLE_COUNTER", "WAREHOUSE", "ADMIN", "SUPERADMIN"], // BR-27 (scope per role in the domain)
+  "cycle.confirm": ["CYCLE_COUNTER", "SUPERADMIN"], // BR-07
+  "cycle.changeQuantity": ["CYCLE_COUNTER", "SUPERADMIN"], // BR-07
+  "cycle.cancel": ["CYCLE_COUNTER", "SUPERADMIN"], // BR-07
+  "quantity.resolveIncrease": ["ADMIN", "SUPERADMIN"], // BR-17 (V1)
+  "quality.seal": ["QUALITY", "SUPERADMIN"], // BR-05
+  "load.move": ["FORKLIFT", "SUPERADMIN"], // BR-22: only records the physical move; validates nothing
+  "hold.place": ["CYCLE_COUNTER", "QUALITY", "ADMIN", "SUPERADMIN"], // BR-06
+  "hold.release": ["QUALITY", "ADMIN", "SUPERADMIN"], // BR-06
+  "warehouse.enter": ["WAREHOUSE", "SUPERADMIN"],
+  "load.link": ["FORKLIFT", "SUPERADMIN"], // BR-20
+  "rework.start": ["QUALITY", "ADMIN", "SUPERADMIN"], // BR-20: request+authorize; ADMIN as administrative exception
+  "scrap.record": ["QUALITY", "ADMIN", "SUPERADMIN"], // CC records quantity LOSS, never SCRAP
+  "hold.resolveToScrap": ["QUALITY", "ADMIN", "SUPERADMIN"], // explicit, audited HOLD resolution to scrap
+  "shipment.manage": ["WAREHOUSE", "ADMIN", "SUPERADMIN"], // BR-13: WAREHOUSE normal flow, ADMIN intervention
+  "return.register": ["QUALITY", "SUPERADMIN"], // BR-14
+  "return.disposition": ["QUALITY", "SUPERADMIN"], // BR-14
+  "pn.correct": ["ADMIN", "SUPERADMIN"], // BR-11
+  // ADMIN_READONLY sees every admin screen and download, and can change nothing: it is in no
+  // other list of this matrix.
+  "admin.view": ["ADMIN", "ADMIN_READONLY", "SUPERADMIN"],
+  "stats.view": ["ADMIN", "ADMIN_READONLY", "SUPERADMIN"],
+  "config.manage": ["ADMIN", "SUPERADMIN"],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Action = keyof typeof PERMISSIONS;
@@ -61,6 +75,16 @@ export const ACTION_LABELS: Record<Action, string> = {
   "stats.view": "ver estadísticas",
   "config.manage": "cambiar configuración",
 };
+
+/** Sees administration but performs no action (screens hide every form; the server refuses). */
+export function isReadOnlyRole(role: Role): boolean {
+  return role === "ADMIN_READONLY";
+}
+
+/** ADMIN's administrative authority (any load, campaigns, administrative interventions). */
+export function hasAdminAuthority(role: Role): boolean {
+  return role === "ADMIN" || role === "SUPERADMIN";
+}
 
 export function can(role: Role, action: Action): boolean {
   return (PERMISSIONS[action] as readonly Role[]).includes(role);

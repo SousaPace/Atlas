@@ -33,7 +33,9 @@ export default async function ReconcilePage({ params }: PageProps<"/inventario/c
           ← Mis asignaciones
         </Link>
         {error && (
-          <p className="rounded border-2 border-hold bg-hold-bg p-3 font-bold text-hold">{error}</p>
+          <p className="rounded-control border border-hold/30 bg-hold-bg p-3 font-semibold text-hold">
+            {error}
+          </p>
         )}
         {view && <ReconciliationTable view={view} />}
       </main>

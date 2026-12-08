@@ -59,14 +59,14 @@ export function ReturnForm() {
   if (created) {
     return (
       <div className="flex flex-col gap-2">
-        <p className="rounded border-2 border-ok bg-ok-bg p-3 text-lg font-bold text-ok">
+        <p className="rounded-control border border-ok/30 bg-ok-bg p-3 text-lg font-semibold text-ok">
           ✓ Devolución registrada como <span className="font-mono">{created}</span>. Queda en HOLD
           hasta tu disposición y necesita su ticket (Cycle Counter).
         </p>
         <div className="grid grid-cols-2 gap-2">
           <Link
             href={`/piso/carga/${created}`}
-            className="flex h-14 items-center justify-center rounded bg-brand font-bold text-brand-ink"
+            className="flex h-14 items-center justify-center rounded bg-brand font-semibold text-brand-ink"
           >
             Ver carga
           </Link>
@@ -75,7 +75,7 @@ export function ReturnForm() {
               setCreated(null);
               reset();
             }}
-            className="h-14 rounded border-2 border-ink font-bold"
+            className="h-14 rounded-control border border-line-strong font-semibold"
           >
             Otra devolución
           </button>
@@ -86,11 +86,14 @@ export function ReturnForm() {
 
   return (
     <section
-      className="flex flex-col gap-3 rounded border-2 border-ink bg-panel p-3"
+      className="flex flex-col gap-3 rounded-card border border-line bg-panel p-3 shadow-card"
       aria-live="polite"
     >
       {error && (
-        <p role="alert" className="rounded border-2 border-hold bg-hold-bg p-2 font-bold text-hold">
+        <p
+          role="alert"
+          className="rounded-control border border-hold/30 bg-hold-bg p-2 font-semibold text-hold"
+        >
           {error}
         </p>
       )}
@@ -110,23 +113,21 @@ export function ReturnForm() {
       ) : (
         <>
           <div className="font-semibold">
-            <span className="font-mono text-lg font-black">{c.code}</span> · {c.partNumber} · SO{" "}
+            <span className="font-mono text-lg font-semibold">{c.code}</span> · {c.partNumber} · SO{" "}
             {c.shopOrder}
           </div>
           {c.items.length === 0 ? (
-            <p className="font-bold text-hold">
+            <p className="font-semibold text-hold">
               Esta carga no tiene embarques cerrados; no hay nada que devolver.
             </p>
           ) : (
             <>
               <fieldset className="flex flex-col gap-1">
-                <legend className="text-sm font-bold uppercase text-ink-2">
-                  Embarque de origen
-                </legend>
+                <legend className="text-sm font-semibold text-ink-2">Embarque de origen</legend>
                 {c.items.map((i) => (
                   <label
                     key={i.itemId}
-                    className={`flex items-center gap-2 rounded border-2 p-2 ${itemId === i.itemId ? "border-brand bg-wait-bg" : "border-line"} ${i.available === 0 ? "opacity-50" : ""}`}
+                    className={`flex items-center gap-2 rounded-control border p-2 ${itemId === i.itemId ? "border-accent bg-selected ring-1 ring-accent" : "border-line"} ${i.available === 0 ? "opacity-50" : ""}`}
                   >
                     <input
                       type="radio"
@@ -161,7 +162,7 @@ export function ReturnForm() {
                       setQty(e.target.value.replace(/\D/g, ""));
                       id.current = null;
                     }}
-                    className="h-14 rounded border-2 border-ink px-3 text-2xl font-black"
+                    className="h-14 rounded-control border border-line-strong px-3 text-2xl font-semibold"
                   />
                 </label>
                 <label className="flex flex-col gap-1 font-semibold">
@@ -172,7 +173,7 @@ export function ReturnForm() {
                       setReason(e.target.value as typeof reason);
                       id.current = null;
                     }}
-                    className="h-14 rounded border-2 border-ink bg-white px-2 text-lg"
+                    className="h-14 rounded-control border border-line-strong bg-panel px-2 text-lg"
                   >
                     <option value="">— Elige —</option>
                     <option value="RMA">RMA</option>
@@ -191,15 +192,15 @@ export function ReturnForm() {
                     setNotes(e.target.value);
                     id.current = null;
                   }}
-                  className="rounded border-2 border-ink p-2"
+                  className="rounded-control border border-line-strong p-2"
                 />
               </label>
-              {invalid && itemId && <p className="font-bold text-hold">{invalid}</p>}
+              {invalid && itemId && <p className="font-semibold text-hold">{invalid}</p>}
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={reset}
                   disabled={pending}
-                  className="h-14 rounded border-2 border-ink font-bold"
+                  className="h-14 rounded-control border border-line-strong font-semibold"
                 >
                   CANCELAR
                 </button>
@@ -229,7 +230,7 @@ export function ReturnForm() {
                       }
                     });
                   }}
-                  className="h-14 rounded bg-ok font-black text-white disabled:opacity-40"
+                  className="h-14 rounded bg-ok font-semibold text-white disabled:opacity-40"
                 >
                   {pending ? "REGISTRANDO…" : "REGISTRAR DEVOLUCIÓN"}
                 </button>

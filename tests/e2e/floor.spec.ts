@@ -34,15 +34,15 @@ test("scan → CC confirm → forklift move: each role sees only its actions", a
   await expect(page.getByRole("button", { name: /^MOVER/ })).toHaveCount(0);
   await act(page, "CONFIRMAR 300 PIEZAS");
   await expectRegistered(page);
-  await expect(page.getByText("Lista para mover a 150 Desbarbado.")).toBeVisible();
+  await expect(page.getByText("Lista para mover a 200 trim (troquel).")).toBeVisible();
 
   const fork = await operator(browser, "monta1", { ...test.info().project.use });
   await scan(fork, "LOAD-000011");
   await expect(fork.getByRole("button", { name: /CONFIRMAR/ })).toHaveCount(0);
-  await act(fork, "MOVER A 150 DESBARBADO");
+  await act(fork, "MOVER A 200 TRIM (TROQUEL)");
   await expectRegistered(fork);
   await expect(
-    fork.getByText("Falta validación de Cycle Counter en 150 Desbarbado."),
+    fork.getByText("Falta validación de Cycle Counter en 200 trim (troquel)."),
   ).toBeVisible();
 });
 
@@ -50,7 +50,9 @@ test("forklift cannot move before the Cycle Counter seal", async ({ page }) => {
   await login(page, "monta1");
   await scan(page, "LOAD-000012");
   await expect(page.getByRole("button", { name: /^MOVER/ })).toHaveCount(0);
-  await expect(page.getByText("Falta validación de Cycle Counter en 100 Inyección.")).toBeVisible();
+  await expect(
+    page.getByText("Falta validación de Cycle Counter en 100 DC mach (máquina)."),
+  ).toBeVisible();
 });
 
 test("stale screen: second operator's late confirmation is rejected, not applied", async ({
@@ -66,7 +68,7 @@ test("stale screen: second operator's late confirmation is rejected, not applied
   await act(b, "CONFIRMAR 140 PIEZAS");
   await expect(b.getByText(/cambió mientras la veías/)).toBeVisible();
   await b.getByRole("button", { name: "ACTUALIZAR INFORMACIÓN" }).click();
-  await expect(b.getByText("Lista para mover a 200 Granallado.")).toBeVisible();
+  await expect(b.getByText("Lista para mover a 200 trim (troquel).")).toBeVisible();
   const seals = await sql(
     "SELECT count(*)::int AS n FROM seal s JOIN load l ON l.id = s.load_id WHERE l.code = $1",
     ["LOAD-000012"],

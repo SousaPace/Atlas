@@ -18,8 +18,9 @@
     "db:deploy": "prisma migrate deploy",
     "db:test:deploy": "tsx scripts/with-test-db.ts prisma migrate deploy",
     "db:seed": "prisma db seed",
-    "db:reset": "prisma migrate reset --force",
+    "db:reset": "prisma migrate reset --force && prisma db seed",
     "catalog:import": "tsx scripts/catalog-import.ts",
+    "user:create": "tsx scripts/create-user.ts",
     "postinstall": "prisma generate",
     "check": "pnpm lint && pnpm typecheck && pnpm test",
     "test:e2e": "NEXT_DIST_DIR=.next-e2e next build && playwright test"
@@ -29,6 +30,7 @@
     "@prisma/client": "7.10.0",
     "bwip-js": "^4.11.4",
     "exceljs": "^4.4.0",
+    "lucide-react": "1.84.0",
     "next": "16.3.6",
     "pg": "^8.23.0",
     "react": "19.2.8",

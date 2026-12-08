@@ -34,7 +34,7 @@ test("load detail shows route, seals, holds and the immutable timeline", async (
   await expect(page.getByRole("heading", { name: "Ruta congelada y sellos" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Historial (inmutable)" })).toBeVisible();
   await expect(page.getByText("HOLD colocado", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("900 Inspección final → Pre-almacén")).toBeVisible();
+  await expect(page.getByText("900 fg (producto terminado) → Pre-almacén")).toBeVisible();
   await expect(page.getByRole("button", { name: /LIBERAR HOLD/ })).toBeVisible();
   // the timeline offers no edit/delete controls
   await expect(page.getByRole("button", { name: /editar|eliminar|borrar/i })).toHaveCount(0);
@@ -50,4 +50,18 @@ test("non-admin roles cannot open admin", async ({ page }) => {
   await login(page, "cc1");
   await page.goto("/admin");
   await expect(page).toHaveURL(/\/piso\?denied=1/);
+});
+
+test("load history downloads as Excel; floor roles cannot download it", async ({ page }) => {
+  await login(page, "admin");
+  await page.goto("/admin/cargas/LOAD-000004");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("link", { name: "Descargar Excel" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("historial-LOAD-000004.xlsx");
+  await page.getByRole("button", { name: /Salir|Cerrar sesión/ }).click();
+  await login(page, "cc1");
+  const res = await page.request.get("/api/export/cargas/LOAD-000004/historial");
+  expect(res.status()).toBe(403);
 });

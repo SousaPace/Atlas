@@ -1,37 +1,44 @@
-import Link from "next/link";
+import { Eye } from "lucide-react";
 import { requirePermission } from "@/app/lib/session";
+import { isReadOnlyRole } from "@/domain/permissions";
 import { AppHeader } from "@/ui/app-header";
+import { Banner } from "@/ui/kit";
+import { ContextNav } from "@/ui/nav";
+import { ReadOnlyProvider } from "@/ui/read-only";
 import { AdminSearch } from "./admin-search";
 
 export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
   const user = await requirePermission("admin.view");
-  const link = "rounded px-2 py-1 text-sm font-semibold hover:bg-canvas";
+  const readOnly = isReadOnlyRole(user.role);
   return (
     <>
       <AppHeader user={user} />
-      <div className="flex flex-wrap items-center gap-2 border-b-2 border-ink bg-panel px-3 py-1.5 print:hidden">
-        <nav className="flex gap-1">
-          <Link href="/admin" className={link}>
-            Dashboard
-          </Link>
-          <Link href="/admin/inventario" className={link}>
-            Inventario
-          </Link>
-          <Link href="/admin/inventario-fisico" className={link}>
-            Inventario físico
-          </Link>
-          <Link href="/admin/estadisticas" className={link}>
-            Estadísticas
-          </Link>
-          <Link href="/admin/configuracion" className={link}>
-            Configuración
-          </Link>
-        </nav>
-        <div className="ml-auto">
+      {/* contextual navigation of Admin: text tabs + the global load search */}
+      <div className="flex flex-wrap items-stretch gap-x-4 gap-y-1 border-b border-line bg-panel px-3 sm:px-4 xl:px-5 print:hidden">
+        <div className="h-11 min-w-0">
+          <ContextNav
+            label="Administración"
+            tabs={[
+              { href: "/admin", label: "Dashboard", icon: "dashboard", exact: true },
+              { href: "/admin/inventario", label: "Inventario", icon: "inventario" },
+              { href: "/admin/inventario-fisico", label: "Inventario físico", icon: "fisico" },
+              { href: "/admin/estadisticas", label: "Estadísticas", icon: "estadisticas" },
+              { href: "/admin/configuracion", label: "Configuración", icon: "configuracion" },
+            ]}
+          />
+        </div>
+        <div className="ml-auto flex items-center py-1.5">
           <AdminSearch />
         </div>
       </div>
-      <main className="flex w-full flex-1 flex-col gap-4 p-3">{children}</main>
+      {readOnly && (
+        <Banner tone="info" icon={Eye} role="status" className="rounded-none print:hidden">
+          Solo lectura: puedes consultar y descargar, no hacer cambios.
+        </Banner>
+      )}
+      <main className="flex w-full flex-1 flex-col gap-3 p-3 sm:px-4 xl:px-5">
+        <ReadOnlyProvider value={readOnly}>{children}</ReadOnlyProvider>
+      </main>
     </>
   );
 }

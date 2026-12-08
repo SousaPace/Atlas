@@ -65,10 +65,7 @@ export function ScanInput({
 
   return (
     <div className="flex flex-col gap-2">
-      <label
-        htmlFor="scan"
-        className={hideLabel ? "sr-only" : "text-sm font-bold uppercase tracking-wide text-ink-2"}
-      >
+      <label htmlFor="scan" className={hideLabel ? "sr-only" : "text-sm font-semibold text-ink-2"}>
         {label}
       </label>
       <div className="flex gap-2">
@@ -91,13 +88,13 @@ export function ScanInput({
           autoCorrect="off"
           spellCheck={false}
           placeholder="LOAD-000000"
-          className="h-16 min-w-0 flex-1 rounded border-2 border-ink bg-white px-3 font-mono text-2xl font-bold uppercase"
+          className="h-16 min-w-0 flex-1 rounded-control border border-line-strong bg-panel px-3 font-mono text-2xl font-semibold uppercase"
         />
         <button
           type="button"
           disabled={disabled || !value.trim()}
           onClick={() => submit(value)}
-          className="h-16 rounded bg-brand px-4 text-lg font-bold text-brand-ink disabled:opacity-40"
+          className="h-16 rounded bg-brand px-4 text-lg font-semibold text-brand-ink disabled:opacity-40"
         >
           IR
         </button>
@@ -106,7 +103,7 @@ export function ScanInput({
         <button
           type="button"
           onClick={() => setCamera(true)}
-          className="h-12 rounded border-2 border-brand font-bold text-brand"
+          className="h-12 rounded-control border border-line-strong bg-panel font-semibold text-brand"
         >
           <IconCamera className="mr-2 align-[-0.1em]" />
           Usar cámara
@@ -115,7 +112,7 @@ export function ScanInput({
       {error && (
         <p
           role="alert"
-          className="rounded border-2 border-hold bg-hold-bg p-2 font-semibold text-hold"
+          className="rounded-control border border-hold/30 bg-hold-bg p-2 font-semibold text-hold"
         >
           {error}
         </p>
@@ -196,8 +193,8 @@ function CameraScanner({
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black">
       <video ref={videoRef} playsInline muted className="min-h-0 flex-1 object-cover" />
-      {error && <p className="bg-hold p-3 text-center font-bold text-white">{error}</p>}
-      <button onClick={onClose} className="h-16 bg-white text-lg font-bold">
+      {error && <p className="bg-hold p-3 text-center font-semibold text-white">{error}</p>}
+      <button onClick={onClose} className="h-16 bg-panel text-lg font-semibold">
         Cerrar cámara
       </button>
     </div>

@@ -6,6 +6,8 @@ import {
 import { code128Svg, qrSvg } from "@/infrastructure/printing/svg";
 
 const mm = (v: number) => `${v}mm`;
+const LABEL_FONT =
+  'ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
 /**
  * Browser rendering of the physical ticket, same geometry as the ZPL (100 × 150 mm portrait).
@@ -24,7 +26,9 @@ export function TicketLabel({ t }: { t: TicketData }) {
   return (
     <div
       className="ticket-sheet relative overflow-hidden bg-white shadow-lg ring-1 ring-line"
-      style={{ width: mm(L.width), height: mm(L.length) }}
+      // The label keeps its own type stack: the app's UI font (Inter) must never change the
+      // printed physical ticket.
+      style={{ width: mm(L.width), height: mm(L.length), fontFamily: LABEL_FONT }}
       aria-label={`Ticket ${t.loadCode}`}
     >
       <div

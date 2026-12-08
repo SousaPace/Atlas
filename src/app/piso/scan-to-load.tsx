@@ -24,7 +24,7 @@ export function ScanToLoad({
         disabled={pending}
         onScan={(code) => start(() => router.push(`/piso/carga/${code}`))}
       />
-      {pending && <p className="mt-2 font-bold text-wait">Buscando carga…</p>}
+      {pending && <p className="mt-2 font-semibold text-wait">Buscando carga…</p>}
     </div>
   );
 }

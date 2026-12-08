@@ -24,15 +24,15 @@ export default async function CountPage({ params }: PageProps<"/inventario/conta
       <AppHeader user={user} />
       <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 p-3">
         {!cl ? (
-          <p className="font-bold text-hold">No existe esa localización de inventario.</p>
+          <p className="font-semibold text-hold">No existe esa localización de inventario.</p>
         ) : (
           <>
             <div>
-              <div className="text-xs font-bold uppercase text-ink-2">{cl.campaign.name}</div>
-              <h1 className="text-2xl font-black">
+              <div className="text-xs font-medium text-ink-3">{cl.campaign.name}</div>
+              <h1 className="text-2xl font-semibold">
                 {cl.location.code} · {cl.location.name}
               </h1>
-              <p className="mt-1 rounded border-l-4 border-wait bg-wait-bg p-2 text-sm font-bold text-wait">
+              <p className="mt-1 rounded-control border-l-[3px] border-l-edge-info bg-wait-bg p-2 text-sm font-semibold text-wait">
                 CONTEO CIEGO: captura lo que ves físicamente. ATLAS no muestra la cantidad del
                 sistema.
               </p>
@@ -40,7 +40,7 @@ export default async function CountPage({ params }: PageProps<"/inventario/conta
             {access?.canCount ? (
               <BlindCounter campaignLocationId={cl.id} captures={captures} />
             ) : (
-              <p className="rounded border-2 border-hold bg-hold-bg p-3 font-bold text-hold">
+              <p className="rounded-control border border-hold/30 bg-hold-bg p-3 font-semibold text-hold">
                 {access?.isCounter
                   ? "El conteo de esta campaña no está abierto."
                   : "No estás asignado como Contador en esta localización."}

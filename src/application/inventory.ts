@@ -17,6 +17,7 @@ import {
   type RCount,
 } from "@/domain/inventory/reconcile";
 import type { Actor } from "@/domain/load/snapshot";
+import { can, isReadOnlyRole } from "@/domain/permissions";
 import { INVENTORY_STATES } from "@/domain/states";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { withIdempotency } from "@/infrastructure/db/idempotency";
@@ -239,6 +240,11 @@ export async function assignUser(deps: Deps, actor: Actor, raw: unknown) {
     if (c.status === "CLOSED") throw new DomainError("INVALID_STATE", "La campaña está cerrada.");
     const user = await tx.user.findUnique({ where: { id: req.userId } });
     if (!user?.active) throw new DomainError("INVALID_INPUT", "Usuario inexistente o inactivo.");
+    if (isReadOnlyRole(user.role))
+      throw new DomainError(
+        "INVALID_INPUT",
+        `${user.displayName} es Administrador (solo lectura): no puede contar, auditar ni validar.`,
+      );
     const a = await tx.inventoryAssignment.upsert({
       where: { campaignLocationId_userId_function: req },
       update: {},
@@ -669,7 +675,7 @@ export async function getReconciliation(
       );
     }
     access = { canResolve: a.access.canResolve, canValidate: a.access.canValidate };
-  } else if (actor.role !== "ADMIN") {
+  } else if (!can(actor.role, "admin.view")) {
     throw new DomainError(
       "FORBIDDEN",
       "La vista global de conciliación es solo para Administrador.",

@@ -1,6 +1,6 @@
 import { DomainError } from "../errors";
 import type { LoadEvent } from "../events";
-import { assertCan, can, type Action } from "../permissions";
+import { assertCan, can, hasAdminAuthority, type Action } from "../permissions";
 import { evolve } from "./evolve";
 import type { NewStep } from "../events";
 import {
@@ -216,14 +216,14 @@ function assertNotReturnHold(s: LoadSnapshot, holdId: string) {
 }
 
 /**
- * BR-27 print scope. CYCLE_COUNTER and ADMIN: any load. WAREHOUSE: customer-return loads and
+ * BR-27 print scope. CYCLE_COUNTER, ADMIN and SUPERADMIN: any load. WAREHOUSE: customer-return loads and
  * material under its operation (pre-warehouse / warehouse).
  */
 export function canPrintTicket(
   role: Actor["role"],
   s: Pick<LoadSnapshot, "code" | "inventoryState">,
 ): boolean {
-  if (role === "ADMIN" || role === "CYCLE_COUNTER") return true;
+  if (hasAdminAuthority(role) || role === "CYCLE_COUNTER") return true;
   if (role === "WAREHOUSE") {
     return (
       s.code.startsWith("RETURN-") ||
@@ -767,7 +767,7 @@ const handlers: Handlers = {
             comment: optional(cmd.comment),
             returnToPosition: target.position,
             returnToProcessCode: target.processCode,
-            administrative: actor.role === "ADMIN",
+            administrative: hasAdminAuthority(actor.role),
             skippedStepIds: skipped.map((st) => st.id),
             newSteps,
             fromLocation: locationOf(s).location,

@@ -27,7 +27,7 @@ const hours = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("e
 const loadLink = (code: string, revision = 0) => (
   <Link
     href={`/admin/cargas/${code}`}
-    className="font-mono font-bold text-wait underline-offset-2 hover:underline"
+    className="font-mono font-semibold text-wait underline-offset-2 hover:underline"
   >
     {displayLoadCode(code, revision)}
   </Link>
@@ -389,9 +389,7 @@ export function LossesTab({ d, buckets }: { d: LossStats; buckets: Bucket[] }) {
         <Section title="Motivos">
           <div className="grid gap-2 md:grid-cols-2">
             <div>
-              <h3 className="px-2 pt-1 text-xs font-bold uppercase text-ink-2">
-                Pérdida de conteo
-              </h3>
+              <h3 className="px-2 pt-1 text-xs font-medium text-ink-3">Pérdida de conteo</h3>
               <BarList
                 rows={d.countReasons.map((r) => ({
                   key: r.label,
@@ -402,7 +400,7 @@ export function LossesTab({ d, buckets }: { d: LossStats; buckets: Bucket[] }) {
               />
             </div>
             <div>
-              <h3 className="px-2 pt-1 text-xs font-bold uppercase text-ink-2">Scrap</h3>
+              <h3 className="px-2 pt-1 text-xs font-medium text-ink-3">Scrap</h3>
               <BarList
                 rows={d.scrapReasons.map((r) => ({
                   key: r.label,
@@ -539,7 +537,7 @@ export function QualityTab({ d }: { d: QualityStats }) {
   );
   return (
     <>
-      <h2 className="text-sm font-black uppercase tracking-wide text-ink-2">HOLD</h2>
+      <h2 className="text-sm font-semibold text-ink-2">HOLD</h2>
       <div className={grid}>
         <Kpi
           label="HOLD activos"
@@ -593,7 +591,7 @@ export function QualityTab({ d }: { d: QualityStats }) {
         />
       </Section>
 
-      <h2 className="mt-2 text-sm font-black uppercase tracking-wide text-ink-2">Retrabajo</h2>
+      <h2 className="mt-2 text-sm font-semibold text-ink-2">Retrabajo</h2>
       <div className={grid}>
         <Kpi
           label="Retrabajos"
@@ -702,7 +700,7 @@ export function ShipmentsTab({ d, buckets }: { d: ShipmentStats; buckets: Bucket
         <Section title="Devoluciones">
           <div className="grid gap-2 md:grid-cols-2">
             <div>
-              <h3 className="px-2 pt-1 text-xs font-bold uppercase text-ink-2">Por motivo</h3>
+              <h3 className="px-2 pt-1 text-xs font-medium text-ink-3">Por motivo</h3>
               <BarList
                 rows={d.returns.byReason.map((r) => ({
                   key: r.key,
@@ -713,7 +711,7 @@ export function ShipmentsTab({ d, buckets }: { d: ShipmentStats; buckets: Bucket
               />
             </div>
             <div>
-              <h3 className="px-2 pt-1 text-xs font-bold uppercase text-ink-2">Por disposición</h3>
+              <h3 className="px-2 pt-1 text-xs font-medium text-ink-3">Por disposición</h3>
               <BarList
                 rows={d.returns.byResolution.map((r) => ({
                   key: r.key,

@@ -31,7 +31,7 @@ export function NewShipment() {
         });
       }}
     >
-      <label className="flex flex-col text-xs font-bold uppercase text-ink-2">
+      <label className="flex flex-col text-xs font-medium text-ink-3">
         Cliente
         <input
           value={customer}
@@ -40,16 +40,16 @@ export function NewShipment() {
             id.current = null;
           }}
           maxLength={120}
-          className="h-12 rounded border-2 border-ink px-2 text-base"
+          className="h-12 rounded-control border border-line-strong px-2 text-base"
         />
       </label>
       <button
         disabled={pending}
-        className="h-12 rounded bg-brand px-4 font-bold text-brand-ink disabled:opacity-60"
+        className="h-12 rounded bg-brand px-4 font-semibold text-brand-ink disabled:opacity-60"
       >
         {pending ? "Creando…" : "+ Nuevo embarque"}
       </button>
-      {error && <p className="w-full font-bold text-hold">{error}</p>}
+      {error && <p className="w-full font-semibold text-hold">{error}</p>}
     </form>
   );
 }

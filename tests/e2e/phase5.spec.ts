@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { act, expectRegistered, login, scan, sql } from "./helpers";
 
 // Seed (phase 5): LOAD-000016 (60) and LOAD-000017 (45), AL-9902-E at 100, unvalidated.
-// LOAD-000015 AL-5520-B at 200 (100 and 150 completed). LOAD-000011 AL-5520-B.
+// LOAD-000015 AL-5520-B at 300A (100 and 200 completed). LOAD-000011 AL-5520-B.
 
 test("forklift links two loads: destination keeps its id with -m1; genealogy recorded", async ({
   page,
@@ -48,7 +48,7 @@ test("Quality sends part of a load to rework: child LOAD-…-R2 is created", asy
   await scan(page, "LOAD-000015");
   await page.getByRole("button", { name: "MANDAR A RETRABAJO" }).click();
   await page.getByLabel(/Cantidad a retrabajar/).fill("20");
-  await page.getByLabel("Proceso al que regresa").selectOption({ label: "150 Desbarbado" });
+  await page.getByLabel("Proceso al que regresa").selectOption({ label: "200 trim (troquel)" });
   await page.getByLabel("Motivo del retrabajo").selectOption({ label: "Rebaba" });
   await expect(page.getByText(/CARGA HIJA nueva/)).toBeVisible();
   await page.getByRole("button", { name: "CONFIRMAR", exact: true }).click();

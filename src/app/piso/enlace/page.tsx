@@ -11,7 +11,7 @@ export default async function LinkPage() {
     <>
       <AppHeader user={user} />
       <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 p-3">
-        <h1 className="text-2xl font-black">ENLAZAR CARGAS</h1>
+        <h1 className="text-2xl font-semibold">Enlazar cargas</h1>
         <LinkWizard />
       </main>
     </>

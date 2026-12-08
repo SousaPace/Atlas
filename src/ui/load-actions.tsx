@@ -9,6 +9,7 @@ import { uuidv4 } from "@/ui/uuid";
 import { loadCommandAction } from "@/app/piso/actions";
 import { correctPnAction, reworkAction } from "@/app/actions/operations";
 import type { ActionResult } from "@/app/lib/action-result";
+import { useReadOnly } from "@/ui/read-only";
 
 type Tone = "primary" | "danger" | "neutral";
 
@@ -393,9 +394,10 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
 }
 
 const TONE: Record<Tone, string> = {
-  primary: "bg-ok text-white",
-  danger: "bg-hold text-white",
-  neutral: "bg-white text-ink border-2 border-ink",
+  // Orion Navy for the main action; solid red only for the consequential ones (HOLD, scrap…)
+  primary: "bg-brand text-brand-ink hover:bg-brand-dark",
+  danger: "bg-hold text-white hover:bg-hold/90",
+  neutral: "border border-line-strong bg-panel text-brand hover:bg-hover",
 };
 
 export function LoadActions({
@@ -407,6 +409,7 @@ export function LoadActions({
   partNumbers?: string[];
   reasons?: CatalogReason[];
 }) {
+  const readOnly = useReadOnly();
   const router = useRouter();
   const [open, setOpen] = useState<ActionDef | null>(null);
   const [values, setValues] = useState<FormValues>(EMPTY);
@@ -472,23 +475,27 @@ export function LoadActions({
     });
   }
 
+  if (readOnly) return null; // ADMIN_READONLY: no actions
   return (
     <section className="flex flex-col gap-2" aria-live="polite">
       {outcome?.kind === "success" && (
-        <p className="rounded border-2 border-ok bg-ok-bg p-3 text-lg font-bold text-ok">
+        <p className="rounded-control border border-ok/30 bg-ok-bg p-3 text-lg font-semibold text-ok">
           ✓ {outcome.message}
         </p>
       )}
       {outcome?.kind === "error" && (
-        <div role="alert" className="rounded border-2 border-hold bg-hold-bg p-3 text-hold">
-          <p className="text-lg font-bold whitespace-pre-line">{outcome.message}</p>
+        <div
+          role="alert"
+          className="rounded-control border border-hold/30 bg-hold-bg p-3 text-hold"
+        >
+          <p className="text-lg font-semibold whitespace-pre-line">{outcome.message}</p>
           {outcome.stale && (
             <button
               onClick={() => {
                 setOutcome(null);
                 router.refresh();
               }}
-              className="mt-2 h-12 w-full rounded bg-hold font-bold text-white"
+              className="mt-2 h-12 w-full rounded-control bg-hold font-semibold text-white"
             >
               ACTUALIZAR INFORMACIÓN
             </button>
@@ -496,15 +503,18 @@ export function LoadActions({
         </div>
       )}
       {outcome?.kind === "network" && (
-        <div role="alert" className="rounded border-2 border-warn bg-warn-bg p-3 text-warn">
-          <p className="text-lg font-bold">
+        <div
+          role="alert"
+          className="rounded-control border border-warn/30 bg-warn-bg p-3 text-warn"
+        >
+          <p className="text-lg font-semibold">
             Sin respuesta del servidor. No sabemos si se registró.
           </p>
           <p className="text-sm">Reintentar es seguro: no se duplicará.</p>
           <button
             onClick={send}
             disabled={pending}
-            className="mt-2 h-12 w-full rounded bg-warn font-bold text-white"
+            className="mt-2 h-12 w-full rounded-control bg-warn font-semibold text-white"
           >
             {pending ? "Reintentando…" : "REINTENTAR"}
           </button>
@@ -512,8 +522,8 @@ export function LoadActions({
       )}
 
       {open ? (
-        <div className="flex flex-col gap-3 rounded border-2 border-ink bg-panel p-3">
-          <p className="text-lg font-black">{open.label}</p>
+        <div className="flex flex-col gap-3 rounded-card border border-line bg-panel p-3 shadow-card">
+          <p className="text-lg font-semibold">{open.label}</p>
           {open.fields?.includes("quantity") && (
             <label className="flex flex-col gap-1 font-semibold">
               {open.quantityLabel ?? "Cantidad física contada"}
@@ -525,7 +535,7 @@ export function LoadActions({
                 onChange={(e) =>
                   setValues({ ...values, quantity: e.target.value.replace(/\D/g, "") })
                 }
-                className="h-16 rounded border-2 border-ink px-3 text-3xl font-black"
+                className="h-16 rounded-control border border-line-strong px-3 text-3xl font-semibold"
               />
             </label>
           )}
@@ -535,7 +545,7 @@ export function LoadActions({
               <select
                 value={values.returnTo}
                 onChange={(e) => setValues({ ...values, returnTo: e.target.value })}
-                className="h-14 rounded border-2 border-ink bg-white px-2 text-lg"
+                className="h-14 rounded-control border border-line-strong bg-panel px-2 text-lg"
               >
                 <option value="">— Elige —</option>
                 {view.reworkTargets.map((t) => (
@@ -552,7 +562,7 @@ export function LoadActions({
               <select
                 value={values.partNumber}
                 onChange={(e) => setValues({ ...values, partNumber: e.target.value })}
-                className="h-14 rounded border-2 border-ink bg-white px-2 text-lg"
+                className="h-14 rounded-control border border-line-strong bg-panel px-2 text-lg"
               >
                 <option value="">— Elige —</option>
                 {partNumbers.map((pn) => (
@@ -567,7 +577,7 @@ export function LoadActions({
               <select
                 value={values.reasonId}
                 onChange={(e) => setValues({ ...values, reasonId: e.target.value })}
-                className="h-14 rounded border-2 border-ink bg-white px-2 text-lg"
+                className="h-14 rounded-control border border-line-strong bg-panel px-2 text-lg"
               >
                 <option value="">— Elige el motivo —</option>
                 {reasons
@@ -588,7 +598,7 @@ export function LoadActions({
                 value={values.reason}
                 maxLength={200}
                 onChange={(e) => setValues({ ...values, reason: e.target.value })}
-                className="h-14 rounded border-2 border-ink px-3 text-lg"
+                className="h-14 rounded-control border border-line-strong px-3 text-lg"
               />
             </label>
           )}
@@ -600,7 +610,7 @@ export function LoadActions({
                 maxLength={1000}
                 rows={2}
                 onChange={(e) => setValues({ ...values, comment: e.target.value })}
-                className="rounded border-2 border-ink p-2 text-lg"
+                className="rounded-control border border-line-strong p-2 text-lg"
               />
             </label>
           )}
@@ -612,26 +622,28 @@ export function LoadActions({
                 value={values.note}
                 maxLength={500}
                 onChange={(e) => setValues({ ...values, note: e.target.value })}
-                className="h-14 rounded border-2 border-ink px-3 text-lg"
+                className="h-14 rounded-control border border-line-strong px-3 text-lg"
               />
             </label>
           )}
           {(!open.check || !open.check(values)) && (
-            <p className="rounded bg-canvas p-2 font-semibold">{open.confirmText(values)}</p>
+            <p className="rounded-control bg-surface-2 p-2 font-semibold">
+              {open.confirmText(values)}
+            </p>
           )}
-          {formError && <p className="font-bold text-hold">{formError}</p>}
+          {formError && <p className="font-semibold text-hold">{formError}</p>}
           <div className="grid grid-cols-2 gap-2">
             <button
               onClick={() => setOpen(null)}
               disabled={pending}
-              className="h-16 rounded border-2 border-ink text-lg font-bold"
+              className="h-16 rounded-control border border-line-strong bg-panel text-lg font-semibold text-brand hover:bg-hover"
             >
               VOLVER
             </button>
             <button
               onClick={send}
               disabled={pending}
-              className={`h-16 rounded text-lg font-black disabled:opacity-60 ${TONE[open.tone === "neutral" ? "primary" : open.tone]}`}
+              className={`h-16 rounded-control text-lg font-semibold transition-colors duration-150 disabled:opacity-60 ${TONE[open.tone === "neutral" ? "primary" : open.tone]}`}
             >
               {pending ? "ENVIANDO…" : "CONFIRMAR"}
             </button>
@@ -640,7 +652,7 @@ export function LoadActions({
       ) : (
         <>
           {defs.length === 0 && (
-            <p className="rounded border-2 border-line bg-panel p-3 font-semibold text-ink-2">
+            <p className="rounded-card border border-line bg-panel p-3 shadow-card font-semibold text-ink-2">
               {view.mainBlockedReason ?? "No hay acciones disponibles para tu rol en esta carga."}
             </p>
           )}
@@ -648,7 +660,7 @@ export function LoadActions({
             <button
               key={d.key}
               onClick={() => openAction(d)}
-              className={`rounded px-3 py-2 text-left font-black break-words ${i === 0 ? "min-h-20 text-xl" : "min-h-14 text-base"} ${TONE[d.tone]}`}
+              className={`rounded-control px-3 py-2 text-left font-semibold break-words transition-colors duration-150 ${i === 0 ? "min-h-20 text-xl lg:min-h-14 lg:text-lg" : "min-h-14 text-base lg:min-h-12"} ${TONE[d.tone]}`}
             >
               {d.label}
             </button>

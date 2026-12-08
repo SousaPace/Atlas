@@ -26,7 +26,7 @@ export default async function NewTicketPage() {
     <>
       <AppHeader user={user} />
       <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 p-4">
-        <h1 className="text-2xl font-black">Crear ticket</h1>
+        <h1 className="text-2xl font-semibold">Crear ticket</h1>
         <p className="text-sm text-ink-2">
           Crea una carga nueva con la ruta vigente del número de parte y genera su ticket. La ruta
           queda congelada para esta carga.

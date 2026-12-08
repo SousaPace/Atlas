@@ -2,7 +2,17 @@
  * State axes of a load. Mirrors the PostgreSQL enums (kept in sync by a type test in
  * infrastructure), but the domain never imports Prisma.
  */
-export const ROLES = ["ADMIN", "CYCLE_COUNTER", "QUALITY", "FORKLIFT", "WAREHOUSE", "RCV"] as const;
+export const ROLES = [
+  "ADMIN",
+  "ADMIN_READONLY",
+  "CYCLE_COUNTER",
+  "QUALITY",
+  "FORKLIFT",
+  "WAREHOUSE",
+  "RCV",
+  "PLANNER", // Argos machine planner (2026-11-30). BUSINESS RULE REQUIRED: no Atlas action yet
+  "SUPERADMIN", // every Argos action (2026-12-01). BUSINESS RULE REQUIRED: no Atlas action yet
+] as const;
 export type Role = (typeof ROLES)[number];
 /**
  * Roles that can be given to users. RCV stays in ROLES only so legacy users and history keep
@@ -39,9 +49,12 @@ export type SealType = (typeof SEAL_TYPES)[number];
 
 export const ROLE_LABELS: Record<Role, string> = {
   ADMIN: "Administrador",
+  ADMIN_READONLY: "Administrador (solo lectura)",
   CYCLE_COUNTER: "Cycle Counter",
   QUALITY: "Calidad",
   FORKLIFT: "Montacargas",
   WAREHOUSE: "Almacén",
   RCV: "RCV (legado)",
+  PLANNER: "Planeador",
+  SUPERADMIN: "Superadmin",
 };

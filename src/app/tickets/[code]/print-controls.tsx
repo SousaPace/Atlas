@@ -68,14 +68,14 @@ export function PrintControls(props: {
               actionId.current = null;
             }}
             placeholder="Ej. etiqueta dañada, ilegible, se perdió"
-            className="h-12 rounded border-2 border-ink px-2"
+            className="h-12 rounded-control border border-line-strong px-2"
           />
         </label>
       )}
       <button
         disabled={pending}
         onClick={() => run("browser")}
-        className="h-16 rounded bg-brand text-xl font-black text-brand-ink disabled:opacity-60"
+        className="h-16 rounded bg-brand text-xl font-semibold text-brand-ink disabled:opacity-60"
       >
         {pending ? "REGISTRANDO…" : props.alreadyPrinted ? "REIMPRIMIR" : "IMPRIMIR"}
       </button>
@@ -83,7 +83,7 @@ export function PrintControls(props: {
         <button
           disabled={pending}
           onClick={() => run("zebra")}
-          className="h-14 rounded border-2 border-brand text-lg font-bold text-brand disabled:opacity-60"
+          className="h-14 rounded-control border border-line-strong bg-panel text-lg font-semibold text-brand disabled:opacity-60"
         >
           Enviar directo a Zebra ({props.networkPrinter})
         </button>
@@ -91,7 +91,7 @@ export function PrintControls(props: {
       {msg && (
         <p
           role="status"
-          className={`rounded border-2 p-2 font-semibold ${msg.ok ? "border-ok bg-ok-bg text-ok" : "border-hold bg-hold-bg text-hold"}`}
+          className={`rounded-control border p-2 font-semibold ${msg.ok ? "border-ok/30 bg-ok-bg text-ok" : "border-hold/30 bg-hold-bg text-hold"}`}
         >
           {msg.text}
         </p>

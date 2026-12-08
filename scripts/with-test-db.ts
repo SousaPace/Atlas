@@ -18,7 +18,8 @@ if (!cmd) {
 }
 const result = spawnSync(cmd, args, {
   stdio: "inherit",
-  env: { ...process.env, DATABASE_URL: testUrl },
+  // Both set: prisma.config prefers MIGRATE_DATABASE_URL, and dotenv would refill it from .env.
+  env: { ...process.env, DATABASE_URL: testUrl, MIGRATE_DATABASE_URL: testUrl },
   shell: process.platform === "win32",
 });
 process.exit(result.status ?? 1);

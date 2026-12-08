@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getDashboard } from "@/application/queries/admin";
+import { plantDateOf } from "@/domain/shifts";
 import { getPlantTimeZone } from "@/infrastructure/config/shift-schedule";
 import { prisma } from "@/infrastructure/db/prisma";
 import { ActivityList } from "@/ui/activity-list";
@@ -11,7 +12,9 @@ export const metadata: Metadata = { title: "Admin" };
 
 export default async function AdminDashboard() {
   const timeZone = await getPlantTimeZone(prisma);
-  const d = await getDashboard(prisma, new Date(), timeZone);
+  const now = new Date();
+  const d = await getDashboard(prisma, now, timeZone);
+  const today = plantDateOf(now, timeZone);
   const [prod, pre, wh] = d.stages;
   const totalValue = d.stages.reduce((a, s) => a + s.value, 0);
   const unpriced = d.stages.reduce((a, s) => a + s.unpricedPieces, 0);
@@ -61,11 +64,43 @@ export default async function AdminDashboard() {
             />
           </Section>
         </div>
-        <div className="xl:sticky xl:top-2 xl:self-start">
-          <Section title="Actividad reciente">
-            <div className="max-h-[75vh] overflow-y-auto">
-              <ActivityList items={d.recent} />
-            </div>
+        {/* On xl the panel is taken out of flow so the row height comes from the left column
+            alone: it ends exactly where "Próximas a almacén" ends and scrolls inside. */}
+        <div className="xl:relative">
+          <Section
+            title="Actividad reciente"
+            className="xl:absolute xl:inset-0 xl:flex xl:flex-col"
+            bodyClassName="max-h-[75vh] overflow-y-auto xl:max-h-none xl:min-h-0 xl:flex-1"
+            actions={
+              // Plain GET form: the browser downloads the file, no JavaScript needed.
+              <form
+                action="/api/export/actividad"
+                className="flex items-center gap-1 text-xs"
+                aria-label="Descargar actividad en Excel"
+              >
+                <input
+                  type="date"
+                  name="desde"
+                  defaultValue={today}
+                  max={today}
+                  aria-label="Desde"
+                  className="h-7 rounded-control border border-line-strong bg-panel px-1"
+                />
+                <input
+                  type="date"
+                  name="hasta"
+                  defaultValue={today}
+                  max={today}
+                  aria-label="Hasta"
+                  className="h-7 rounded-control border border-line-strong bg-panel px-1"
+                />
+                <button className="h-7 rounded bg-brand px-2 font-semibold text-brand-ink">
+                  Excel
+                </button>
+              </form>
+            }
+          >
+            <ActivityList items={d.recent} />
           </Section>
         </div>
       </div>

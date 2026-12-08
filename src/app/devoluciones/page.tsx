@@ -24,19 +24,17 @@ export default async function ReturnsPage() {
     <>
       <AppHeader user={user} />
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3 p-3">
-        <h1 className="text-2xl font-black">DEVOLUCIONES</h1>
+        <h1 className="text-2xl font-semibold">Devoluciones</h1>
         <ReturnForm />
-        <section className="rounded border border-line bg-panel">
-          <h2 className="border-b border-line px-2 py-1.5 text-sm font-black uppercase">
-            Recientes
-          </h2>
+        <section className="rounded-control border border-line bg-panel">
+          <h2 className="border-b border-line px-2 py-1.5 text-[15px] font-semibold">Recientes</h2>
           {rows.length === 0 && <p className="p-2 text-sm text-ink-3">Sin devoluciones.</p>}
           <ul className="divide-y divide-line text-sm">
             {rows.map((r) => (
               <li key={r.id} className="flex flex-wrap items-baseline gap-x-2 p-2">
                 <Link
                   href={`/piso/carga/${r.returnLoadCode}`}
-                  className="font-mono font-bold text-wait underline"
+                  className="font-mono font-semibold text-wait underline"
                 >
                   {r.returnLoadCode}
                 </Link>
@@ -44,7 +42,7 @@ export default async function ReturnsPage() {
                   {formatQty(r.quantity)} pzs · {REASON[r.reason]} · de {r.originalCode} (
                   {r.shipmentNumber})
                 </span>
-                <span className={`font-bold ${r.resolution === "PENDING" ? "text-hold" : ""}`}>
+                <span className={`font-semibold ${r.resolution === "PENDING" ? "text-hold" : ""}`}>
                   {RES[r.resolution]}
                 </span>
                 <span className="text-xs text-ink-2">{formatDateTime(r.createdAt)}</span>

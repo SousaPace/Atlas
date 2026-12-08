@@ -21,11 +21,11 @@ export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
       <AppHeader user={user} />
       <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-4 p-4">
         {denied && (
-          <p className="rounded border-2 border-hold bg-hold-bg p-3 font-semibold text-hold">
+          <p className="rounded-control border border-hold/30 bg-hold-bg p-3 font-semibold text-hold">
             Tu rol no tiene acceso a esa pantalla.
           </p>
         )}
-        <h1 className="text-3xl font-black">ESCANEAR CARGA</h1>
+        <h1 className="text-3xl font-semibold">Escanear carga</h1>
         <ScanToLoad hideLabel />
         <p className="text-sm text-ink-3">
           Escanea el QR o el código de barras del ticket, o escribe el número de carga y presiona
@@ -36,7 +36,7 @@ export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
           {hasInventoryWork && (
             <Link
               href="/inventario"
-              className="flex h-16 items-center justify-center rounded border-2 border-ok bg-ok-bg text-lg font-black text-ok"
+              className="flex h-16 items-center justify-center rounded-control border border-ok/30 bg-ok-bg text-lg font-semibold text-ok"
             >
               INVENTARIO FÍSICO
             </Link>
@@ -44,7 +44,7 @@ export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
           {can(user.role, "load.link") && (
             <Link
               href="/piso/enlace"
-              className="flex h-16 items-center justify-center rounded border-2 border-brand text-lg font-black text-brand"
+              className="flex h-16 items-center justify-center rounded-control border border-line-strong bg-panel text-lg font-semibold text-brand"
             >
               ENLAZAR CARGAS
             </Link>
@@ -52,7 +52,7 @@ export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
           {can(user.role, "shipment.manage") && (
             <Link
               href="/embarques"
-              className="flex h-16 items-center justify-center rounded border-2 border-brand text-lg font-black text-brand"
+              className="flex h-16 items-center justify-center rounded-control border border-line-strong bg-panel text-lg font-semibold text-brand"
             >
               EMBARQUES
             </Link>
@@ -60,7 +60,7 @@ export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
           {can(user.role, "return.register") && (
             <Link
               href="/devoluciones"
-              className="flex h-16 items-center justify-center rounded border-2 border-brand text-lg font-black text-brand"
+              className="flex h-16 items-center justify-center rounded-control border border-line-strong bg-panel text-lg font-semibold text-brand"
             >
               DEVOLUCIONES
             </Link>
@@ -68,7 +68,7 @@ export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
           {can(user.role, "load.create") && (
             <Link
               href="/tickets/nuevo"
-              className="flex h-16 items-center justify-center rounded border-2 border-brand text-lg font-black text-brand"
+              className="flex h-16 items-center justify-center rounded-control border border-line-strong bg-panel text-lg font-semibold text-brand"
             >
               CREAR TICKET
             </Link>

@@ -56,14 +56,14 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
       {msg && (
         <p
           role={msg.ok ? "status" : "alert"}
-          className={`rounded border-2 p-2 font-bold ${msg.ok ? "border-ok bg-ok-bg text-ok" : "border-hold bg-hold-bg text-hold"}`}
+          className={`rounded-control border p-2 font-semibold ${msg.ok ? "border-ok/30 bg-ok-bg text-ok" : "border-hold/30 bg-hold-bg text-hold"}`}
         >
           {msg.text}
         </p>
       )}
 
       {draft && (
-        <section className="flex flex-col gap-2 rounded border-2 border-ink bg-panel p-3">
+        <section className="flex flex-col gap-2 rounded-card border border-line bg-panel p-3 shadow-card">
           {!scanned ? (
             <ScanInput
               label="Escanear carga en almacén para agregar"
@@ -81,15 +81,15 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
             />
           ) : (
             <div className="flex flex-wrap items-end gap-2">
-              <div className="font-mono text-lg font-black">{scanned.code}</div>
-              <label className="flex flex-col text-xs font-bold uppercase text-ink-2">
+              <div className="font-mono text-lg font-semibold">{scanned.code}</div>
+              <label className="flex flex-col text-xs font-medium text-ink-3">
                 Piezas a embarcar (en almacén: {formatQty(scanned.quantity)})
                 <input
                   autoFocus
                   inputMode="numeric"
                   value={qty}
                   onChange={(e) => setQty(e.target.value.replace(/\D/g, ""))}
-                  className="h-12 w-40 rounded border-2 border-ink px-2 text-xl font-black"
+                  className="h-12 w-40 rounded-control border border-line-strong px-2 text-xl font-semibold"
                 />
               </label>
               <button
@@ -108,13 +108,13 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
                     () => setScanned(null),
                   )
                 }
-                className="h-12 rounded bg-ok px-4 font-black text-white disabled:opacity-50"
+                className="h-12 rounded bg-ok px-4 font-semibold text-white disabled:opacity-50"
               >
                 AGREGAR
               </button>
               <button
                 onClick={() => setScanned(null)}
-                className="h-12 rounded border-2 border-ink px-3 font-bold"
+                className="h-12 rounded-control border border-line-strong px-3 font-semibold"
               >
                 Cancelar
               </button>
@@ -129,10 +129,10 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
         </section>
       )}
 
-      <div className="overflow-x-auto rounded border border-line bg-panel">
+      <div className="overflow-x-auto rounded-control border border-line bg-panel">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b-2 border-ink text-left text-xs uppercase text-ink-2">
+            <tr className="bg-surface-2 text-left text-xs font-semibold text-ink-3">
               <th className="px-2 py-1">Carga</th>
               <th className="px-2 py-1">PN</th>
               <th className="px-2 py-1">SO</th>
@@ -156,13 +156,13 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
             )}
             {s.items.map((i) => (
               <tr key={i.id} className="border-b border-line">
-                <td className="px-2 py-1 font-mono font-bold">{i.loadCode}</td>
+                <td className="px-2 py-1 font-mono font-semibold">{i.loadCode}</td>
                 <td className="px-2 py-1">{i.partNumber}</td>
                 <td className="px-2 py-1">{i.shopOrder}</td>
-                <td className="px-2 py-1 text-right font-bold">{formatQty(i.quantity)}</td>
+                <td className="px-2 py-1 text-right font-semibold">{formatQty(i.quantity)}</td>
                 {draft ? (
                   <td
-                    className={`px-2 py-1 text-right ${i.quantity > i.loadStock || !i.loadInWarehouse ? "font-bold text-hold" : ""}`}
+                    className={`px-2 py-1 text-right ${i.quantity > i.loadStock || !i.loadInWarehouse ? "font-semibold text-hold" : ""}`}
                   >
                     {formatQty(i.loadStock)}
                     {!i.loadInWarehouse && " (fuera de almacén)"}
@@ -195,7 +195,7 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
                           `${i.loadCode} quitada del embarque.`,
                         )
                       }
-                      className="rounded border border-hold px-2 py-1 text-xs font-bold text-hold"
+                      className="rounded-control border border-hold px-2 py-1 text-xs font-semibold text-hold"
                     >
                       Quitar
                     </button>
@@ -214,7 +214,7 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
               <button
                 disabled={pending || s.items.length === 0}
                 onClick={() => setConfirming(true)}
-                className="h-16 flex-1 rounded bg-ok px-4 text-lg font-black text-white disabled:opacity-40"
+                className="h-16 flex-1 rounded bg-ok px-4 text-lg font-semibold text-white disabled:opacity-40"
               >
                 CERRAR EMBARQUE (SALIDA DE PLANTA)
               </button>
@@ -227,14 +227,14 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
                     "Embarque cancelado.",
                   )
                 }
-                className="h-16 rounded border-2 border-hold px-4 font-bold text-hold"
+                className="h-16 rounded-control border border-hold/30 px-4 font-semibold text-hold"
               >
                 Cancelar borrador
               </button>
             </>
           ) : (
-            <div className="flex w-full flex-col gap-2 rounded border-2 border-ink bg-panel p-3">
-              <p className="font-bold">
+            <div className="flex w-full flex-col gap-2 rounded-card border border-line bg-panel p-3 shadow-card">
+              <p className="font-semibold">
                 Confirmas la salida de {formatQty(s.items.reduce((a, i) => a + i.quantity, 0))}{" "}
                 piezas en {s.items.length} partidas. Es definitiva (FOB) y se congela el precio de
                 hoy.
@@ -243,7 +243,7 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
                 <button
                   onClick={() => setConfirming(false)}
                   disabled={pending}
-                  className="h-14 rounded border-2 border-ink font-bold"
+                  className="h-14 rounded-control border border-line-strong font-semibold"
                 >
                   VOLVER
                 </button>
@@ -265,7 +265,7 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
                       () => setConfirming(false),
                     )
                   }
-                  className="h-14 rounded bg-ok font-black text-white disabled:opacity-60"
+                  className="h-14 rounded bg-ok font-semibold text-white disabled:opacity-60"
                 >
                   {pending ? "CERRANDO…" : "CONFIRMAR SALIDA"}
                 </button>

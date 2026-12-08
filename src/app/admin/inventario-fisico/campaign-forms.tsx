@@ -6,6 +6,7 @@ import { createCampaignAction, upsertLocationAction } from "@/app/actions/invent
 import { INVENTORY_STATES } from "@/domain/states";
 import { Section } from "@/ui/section";
 import { uuidv4 } from "@/ui/uuid";
+import { useReadOnly } from "@/ui/read-only";
 
 type Loc = {
   id: string;
@@ -23,6 +24,7 @@ const STATE_LABEL: Record<string, string> = {
 };
 
 export function CampaignForms({ locations }: { locations: Loc[] }) {
+  const readOnly = useReadOnly();
   const router = useRouter();
   const [name, setName] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -35,6 +37,7 @@ export function CampaignForms({ locations }: { locations: Loc[] }) {
     inventoryStates: [] as string[],
   });
 
+  if (readOnly) return null; // ADMIN_READONLY: no actions
   return (
     <div className="flex flex-col gap-3">
       <Section title="Nueva campaña">
@@ -57,11 +60,11 @@ export function CampaignForms({ locations }: { locations: Loc[] }) {
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Inventario Octubre 2026"
-            className="h-10 rounded border-2 border-ink px-2"
+            className="h-10 rounded-control border border-line-strong px-2"
           />
           <button
             disabled={pending || name.trim().length < 3}
-            className="h-10 rounded bg-brand font-bold text-brand-ink disabled:opacity-40"
+            className="h-10 rounded bg-brand font-semibold text-brand-ink disabled:opacity-40"
           >
             Crear campaña
           </button>
@@ -124,20 +127,20 @@ export function CampaignForms({ locations }: { locations: Loc[] }) {
               placeholder="Código"
               value={loc.code}
               onChange={(e) => setLoc({ ...loc, code: e.target.value.toUpperCase() })}
-              className="h-9 rounded border-2 border-ink px-2"
+              className="h-9 rounded-control border border-line-strong px-2"
             />
             <input
               placeholder="Nombre"
               value={loc.name}
               onChange={(e) => setLoc({ ...loc, name: e.target.value })}
-              className="h-9 rounded border-2 border-ink px-2"
+              className="h-9 rounded-control border border-line-strong px-2"
             />
           </div>
           <input
             placeholder="Procesos esperados (ej. 100,150)"
             value={loc.processCodes}
             onChange={(e) => setLoc({ ...loc, processCodes: e.target.value })}
-            className="h-9 rounded border-2 border-ink px-2"
+            className="h-9 rounded-control border border-line-strong px-2"
           />
           <div className="flex flex-wrap gap-2 text-sm">
             {INVENTORY_STATES.filter((s) => s !== "OUT").map((s) => (
@@ -160,7 +163,7 @@ export function CampaignForms({ locations }: { locations: Loc[] }) {
           </div>
           <button
             disabled={pending || !loc.code || !loc.name}
-            className="h-9 rounded border-2 border-brand font-bold text-brand disabled:opacity-40"
+            className="h-9 rounded-control border border-line-strong bg-panel font-semibold text-brand disabled:opacity-40"
           >
             Guardar localización
           </button>
@@ -172,7 +175,7 @@ export function CampaignForms({ locations }: { locations: Loc[] }) {
       </Section>
       {msg && (
         <p
-          className={`rounded border-2 p-2 text-sm font-bold ${msg.ok ? "border-ok bg-ok-bg text-ok" : "border-hold bg-hold-bg text-hold"}`}
+          className={`rounded-control border p-2 text-sm font-semibold ${msg.ok ? "border-ok/30 bg-ok-bg text-ok" : "border-hold/30 bg-hold-bg text-hold"}`}
         >
           {msg.text}
         </p>

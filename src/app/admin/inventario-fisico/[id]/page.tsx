@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getCampaignAdmin, getReconciliation } from "@/application/inventory";
 import { requirePermission, toActor } from "@/app/lib/session";
-import { STATUS_LABELS } from "@/domain/inventory/access";
 import { prisma } from "@/infrastructure/db/prisma";
+import { CampaignStatusBadge } from "@/ui/campaign-status";
 import { formatDateTime } from "@/ui/format";
 import { ReconciliationTable } from "@/ui/reconciliation-table";
 import { CampaignEditor } from "./campaign-editor";
@@ -18,7 +18,7 @@ export default async function CampaignPage({
   const { id } = await params;
   const { vista } = await searchParams;
   const c = await getCampaignAdmin(prisma, id);
-  if (!c) return <p className="font-bold text-hold">No existe la campaña.</p>;
+  if (!c) return <p className="font-semibold text-hold">No existe la campaña.</p>;
   const global =
     vista === "global" && c.status !== "DRAFT"
       ? await getReconciliation(prisma, toActor(user), c.id, null)
@@ -28,11 +28,11 @@ export default async function CampaignPage({
       <Link href="/admin/inventario-fisico" className="text-sm font-semibold text-wait underline">
         ← Campañas
       </Link>
-      <section className="flex flex-wrap items-end gap-x-8 gap-y-2 rounded border-2 border-ink bg-panel p-3">
+      <section className="flex flex-wrap items-end gap-x-8 gap-y-2 rounded-card border border-line bg-panel p-3 shadow-card">
         <div>
-          <h1 className="text-2xl font-black">{c.name}</h1>
+          <h1 className="text-2xl font-semibold">{c.name}</h1>
           <div className="text-sm text-ink-2">
-            {STATUS_LABELS[c.status]} · creada {formatDateTime(c.createdAt)}
+            <CampaignStatusBadge status={c.status} /> · creada {formatDateTime(c.createdAt)}
             {c.countingStartedAt &&
               ` · corte ${formatDateTime(c.countingStartedAt)} (${c.snapshotLines} cargas)`}
             {c.countingClosedAt && ` · conteo cerrado ${formatDateTime(c.countingClosedAt)}`}
@@ -53,8 +53,8 @@ export default async function CampaignPage({
               ["Por conciliar", c.summary.total.toReview],
             ].map(([k, v]) => (
               <div key={k as string}>
-                <div className="text-xs font-bold uppercase text-ink-2">{k}</div>
-                <div className="text-xl font-black">{v}</div>
+                <div className="text-xs font-medium text-ink-3">{k}</div>
+                <div className="text-xl font-semibold">{v}</div>
               </div>
             ))}
           </div>
@@ -66,10 +66,19 @@ export default async function CampaignPage({
                 ? `/admin/inventario-fisico/${c.id}`
                 : `/admin/inventario-fisico/${c.id}?vista=global`
             }
-            className="ml-auto font-bold text-wait underline"
+            className="ml-auto font-semibold text-wait underline"
           >
             {vista === "global" ? "Ver localizaciones" : "Ver conciliación global"}
           </Link>
+        )}
+        {c.status !== "DRAFT" && (
+          // Plain link: a file download, not a page navigation.
+          <a
+            href={`/api/export/inventario-fisico/${c.id}`}
+            className="font-semibold text-wait underline"
+          >
+            Descargar Excel
+          </a>
         )}
       </section>
       {global ? <ReconciliationTable view={global} /> : <CampaignEditor campaign={c} />}

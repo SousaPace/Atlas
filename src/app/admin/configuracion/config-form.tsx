@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { uuidv4 } from "@/ui/uuid";
 import { configCommandAction, type ConfigCommand } from "./actions";
+import { useReadOnly } from "@/ui/read-only";
+import { btnDangerSolid, btnPrimary, inputClass } from "@/ui/kit";
 
 export type Field = {
   name: string;
@@ -19,7 +21,7 @@ export type Field = {
   help?: string;
 };
 
-const control = "h-9 rounded border-2 border-ink bg-white px-2 text-sm";
+const control = inputClass;
 
 /**
  * Small form bound to one configuration command. Fixed values (ids) go in `fixed`; the server
@@ -43,6 +45,7 @@ export function ConfigForm({
   confirm?: string;
   compact?: boolean;
 }) {
+  const readOnly = useReadOnly();
   const router = useRouter();
   const initial = Object.fromEntries(fields.map((f) => [f.name, f.value ?? ""]));
   const [values, setValues] = useState<Record<string, string>>(initial);
@@ -88,15 +91,16 @@ export function ConfigForm({
     });
   }
 
+  if (readOnly) return null; // ADMIN_READONLY: no actions
   return (
     <form
       onSubmit={submit}
-      className={`flex flex-wrap items-end gap-2 ${compact ? "" : "rounded border border-line bg-canvas p-2"}`}
+      className={`flex flex-wrap items-end ${compact ? "gap-2" : "gap-x-3 gap-y-2"}`}
     >
       {fields.map((f) => (
         <label
           key={f.name}
-          className={`flex flex-col text-xs font-bold uppercase text-ink-2 ${f.type === "textarea" ? "w-full" : ""}`}
+          className={`flex flex-col gap-1 text-xs font-medium text-ink-3 ${f.type === "textarea" ? "w-full" : ""}`}
         >
           {f.label}
           {f.required ? " *" : ""}
@@ -125,7 +129,7 @@ export function ConfigForm({
               onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
               rows={2}
               placeholder={f.placeholder}
-              className="rounded border-2 border-ink bg-white p-2 text-sm font-normal normal-case text-ink"
+              className="rounded-control border border-line-strong bg-panel p-2 text-sm font-normal normal-case text-ink"
             />
           ) : (
             <input
@@ -141,14 +145,11 @@ export function ConfigForm({
           {f.help && <span className="font-normal normal-case text-ink-3">{f.help}</span>}
         </label>
       ))}
-      <button
-        disabled={pending}
-        className={`h-9 rounded px-3 text-sm font-black text-white disabled:opacity-60 ${tone === "danger" ? "bg-hold" : "bg-brand"}`}
-      >
+      <button disabled={pending} className={tone === "danger" ? btnDangerSolid : btnPrimary}>
         {pending ? "Guardando…" : submitLabel}
       </button>
       {msg && (
-        <span role="status" className={`text-sm font-bold ${msg.ok ? "text-ok" : "text-hold"}`}>
+        <span role="status" className={`text-sm font-semibold ${msg.ok ? "text-ok" : "text-hold"}`}>
           {msg.text}
         </span>
       )}

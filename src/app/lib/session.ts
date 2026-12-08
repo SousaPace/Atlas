@@ -32,5 +32,5 @@ export async function requirePermission(action: Action): Promise<SessionUser> {
 }
 
 export function homeFor(user: Pick<SessionUser, "role">): string {
-  return user.role === "ADMIN" ? "/admin" : "/piso";
+  return can(user.role, "admin.view") ? "/admin" : "/piso";
 }

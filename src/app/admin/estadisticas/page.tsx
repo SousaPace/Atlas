@@ -23,6 +23,7 @@ import { getShiftHistory } from "@/infrastructure/config/shift-schedule";
 import { prisma } from "@/infrastructure/db/prisma";
 import { Section } from "@/ui/section";
 import { NotApplicable, Notes } from "@/ui/stats";
+import { ExportPicker } from "./export-picker";
 import { FilterBar, type FilterOptions } from "./filter-bar";
 import { FILTERS_BY_TAB, FILTER_LABELS, SUMMARY_NOTES, TAB_NOTES, type FilterKey } from "./notes";
 import {
@@ -129,7 +130,10 @@ export default async function StatsPage({ searchParams }: PageProps<"/admin/esta
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-x-3">
-        <h1 className="text-2xl font-black">Estadísticas</h1>
+        <h1 className="text-2xl font-semibold">Estadísticas</h1>
+        <div className="ml-auto self-center sm:order-last">
+          <ExportPicker filters={filters} />
+        </div>
         <p className="text-sm text-ink-2">
           {PRESET_LABELS[filters.preset]}: {dateText(filters.fromDate)} – {dateText(filters.toDate)}
           {filters.shift ? ` · ${filters.shift}` : ""}
@@ -151,7 +155,7 @@ export default async function StatsPage({ searchParams }: PageProps<"/admin/esta
         <p
           key={n}
           role="status"
-          className="rounded border-2 border-warn bg-warn-bg px-2 py-1 text-sm font-semibold text-warn"
+          className="rounded-control border border-warn/30 bg-warn-bg px-2 py-1 text-sm font-semibold text-warn"
         >
           {n}
         </p>
@@ -166,17 +170,17 @@ export default async function StatsPage({ searchParams }: PageProps<"/admin/esta
 
       <nav
         aria-label="Secciones de estadísticas"
-        className="flex flex-wrap gap-1 border-b-2 border-ink"
+        className="flex flex-wrap gap-x-5 border-b border-line"
       >
         {STATS_TABS.map((t) => (
           <Link
             key={t}
             href={`/admin/estadisticas?${filtersToQuery(filters, { tab: t })}`}
             aria-current={t === filters.tab ? "page" : undefined}
-            className={`-mb-0.5 rounded-t border-2 px-3 py-1.5 text-sm font-bold ${
+            className={`-mb-px border-b-2 px-1 py-2 text-sm transition-colors duration-150 ${
               t === filters.tab
-                ? "border-ink border-b-canvas bg-canvas"
-                : "border-transparent text-ink-2 hover:bg-panel"
+                ? "border-accent font-semibold text-brand"
+                : "border-transparent font-medium text-ink-3 hover:text-brand"
             }`}
           >
             {TAB_LABELS[t]}

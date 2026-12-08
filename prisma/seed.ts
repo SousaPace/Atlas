@@ -70,6 +70,7 @@ async function main() {
   }
 
   const admin = await user("admin", "Admin Planta", "ADMIN");
+  await user("consulta1", "Consulta Gerencia", "ADMIN_READONLY");
   const cc = await user("cc1", "Carlos Ruiz", "CYCLE_COUNTER");
   const cc2 = await user("cc2", "Diana López", "CYCLE_COUNTER");
   const qa = await user("calidad1", "Laura Méndez", "QUALITY");
@@ -96,35 +97,54 @@ async function main() {
     ],
   });
 
+  // Plant operations as listed in the plant's sequence sheet (secuencias.xlsx, 2026-10-09): one
+  // process per row, code = sequence (+ letter where the sequence repeats), name = the sheet's
+  // operation (and its Spanish name). targetMinutes are SIMULATED.
   await db.process.createMany({
     data: [
-      { code: "100", name: "Inyección", targetMinutes: 60 },
-      { code: "150", name: "Desbarbado", targetMinutes: 30 },
-      { code: "200", name: "Granallado", targetMinutes: 45 },
-      { code: "300", name: "Maquinado", targetMinutes: 90 },
-      { code: "400", name: "Lavado", targetMinutes: 20 },
-      { code: "500", name: "Tratamiento térmico", targetMinutes: 240 },
-      { code: "600", name: "Impregnado", targetMinutes: 60 },
-      { code: "700", name: "Prueba de fuga", targetMinutes: 40 },
-      { code: "900", name: "Inspección final", targetMinutes: 30 },
+      { code: "100", name: "DC mach (máquina)", targetMinutes: 60 },
+      { code: "200", name: "trim (troquel)", targetMinutes: 30 },
+      { code: "299", name: "system generated inventory" }, // n/a: SYSTEM step (BR-48)
+      { code: "300A", name: "sandfile (retrabajo)", targetMinutes: 45 },
+      { code: "300B", name: "drum blast machine", targetMinutes: 40 },
+      { code: "301", name: "sandfile die cast (retrabajo)", targetMinutes: 45 },
+      { code: "325A", name: "sandfile (retrabajo)", targetMinutes: 45 },
+      { code: "325B", name: "rotoblast (granalla)", targetMinutes: 40 },
+      { code: "325C", name: "cnc maquinado (maquinado)", targetMinutes: 90 },
+      { code: "325D", name: "ded drill-ream", targetMinutes: 30 },
+      { code: "350A", name: "ream machine (rimadora)", targetMinutes: 30 },
+      { code: "350B", name: "lathe", targetMinutes: 60 },
+      { code: "350C", name: "cnc brother", targetMinutes: 90 },
+      { code: "350D", name: "inspeccion machine", targetMinutes: 20 },
+      { code: "375A", name: "vibratory", targetMinutes: 60 },
+      { code: "375B", name: "inspeccion machine", targetMinutes: 20 },
+      { code: "380", name: "inspect die cast (inspeccion de casting)", targetMinutes: 20 },
+      { code: "381", name: "pack (empaque)", targetMinutes: 20 },
+      { code: "400", name: "os paint (pintura)", targetMinutes: 240 },
+      { code: "425A", name: "inspect (inspeccion)", targetMinutes: 20 },
+      { code: "425B", name: "drill y tap taladro", targetMinutes: 40 },
+      { code: "900", name: "fg (producto terminado)", targetMinutes: 30 },
     ],
   });
 
+  // MOCK part numbers with routes built from the plant's sequences; routing_seq = the numeric
+  // part of the code (may repeat inside a route). 299 (SYSTEM) is left out: routes with SYSTEM
+  // steps cannot create loads until BR-48 is decided.
   const products: [string, string, string, string[]][] = [
-    ["AL-4471-A", "Carcasa transmisión", "38.50", ["100", "150", "200", "300", "400", "900"]],
-    ["AL-5520-B", "Tapa de válvulas", "12.75", ["100", "150", "200", "900"]],
+    ["AL-4471-A", "Carcasa transmisión", "38.50", ["100", "200", "300A", "325C", "381", "900"]],
+    ["AL-5520-B", "Tapa de válvulas", "12.75", ["100", "200", "300A", "900"]],
     [
       "AL-3308-C",
       "Soporte motor",
       "21.10",
-      ["100", "200", "300", "400", "500", "600", "700", "900"],
+      ["100", "200", "301", "325B", "350C", "375B", "400", "900"],
     ],
-    ["AL-7710-D", "Brida simple", "4.20", ["100", "150", "200"]], // no 900: straight to warehouse (BR-18)
+    ["AL-7710-D", "Brida simple", "4.20", ["100", "200", "380"]], // no 900: straight to warehouse (BR-18)
     [
       "AL-9902-E",
       "Cuerpo bomba",
       "55.00",
-      ["100", "150", "200", "300", "400", "500", "600", "700", "900"],
+      ["100", "200", "300B", "325D", "350A", "350B", "375A", "425B", "900"],
     ],
   ];
   for (const [partNumber, description, unitPrice, route] of products) {
@@ -142,11 +162,11 @@ async function main() {
         },
       },
     });
-    // MOCK codes double as routing_seq; Quality comes from the step rule (routing_seq 900).
+    // Quality comes from the step rule (routing_seq 900).
     await publishProductRoute(deps, admin, {
       clientActionId: randomUUID(),
       partNumber,
-      steps: route.map((code) => ({ processCode: code, routingSeq: Number(code) })),
+      steps: route.map((processCode) => ({ processCode, routingSeq: parseInt(processCode) })),
     });
   }
 
@@ -154,9 +174,21 @@ async function main() {
   await db.inventoryLocation.createMany({
     data: [
       { code: "DC01", name: "INYECTADO", processCodes: ["100"] },
-      { code: "AD13", name: "ACABADO Y GRANALLA", processCodes: ["150", "200"] },
-      { code: "AD32", name: "MAQUINADO", processCodes: ["300", "400"] },
-      { code: "AD29", name: "ALMACÉN MAQUINADO", processCodes: ["500", "600", "700", "900"] },
+      {
+        code: "AD13",
+        name: "ACABADO Y GRANALLA",
+        processCodes: ["200", "300A", "300B", "301", "325A", "325B", "375A"],
+      },
+      {
+        code: "AD32",
+        name: "MAQUINADO",
+        processCodes: ["325C", "325D", "350A", "350B", "350C", "425B"],
+      },
+      {
+        code: "AD29",
+        name: "ALMACÉN MAQUINADO",
+        processCodes: ["350D", "375B", "380", "381", "400", "425A", "900"],
+      },
       { code: "AD20", name: "ALMACÉN FG", inventoryStates: ["PRE_WAREHOUSE", "WAREHOUSE"] },
     ],
   });
@@ -231,7 +263,7 @@ async function main() {
   await advance(atQuality, 5);
   await run(cc, atQuality, { type: "CONFIRM_CYCLE" });
 
-  const onHold = await create("AL-3308-C", "SO-240105", 120); // HOLD by Quality at 300
+  const onHold = await create("AL-3308-C", "SO-240105", 120); // HOLD by Quality at 325B
   await advance(onHold, 2);
   await run(qa, onHold, {
     type: "PLACE_HOLD",
@@ -283,7 +315,7 @@ async function main() {
     quantity: 120,
   });
 
-  // Partial rework: 30 pieces split into a child LOAD-…-R1 that goes back to 150.
+  // Partial rework: 30 pieces split into a child LOAD-…-R1 that goes back to 200 (position 2).
   const reworkParent = await create("AL-5520-B", "SO-240110", 200);
   await advance(reworkParent, 2);
   tick(30);

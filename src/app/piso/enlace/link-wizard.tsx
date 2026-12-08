@@ -13,10 +13,10 @@ type Step = "scanA" | "qty" | "scanB" | "confirm" | "done";
 
 function Summary({ v, title }: { v: LoadView; title: string }) {
   return (
-    <div className="rounded border-2 border-ink bg-panel p-3">
-      <div className="text-xs font-bold uppercase text-ink-2">{title}</div>
+    <div className="rounded-card border border-line bg-panel p-3 shadow-card">
+      <div className="text-xs font-medium text-ink-3">{title}</div>
       <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-xl font-black">{v.displayCode}</span>
+        <span className="font-mono text-xl font-semibold">{v.displayCode}</span>
         <StatusBadge status={v.status} />
       </div>
       <div className="text-sm">
@@ -109,11 +109,11 @@ export function LinkWizard() {
 
   return (
     <div className="flex flex-col gap-3" aria-live="polite">
-      <ol className="flex gap-1 text-xs font-bold uppercase">
+      <ol className="flex gap-1 text-xs font-semibold">
         {["1 Origen", "2 Cantidad", "3 Destino", "4 Confirmar"].map((t, i) => (
           <li
             key={t}
-            className={`flex-1 rounded px-1 py-1 text-center ${["scanA", "qty", "scanB", "confirm"].indexOf(step) >= i || step === "done" ? "bg-brand text-brand-ink" : "bg-line text-ink-2"}`}
+            className={`flex-1 rounded px-1 py-1 text-center ${["scanA", "qty", "scanB", "confirm"].indexOf(step) >= i || step === "done" ? "bg-brand text-brand-ink" : "bg-surface-2 text-ink-3"}`}
           >
             {t}
           </li>
@@ -121,7 +121,10 @@ export function LinkWizard() {
       </ol>
 
       {error && (
-        <p role="alert" className="rounded border-2 border-hold bg-hold-bg p-3 font-bold text-hold">
+        <p
+          role="alert"
+          className="rounded-control border border-hold/30 bg-hold-bg p-3 font-semibold text-hold"
+        >
           {error}
         </p>
       )}
@@ -145,14 +148,14 @@ export function LinkWizard() {
               inputMode="numeric"
               value={qty}
               onChange={(e) => setQty(e.target.value.replace(/\D/g, ""))}
-              className="h-16 rounded border-2 border-ink px-3 text-3xl font-black"
+              className="h-16 rounded-control border border-line-strong px-3 text-3xl font-semibold"
             />
           </label>
-          {qtyError && <p className="font-bold text-hold">{qtyError}</p>}
+          {qtyError && <p className="font-semibold text-hold">{qtyError}</p>}
           <button
             disabled={!!qtyError}
             onClick={() => setStep("scanB")}
-            className="h-16 rounded bg-brand text-lg font-black text-brand-ink disabled:opacity-40"
+            className="h-16 rounded bg-brand text-lg font-semibold text-brand-ink disabled:opacity-40"
           >
             SIGUIENTE: ESCANEAR DESTINO
           </button>
@@ -170,7 +173,7 @@ export function LinkWizard() {
       {b && (step === "confirm" || step === "done") && <Summary v={b} title="Destino (B)" />}
 
       {step === "confirm" && a && b && (
-        <div className="flex flex-col gap-2 rounded border-2 border-ink bg-panel p-3">
+        <div className="flex flex-col gap-2 rounded-card border border-line bg-panel p-3 shadow-card">
           <p className="font-semibold">
             Pasar <b>{formatQty(n)}</b> piezas de <b>{a.code}</b> (queda {formatQty(a.quantity - n)}
             ) a <b>{b.code}</b> (quedará {formatQty(b.quantity + n)}).
@@ -179,20 +182,22 @@ export function LinkWizard() {
             Ambas cargas conservan su ID e historial; el enlace queda en la genealogía.
           </p>
           {network && (
-            <p className="font-bold text-warn">Sin respuesta del servidor. Reintentar es seguro.</p>
+            <p className="font-semibold text-warn">
+              Sin respuesta del servidor. Reintentar es seguro.
+            </p>
           )}
           <div className="grid grid-cols-2 gap-2">
             <button
               onClick={reset}
               disabled={pending}
-              className="h-16 rounded border-2 border-ink text-lg font-bold"
+              className="h-16 rounded-control border border-line-strong text-lg font-semibold"
             >
               CANCELAR
             </button>
             <button
               onClick={confirm}
               disabled={pending}
-              className="h-16 rounded bg-ok text-lg font-black text-white disabled:opacity-60"
+              className="h-16 rounded bg-ok text-lg font-semibold text-white disabled:opacity-60"
             >
               {pending ? "ENVIANDO…" : network ? "REINTENTAR" : "CONFIRMAR ENLACE"}
             </button>
@@ -202,12 +207,12 @@ export function LinkWizard() {
 
       {step === "done" && done && (
         <>
-          <p className="rounded border-2 border-ok bg-ok-bg p-3 text-lg font-bold text-ok">
+          <p className="rounded-control border border-ok/30 bg-ok-bg p-3 text-lg font-semibold text-ok">
             ✓ Enlace registrado. {done}
           </p>
           <button
             onClick={reset}
-            className="h-16 rounded bg-brand text-lg font-black text-brand-ink"
+            className="h-16 rounded bg-brand text-lg font-semibold text-brand-ink"
           >
             NUEVO ENLACE
           </button>

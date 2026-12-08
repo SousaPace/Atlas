@@ -95,6 +95,33 @@ describe("shift sessions (BR-01)", () => {
     expect(all).not.toContain("secreta-1");
   });
 
+  it("the lock lives in the database: it holds for another app process and ends 5 min after the last failure", async () => {
+    const t = (min: number) => new Date(mx(2026, 9, 28, 9).getTime() + min * 60_000);
+    const ana = await db.user.findUniqueOrThrow({ where: { username: "ana" } });
+    // Failures recorded by ANOTHER process (or before a restart): only audit_log knows them.
+    await db.auditLog.createMany({
+      data: [0, 1, 2, 3, 4].map((m) => ({
+        actorId: ana.id,
+        action: "LOGIN_FAILED",
+        entityType: "user",
+        entityId: ana.id,
+        createdAt: t(m),
+      })),
+    });
+    const ok = { username: "ana", password: "secreta-1" };
+    expect(await login(db, ok, t(8.9))).toEqual({ ok: false, reason: "LOCKED" });
+    expect((await login(db, ok, t(9))).ok).toBe(true); // 5 min after the last failure
+    // A success resets the count: four new failures do not lock.
+    for (let i = 0; i < 4; i++) await login(db, { ...ok, password: "mal" }, t(10));
+    expect((await login(db, ok, t(10))).ok).toBe(true);
+  });
+
+  it("failures spread more than 5 min apart never lock", async () => {
+    const t = (min: number) => new Date(mx(2026, 9, 28, 9).getTime() + min * 60_000);
+    for (const m of [0, 6, 12, 18, 24]) await login(db, { username: "ana", password: "x" }, t(m));
+    expect((await login(db, { username: "ana", password: "secreta-1" }, t(25))).ok).toBe(true);
+  });
+
   it("unknown usernames are audited as failed attempts too", async () => {
     await login(db, { username: "nadie", password: "x" }, mx(2026, 9, 28, 9));
     const row = await db.auditLog.findFirstOrThrow({ where: { action: "LOGIN_FAILED" } });

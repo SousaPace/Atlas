@@ -232,7 +232,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | 6 ✅ | Inventario físico por campañas (conteo ciego, conciliación, validación, historial) | dominio + integración + e2e |
 | 7 ✅ | Estadísticas: resumen ejecutivo + secciones (producción, inventario, pérdidas, procesos, calidad, embarques, inventario físico, usuarios), filtros combinables, DATA GAP documentados (§10) | dominio + integración (incl. inventario reconstruido = proyección) + e2e |
 | 8 ✅ | Configuración: productos, rutas versionadas, procesos, precios con vigencia, metas por PN/turno/proceso, usuarios y roles, catálogo de motivos, turnos con vigencia, impresión; todo auditado (BR-36…41) | dominio + integración (incl. guardas en BD) + e2e |
-| 9 | Hardening | |
+| 9 ✅ | Hardening (§13): seguridad PostgreSQL (TRUNCATE bloqueado, rol de app restringido), freno de login persistente, concurrencia e idempotencia de las operaciones críticas, migraciones y catálogo real en BD desechable, exportes de inventario físico e historial, e2e al día | lint/typecheck/build limpios; unitarias, integración y e2e en verde; verificación de migraciones y catálogo documentada en §13 |
 
 ## 8. Reglas de negocio
 
@@ -280,6 +280,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-45 | **Clase del paso de ruta** (`OPERATIONAL` / `SYSTEM` / `REVIEW_REQUIRED`), versionada con la ruta y congelada en la carga. Definición conceptual (2026-09-29): **OPERATIONAL** → puede requerir CC y movimiento físico según la ruta; **SYSTEM** → paso administrativo/de sistema, por defecto sin sello CC ni movimiento físico; **REVIEW_REQUIRED** → comportamiento no confirmado. La importación no decide por el nombre: todo paso importado queda `REVIEW_REQUIRED`. Reclasificar = publicar una nueva versión de la ruta (nunca cambia rutas congeladas). La mecánica de piso de SYSTEM y REVIEW_REQUIRED sigue pendiente (BR-48). |
 | BR-46 | **Calidad del dato ≠ estado operativo.** `data_review_status` (OK / REVIEW) + notas en Product y Process; `REVIEW` no desactiva nada. Los PN importados quedan activos. |
 | BR-47 | **Precio desconocido ≠ $0.** Un PN puede no tener precio (NULL). Ningún valor monetario lo suma como $0: se excluye del monto y se indica cuántas piezas/líneas quedan sin precio ("incompleto"). Los embarques guardan `unit_price_snapshot` NULL si no había precio. |
+| BR-49 | **Administrador de solo lectura** (`ADMIN_READONLY`, 2026-10-08). Ve todas las pantallas de administración (dashboard, inventario, fichas, inventario físico incl. conciliación global, estadísticas, configuración) y descarga todos los exportes; **no** puede ejecutar ninguna acción: está sólo en `load.view`, `admin.view` y `stats.view`. Interpretación a confirmar: no se le asignan funciones de inventario físico (contar/auditar/validar) y, si tuviera una previa, no puede usarla. |
 | B6 | **Datos simulados vs reales.** Además de `DATA_MODE` del entorno, la base guarda su marca en `system_config.dataMode` (el seed pone `MOCK`; la importación real pone `REAL`). El seed se niega en una base `REAL`; el importador se niega con `DATA_MODE≠REAL`, en una base `MOCK`, o en una base sin marca que ya tenga productos/procesos. |
 
 ### 8.2 BUSINESS RULE REQUIRED (pendientes)
@@ -304,8 +305,9 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | Tema | Detalle | Acción |
 | ---- | ------- | ------ |
 | `pg` DeprecationWarning | `@prisma/adapter-pg` 7.10 encola consultas en la conexión de una transacción interactiva; `pg` 8 las serializa (correcto) pero advierte que `pg@9` lo prohibirá. | Mantener `pg` en `^8` hasta que Prisma lo resuelva; revisar al actualizar Prisma. |
-| TRUNCATE | Los triggers append-only no cubren `TRUNCATE`. | En producción, el rol de la app sin privilegio `TRUNCATE`. |
-| Bloqueo de login | El freno de fuerza bruta es en memoria (1 servidor). | Si se escala a varios servidores, moverlo a la BD. |
+| TRUNCATE | ~~Los triggers append-only no cubren `TRUNCATE`.~~ Resuelto en Fase 9 (§13): trigger `forbid_truncate` en todas las tablas + rol de app sin `TRUNCATE`. | Tablas nuevas: agregar su trigger `<tabla>_no_truncate` en la misma migración. |
+| Bloqueo de login | ~~En memoria.~~ Resuelto en Fase 9 (§13): se lee de `audit_log`. | — |
+| Números de carga | `load_code_seq` no es transaccional: una creación rechazada (p. ej. candado BR-48) o revertida consume un número, así que puede haber saltos (LOAD-000001 rechazada → la siguiente es LOAD-000002). No se pierde ningún dato. | Si el negocio exige folios sin huecos, es una regla nueva (BUSINESS RULE REQUIRED). |
 | Zona horaria de la sesión PG | `@prisma/adapter-pg` escribe fechas como hora UTC sin zona y lee `timestamptz` como UTC: con la sesión en otra zona (el servidor local usa `America/Mexico_City`) cada instante quedaba corrido por el offset. Corregido (2026-09-28) forzando `TimeZone=UTC` en todas las conexiones (app, seed, tests + prueba de regresión). | Los datos de desarrollo creados antes quedan 6 h corridos: re-sembrar (`pnpm db:reset`). |
 | Estadísticas: evolución de inventario | Se reconstruye desde `load_event` (subconsultas laterales por carga × periodo). Bien para el volumen actual. | Si crece el volumen, snapshot diario materializado. |
 | Acciones pendientes por rol | Lee el snapshot de cada carga viva (N consultas en lotes de 20). | Si crece el volumen, derivarlo en SQL. |
@@ -381,4 +383,71 @@ precios). `process colored 1.xlsb` es sólo fuente original/validación.
   DATA REVIEW del PN (se usa Sheet4, D1–D3).
 - Sin decisión humana nada se "limpia": todo lo sospechoso queda como **DATA REVIEW** en el reporte y en las
   notas del PN/proceso (visible en Configuración).
+
+## 13. Hardening (Fase 9)
+
+Rehecha el 2026-10-08 (la primera versión se perdió con el equipo en que se hizo). Sólo endurece lo existente:
+**ninguna regla de negocio nueva**; lo no decidido sigue en §8.2.
+
+**Seguridad PostgreSQL**
+
+- `TRUNCATE` se salta los triggers append-only. Migración `20261008120000_hardening`: trigger de sentencia
+  `<tabla>_no_truncate` (función `forbid_truncate`) en **todas** las tablas; sólo se permite en bases cuyo nombre
+  termina en `_test` o `_e2e` (las suites se reinician con TRUNCATE). `prisma migrate reset` no usa TRUNCATE.
+- Rol de aplicación restringido (`scripts/db/app-role.sql`, lo corre un superusuario): la app se conecta como
+  `trazabilidad_app` (`DATABASE_URL`) con SELECT/INSERT/UPDATE/DELETE en tablas y uso de secuencias; **sin**
+  TRUNCATE, DDL ni triggers, sin acceso a `_prisma_migrations`, y sin UPDATE/DELETE en `audit_log`, `load_event`
+  y `catalog_import` (además de sus triggers). Las migraciones corren con el dueño (`MIGRATE_DATABASE_URL`);
+  `ALTER DEFAULT PRIVILEGES` da los mismos permisos a tablas nuevas. Sin `MIGRATE_DATABASE_URL` todo usa
+  `DATABASE_URL` (desarrollo). Los scripts de prueba fijan ambas URLs a la base de pruebas.
+  Verificado sólo el bloque de permisos (en una base desechable): crear el rol requiere superusuario y se
+  ejecuta al preparar el servidor (README → Producción).
+- `schema.prisma` declara todas las llaves foráneas que existen en la base (motivos de catálogo,
+  `production_target.process_id` RESTRICT): `prisma migrate diff` base ↔ schema queda vacío, así que un
+  `prisma migrate dev` futuro no las borraría.
+
+**Freno de login persistente.** 5 fallos seguidos (cada uno a menos de 5 min del anterior) bloquean la cuenta
+hasta 5 min después del último; un acceso correcto reinicia la cuenta. Se lee de `audit_log`
+(`LOGIN_FAILED`/`LOGIN_SUCCESS`, índice parcial), no de memoria: sobrevive reinicios y vale para varios procesos.
+Los intentos durante el bloqueo quedan como `LOGIN_BLOCKED` y no lo alargan.
+
+**Concurrencia e idempotencia** (`tests/integration/concurrency.test.ts`). Para cada operación crítica — crear
+carga, sello CC, cambio de cantidad, sello Calidad, mover, HOLD, liberar HOLD, scrap, entrada a almacén, enlace,
+retrabajo, corrección de PN, reservar/confirmar embarque, devolución y captura de inventario —:
+la misma solicitud enviada N veces a la vez tiene **un** efecto (una versión, un registro de auditoría); dos
+dispositivos con la misma pantalla → gana uno y el otro recibe `STALE_STATE`; las piezas nunca se duplican ni
+quedan negativas. Encontró y corrigió un error: dos cargas creadas a la vez con una Shop Order **nueva** fallaban
+por la llave única (ahora `INSERT … ON CONFLICT DO NOTHING`).
+
+**Migraciones y catálogo real** (bases desechables, 2026-10-08):
+
+| Prueba | Resultado |
+| ------ | --------- |
+| Todas las migraciones sobre una base vacía | OK; TRUNCATE rechazado (`TRUNCATE_FORBIDDEN`) en `audit_log` y `load` |
+| Copia de la base de desarrollo (sin `real_catalog` ni `hardening`) | Ambas aplicadas; cargas, eventos, auditoría, piezas, productos y procesos sin cambio |
+| `prisma migrate diff` base ↔ schema | Vacío (antes: FKs de motivos fuera del schema) |
+| Catálogo real `--apply` en base REAL desechable | 416 PN, 141 procesos, 416 rutas, 2312 pasos; 0 errores, 440 DATA REVIEW |
+| Segunda corrida | Plan vacío (0 altas, 416/141/416 sin cambio) |
+| Crear carga con ruta importada | Rechazada por BR-48 (pasos REVIEW_REQUIRED) |
+| Clasificar la ruta (nueva versión OPERATIONAL) y crear carga | OK; ruta congelada con `routing_seq` y Calidad en 900 |
+
+**Exportes a Excel** (`src/ui/exports.ts`, `src/app/admin/estadisticas/export.ts`, `/api/export/...`; ADMIN y
+ADMIN_READONLY). Reflejan las tablas de la pantalla con las mismas etiquetas y filtros; celda vacía = desconocido
+(nunca 0); cada hoja dice si los datos son SIMULADOS y, si se alcanzó un límite, lo avisa.
+
+| Exporte | Dónde | Contenido |
+| ------- | ----- | --------- |
+| Historial de carga | Ficha de carga → "Descargar Excel" | Eventos inmutables, del más antiguo al más reciente |
+| Inventario físico | Campaña → "Descargar Excel" | Conciliación global (sistema, capturas, físico, diferencia, estado, alertas, conciliación) |
+| Inventario | Inventario → "Descargar Excel" | Cargas con los filtros de la pantalla (sin el tope de 1000; límite 100 000) + totales por PN y ubicación |
+| Actividad | Dashboard → Actividad reciente (desde/hasta, default hoy) | Eventos de carga del rango en días de planta (máx. 366 días, 200 000 eventos) |
+| Estadísticas | Estadísticas → "Descargar Excel" (selector de secciones) | Una hoja por sección elegida (Resumen + 8 pestañas) con indicadores y tablas, filtros aplicados, filtros que no aplican, y hoja "Notas" con DATA GAP / reglas pendientes |
+
+**Administrador de solo lectura** (BR-49): rol `ADMIN_READONLY` (migración `20261008150000_admin_readonly`).
+El servidor rechaza toda acción por la matriz de permisos; la interfaz (contexto `ReadOnlyProvider` del layout
+de admin) oculta formularios y botones de acción y muestra "Solo lectura". Usuario de ejemplo en MOCK: `consulta1`.
+
+**e2e.** Las 3 que fallaban (configuración, estadísticas, tickets) eran pruebas desactualizadas, no errores de
+la app: textos repetidos por la bitácora de auditoría y el buscador global, el orden de parámetros de la URL, y
+la ruta que ahora termina en "Pre-almacén → Almacén" (BR-44). Corregidas sin ocultar comportamientos.
 

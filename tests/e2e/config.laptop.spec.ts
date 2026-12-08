@@ -14,12 +14,13 @@ test("configuration: product + route + scheduled price, reason, user; every chan
   await create.getByLabel(/Descripción/).fill("Pieza de prueba");
   await create.getByLabel(/Precio inicial/).fill("10.5");
   await create.getByRole("button", { name: "Crear" }).click();
-  await expect(page.getByText("AL-1234-Z")).toBeVisible();
-  await page.getByText("AL-1234-Z").click(); // expand the row
+  // exact: the audit log below also shows the PN inside its JSON
+  await expect(page.getByText("AL-1234-Z", { exact: true })).toBeVisible();
+  await page.getByText("AL-1234-Z", { exact: true }).click(); // expand the row
   const row = page.locator("details").filter({ hasText: "AL-1234-Z" });
   page.once("dialog", (d) => d.accept());
   // One step per line: CODE routing_seq (the routing_seq 900 step requires Quality).
-  await row.getByLabel(/Pasos en orden/).fill("100 100\n150 150\n900 900");
+  await row.getByLabel(/Pasos en orden/).fill("100 100\n200 200\n900 900");
   await row.getByRole("button", { name: "Publicar nueva versión" }).click();
   await expect(row.getByText(/v1 \(vigente\) · 3 pasos/)).toBeVisible();
 
@@ -36,7 +37,7 @@ test("configuration: product + route + scheduled price, reason, user; every chan
   await reason.getByLabel(/Código/).fill("FUGA");
   await reason.getByLabel(/^Motivo/).fill("Fuga de aire");
   await reason.getByRole("button", { name: "Crear" }).click();
-  await expect(page.getByText("Fuga de aire")).toBeVisible();
+  await expect(page.getByText("Fuga de aire", { exact: true })).toBeVisible();
 
   // Users (BR-37): create and deactivate with a reason.
   await page.getByRole("link", { name: "Usuarios" }).click();
@@ -45,7 +46,7 @@ test("configuration: product + route + scheduled price, reason, user; every chan
   await user.getByLabel(/Nombre/).fill("Temporal Uno");
   await user.getByLabel(/Contraseña inicial/).fill("clave-temporal");
   await user.getByRole("button", { name: "Crear" }).click();
-  await page.getByText("Temporal Uno").click();
+  await page.getByText("Temporal Uno", { exact: true }).click();
   const urow = page.locator("details").filter({ hasText: "Temporal Uno" });
   page.once("dialog", (d) => d.accept());
   const deact = urow

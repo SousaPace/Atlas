@@ -54,7 +54,8 @@ Después: `pnpm db:deploy` (migraciones) y `pnpm db:seed` (datos simulados) en l
 
 | Variable            | Descripción                                                        |
 | ------------------- | ------------------------------------------------------------------ |
-| `DATABASE_URL`      | Conexión PostgreSQL de la app y migraciones                        |
+| `DATABASE_URL`      | Conexión PostgreSQL de la app (y de las migraciones si no hay `MIGRATE_DATABASE_URL`) |
+| `MIGRATE_DATABASE_URL` | Opcional (producción). Conexión del dueño del esquema para `pnpm db:deploy`; la app usa el rol restringido de `DATABASE_URL` |
 | `TEST_DATABASE_URL` | Base **separada** para tests de integración (se trunca en cada test) |
 | `SESSION_SECRET`    | Secreto aleatorio ≥ 32 caracteres                                   |
 | `E2E_DATABASE_URL`  | Base **separada** para pruebas de navegador (se re-siembra en cada corrida; su nombre debe terminar en `_e2e`) |
@@ -93,6 +94,7 @@ tiene eventos, sellos y auditoría reales.
 | Usuario | Rol | Contraseña |
 | ------- | --- | ---------- |
 | `admin` | ADMIN | `planta123` |
+| `consulta1` | ADMIN_READONLY (solo lectura) | `planta123` |
 | `cc1`, `cc2` | CYCLE_COUNTER | `planta123` |
 | `calidad1` | QUALITY | `planta123` |
 | `monta1` | FORKLIFT | `planta123` |
@@ -136,7 +138,14 @@ las bases (los simulados se regeneran; el catálogo real se importa con `pnpm ca
 `pnpm test:e2e` compila la app en `.next-e2e`, la levanta en el puerto 3210 contra
 `E2E_DATABASE_URL`, re-siembra esa base y ejecuta los escenarios en viewport de teléfono y de
 laptop. Primera vez: `pnpm exec playwright install chromium`. En Linux/WSL sin las librerías del
-sistema de Chromium: `sudo pnpm exec playwright install-deps chromium`.
+sistema de Chromium: `sudo pnpm exec playwright install-deps chromium`. Sin `sudo`, se pueden bajar a una
+carpeta local y apuntar `LD_LIBRARY_PATH` a ella:
+
+```bash
+mkdir -p ~/.local/pwlibs && cd ~/.local/pwlibs && apt-get download libnspr4 libnss3 libasound2t64 \
+  && for d in *.deb; do dpkg-deb -x "$d" root; done && cd -
+LD_LIBRARY_PATH=~/.local/pwlibs/root/usr/lib/x86_64-linux-gnu pnpm test:e2e
+```
 
 Health check: `GET /api/health` → `{"status":"ok","db":"up"}`.
 
@@ -231,6 +240,13 @@ Campañas independientes de los roles globales (ver `docs/DESIGN.md`, BR-15, BR-
 5. **Cerrar campaña** congela el resultado; el historial de exactitud por localización queda en
    la lista de campañas. ATLAS no ajusta cantidades por el inventario.
 
+## Exportes a Excel
+
+ADMIN y Administrador (solo lectura) descargan en Excel lo que ven: historial de una carga, conciliación de
+una campaña de inventario físico, inventario (con sus filtros), actividad (rango de fechas en el dashboard) y
+estadísticas (selector de secciones, con los filtros aplicados y las notas DATA GAP). Detalle en
+docs/DESIGN.md §13.
+
 ## Deployment
 
 - Servidor Node 24 + PostgreSQL. `pnpm install && pnpm db:deploy && pnpm build && pnpm start`.
@@ -238,5 +254,14 @@ Campañas independientes de los roles globales (ver `docs/DESIGN.md`, BR-15, BR-
   producción y la cámara del teléfono requiere contexto seguro. Si temporalmente se sirve por HTTP,
   define `INSECURE_COOKIES=1` (no recomendado).
 - `DATA_MODE=REAL` en producción (quita el banner MOCK e impide correr el seed).
-- Recomendado: el rol de base de datos de la app **sin** permiso `TRUNCATE` sobre las tablas de
-  historial (los triggers bloquean UPDATE/DELETE, no TRUNCATE).
+- Rol de base de datos restringido (docs/DESIGN.md §13). Una vez por servidor, como superusuario:
+
+  ```bash
+  sudo -u postgres psql -v ON_ERROR_STOP=1 -v db=trazabilidad -v owner=trazabilidad \
+    -v app_role=trazabilidad_app -v app_password='<contraseña aleatoria>' -f scripts/db/app-role.sql
+  ```
+
+  Luego en `.env`: `DATABASE_URL` con `trazabilidad_app` y `MIGRATE_DATABASE_URL` con `trazabilidad`
+  (dueño). La app queda sin TRUNCATE, sin DDL y sin poder modificar el historial; las migraciones
+  siguen corriendo con el dueño. Volver a correr el script si la base se recrea desde cero.
+- `TRUNCATE` está bloqueado por trigger en toda base cuyo nombre no termine en `_test`/`_e2e`.

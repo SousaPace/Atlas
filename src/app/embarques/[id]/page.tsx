@@ -17,7 +17,7 @@ export default async function ShipmentPage({ params }: PageProps<"/embarques/[id
     return (
       <>
         <AppHeader user={user} />
-        <main className="p-4 font-bold text-hold">No existe el embarque.</main>
+        <main className="p-4 font-semibold text-hold">No existe el embarque.</main>
       </>
     );
   }
@@ -26,24 +26,24 @@ export default async function ShipmentPage({ params }: PageProps<"/embarques/[id
   return (
     <>
       <AppHeader user={user} />
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-3 p-3">
+      <main className="flex w-full flex-1 flex-col gap-3 p-3 sm:px-4 xl:px-5">
         <Link href="/embarques" className="text-sm font-semibold text-wait underline">
           ← Embarques
         </Link>
-        <section className="flex flex-wrap items-start justify-between gap-3 rounded border-2 border-ink bg-panel p-3">
+        <section className="flex flex-wrap items-start justify-between gap-3 rounded-card border border-line bg-panel p-3 shadow-card">
           <div>
-            <h1 className="font-mono text-2xl font-black">{s.number}</h1>
+            <h1 className="font-mono text-2xl font-semibold">{s.number}</h1>
             <p className="text-sm text-ink-2">
               Cliente: {s.customer ?? "—"} · creado {formatDateTime(s.createdAt)} por {s.createdBy}
             </p>
           </div>
           <div className="text-right">
             <div
-              className={`inline-block rounded border-2 px-2 py-0.5 font-black ${s.status === "SHIPPED" ? "border-done bg-done-bg" : s.status === "CANCELLED" ? "border-hold bg-hold-bg text-hold" : "border-wait bg-wait-bg text-wait"}`}
+              className={`inline-block rounded-badge border px-2 py-0.5 text-sm font-semibold ${s.status === "SHIPPED" ? "border-done/25 bg-done-bg text-done" : s.status === "CANCELLED" ? "border-hold/30 bg-hold-bg text-hold" : "border-wait/30 bg-wait-bg text-wait"}`}
             >
               {{ DRAFT: "BORRADOR", SHIPPED: "EMBARCADO", CANCELLED: "CANCELADO" }[s.status]}
             </div>
-            <div className="text-xl font-black">{formatQty(pieces)} pzs</div>
+            <div className="text-xl font-semibold">{formatQty(pieces)} pzs</div>
             {s.status === "SHIPPED" && (
               <div className="text-sm">
                 ${formatMoney(value)} · salió {formatDateTime(s.shippedAt!)} ({s.shippedBy})
@@ -52,7 +52,7 @@ export default async function ShipmentPage({ params }: PageProps<"/embarques/[id
           </div>
         </section>
         {s.status === "SHIPPED" && (
-          <p className="rounded border-l-4 border-done bg-done-bg p-2 text-sm font-semibold">
+          <p className="rounded-control border-l-[3px] border-l-silver bg-done-bg p-2 text-sm font-semibold">
             Salida FOB definitiva: el embarque no se reabre. Cualquier regreso de material se
             registra como devolución.
           </p>

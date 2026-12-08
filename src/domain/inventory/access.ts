@@ -1,5 +1,6 @@
 import { DomainError } from "../errors";
 import type { Role } from "../states";
+import { hasAdminAuthority } from "../permissions";
 
 /**
  * Physical inventory campaigns (Phase 6). Functions are TEMPORARY assignments inside one
@@ -66,19 +67,25 @@ export function locationAccess(input: {
   const isCounter = has("COUNTER");
   const participatedAsCounter = isCounter || input.hasCapturesHere;
   const reviewer = !participatedAsCounter;
+  const acts = input.role !== "ADMIN_READONLY"; // read-only: never counts, resolves or validates
   return {
     isCounter,
     participatedAsCounter,
-    canCount: isCounter && input.status === "COUNTING",
+    canCount: acts && isCounter && input.status === "COUNTING",
     // The counter NEVER sees system quantities for a location they counted.
-    canSeeSystem: reviewer && (input.role === "ADMIN" || has("AUDITOR") || has("VALIDATOR")),
-    canResolve: reviewer && has("AUDITOR") && input.status === "RECONCILING",
-    canValidate: reviewer && has("VALIDATOR") && input.status === "RECONCILING",
+    canSeeSystem:
+      reviewer &&
+      (hasAdminAuthority(input.role) ||
+        input.role === "ADMIN_READONLY" ||
+        has("AUDITOR") ||
+        has("VALIDATOR")),
+    canResolve: acts && reviewer && has("AUDITOR") && input.status === "RECONCILING",
+    canValidate: acts && reviewer && has("VALIDATOR") && input.status === "RECONCILING",
   };
 }
 
 export function assertCampaignAdmin(role: Role) {
-  if (role !== "ADMIN") {
+  if (!hasAdminAuthority(role)) {
     throw new DomainError(
       "FORBIDDEN",
       "Solo Administrador crea, abre y cierra campañas de inventario.",

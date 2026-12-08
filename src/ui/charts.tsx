@@ -18,8 +18,9 @@ const COLOR = {
   3: "var(--color-series-3)",
 };
 
-const W = 800;
-const H = 240;
+// The figure is capped at 1360 px wide, so a chart is never taller than ~380 px (1360 × H / W).
+const W = 1000;
+const H = 280;
 const M = { top: 12, right: 12, bottom: 30, left: 56 };
 const PW = W - M.left - M.right;
 const PH = H - M.top - M.bottom;
@@ -86,7 +87,7 @@ export function TimeChart({
   const barW = mode === "columns" ? (groupW - 2 * (series.length - 1)) / series.length : groupW;
 
   return (
-    <figure className="relative m-0">
+    <figure className="relative m-0 mx-auto max-w-[1360px]">
       {series.length > 1 || reference ? (
         <figcaption className="mb-1 flex flex-wrap gap-3 px-1 text-xs text-ink-2">
           {series.map((s) => (
@@ -104,7 +105,7 @@ export function TimeChart({
           ))}
           {reference && (
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-0.5 w-4 bg-ink" />
+              <span className="inline-block w-4 border-t-[1.5px] border-dashed border-chart-goal" />
               {reference.label}
             </span>
           )}
@@ -248,8 +249,9 @@ export function TimeChart({
                 x2={M.left + band * (i + 1) - 2}
                 y1={y(v)}
                 y2={y(v)}
-                stroke="var(--color-ink)"
+                stroke="var(--color-chart-goal)"
                 strokeWidth={1.5}
+                strokeDasharray="5 3"
               />
             ),
           )}
@@ -286,34 +288,36 @@ export function TimeChart({
       </svg>
       {active !== null && (
         <div
-          className="pointer-events-none absolute top-6 z-10 min-w-40 rounded border border-line bg-panel px-2 py-1.5 text-xs shadow"
+          className="pointer-events-none absolute top-6 z-10 min-w-40 rounded-control border border-line bg-panel px-2 py-1.5 text-xs shadow-float"
           style={
             cx(active) / W > 0.6
               ? { right: `${(1 - (M.left + band * active) / W) * 100}%` }
               : { left: `${((M.left + band * (active + 1)) / W) * 100}%` }
           }
         >
-          <div className="mb-1 font-bold text-ink-2">
+          <div className="mb-1 font-semibold text-ink-2">
             {categories[active].label}
             {categories[active].partial ? " (periodo parcial)" : ""}
           </div>
           {series.map((s) => (
             <div key={s.id} className="flex items-center gap-2">
               <span className="inline-block h-0.5 w-3" style={{ background: COLOR[s.slot] }} />
-              <span className="font-black text-ink">{format(s.values[active] ?? 0)}</span>
+              <span className="tabular font-semibold text-ink">
+                {format(s.values[active] ?? 0)}
+              </span>
               <span className="text-ink-2">{s.label}</span>
             </div>
           ))}
           {mode === "stacked" && series.length > 1 && (
             <div className="mt-0.5 border-t border-line pt-0.5">
-              <span className="font-black">{format(totals[active])}</span>{" "}
+              <span className="tabular font-semibold">{format(totals[active])}</span>{" "}
               <span className="text-ink-2">Total</span>
             </div>
           )}
           {reference && (
             <div className="flex items-center gap-2">
-              <span className="inline-block h-0.5 w-3 bg-ink" />
-              <span className="font-black">
+              <span className="inline-block w-3 border-t-[1.5px] border-dashed border-chart-goal" />
+              <span className="font-semibold">
                 {reference.values[active] === null ? "—" : format(reference.values[active]!)}
               </span>
               <span className="text-ink-2">{reference.label}</span>

@@ -16,11 +16,14 @@ datasource db {
 
 enum Role {
   ADMIN
+  ADMIN_READONLY // sees administration, changes nothing
   CYCLE_COUNTER
   QUALITY
   FORKLIFT
   WAREHOUSE
   RCV
+  PLANNER // machine planner in Argos (2026-11-30); no Atlas action assigned yet
+  SUPERADMIN // every Argos action (2026-12-01); no Atlas action assigned yet
 }
 
 enum WorkflowState {
@@ -379,7 +382,7 @@ model ProductionTarget {
   createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
 
   product Product? @relation(fields: [productId], references: [id])
-  process Process? @relation(fields: [processId], references: [id])
+  process Process? @relation(fields: [processId], references: [id], onDelete: Restrict)
 
   @@map("production_target")
 }
@@ -428,6 +431,11 @@ model Reason {
   sortOrder Int            @default(0) @map("sort_order")
   createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  holds        Hold[]
+  rcvReviews   RcvReview[]
+  reworks      Rework[]
+  scrapRecords ScrapRecord[]
 
   @@unique([category, code])
   @@map("reason")
@@ -581,6 +589,7 @@ model Hold {
   routeStep      LoadRouteStep?  @relation(fields: [routeStepId], references: [id])
   scraps         ScrapRecord[]
   customerReturn CustomerReturn?
+  catalogReason  Reason?         @relation(fields: [reasonId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([loadId])
   @@map("hold")
@@ -598,8 +607,9 @@ model RcvReview {
   eventId   BigInt      @unique @map("event_id")
   createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  load  Load      @relation(fields: [loadId], references: [id])
-  event LoadEvent @relation(fields: [eventId], references: [id])
+  load          Load      @relation(fields: [loadId], references: [id])
+  event         LoadEvent @relation(fields: [eventId], references: [id])
+  catalogReason Reason?   @relation(fields: [reasonId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([loadId])
   @@map("rcv_review")
@@ -625,9 +635,10 @@ model Rework {
   startedAt         DateTime?    @map("started_at") @db.Timestamptz(6)
   completedAt       DateTime?    @map("completed_at") @db.Timestamptz(6)
 
-  load       Load            @relation("ReworkLoad", fields: [loadId], references: [id])
-  parentLoad Load?           @relation("ReworkParent", fields: [parentLoadId], references: [id])
-  steps      LoadRouteStep[]
+  load          Load            @relation("ReworkLoad", fields: [loadId], references: [id])
+  parentLoad    Load?           @relation("ReworkParent", fields: [parentLoadId], references: [id])
+  steps         LoadRouteStep[]
+  catalogReason Reason?         @relation(fields: [reasonId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([loadId])
   @@index([parentLoadId])
@@ -649,10 +660,11 @@ model ScrapRecord {
   eventId     BigInt   @unique @map("event_id")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  load      Load           @relation(fields: [loadId], references: [id])
-  routeStep LoadRouteStep? @relation(fields: [routeStepId], references: [id])
-  hold      Hold?          @relation(fields: [holdId], references: [id])
-  event     LoadEvent      @relation(fields: [eventId], references: [id])
+  load          Load           @relation(fields: [loadId], references: [id])
+  routeStep     LoadRouteStep? @relation(fields: [routeStepId], references: [id])
+  hold          Hold?          @relation(fields: [holdId], references: [id])
+  event         LoadEvent      @relation(fields: [eventId], references: [id])
+  catalogReason Reason?        @relation(fields: [reasonId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([loadId])
   @@map("scrap_record")

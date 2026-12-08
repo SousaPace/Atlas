@@ -10,6 +10,8 @@ export default defineConfig({
     seed: "tsx prisma/seed.ts",
   },
   datasource: {
-    url: process.env["DATABASE_URL"],
+    // Migrations run as the schema owner; the app itself connects with a restricted role
+    // (docs/DESIGN.md §13). Without MIGRATE_DATABASE_URL both use DATABASE_URL.
+    url: process.env["MIGRATE_DATABASE_URL"] ?? process.env["DATABASE_URL"],
   },
 });

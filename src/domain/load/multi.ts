@@ -1,6 +1,6 @@
 import { DomainError } from "../errors";
 import type { LoadEvent } from "../events";
-import { assertCan } from "../permissions";
+import { assertCan, hasAdminAuthority } from "../permissions";
 import {
   assertOperable,
   assertReworkable,
@@ -229,7 +229,7 @@ export function splitForRework(
   const { target, newSteps } = planReworkSteps(parent, input.returnToPosition, 1, ctx);
   const reworkId = ctx.newId();
   const childId = ctx.newId();
-  const administrative = actor.role === "ADMIN";
+  const administrative = hasAdminAuthority(actor.role);
 
   const parentApplied = apply(
     parent,

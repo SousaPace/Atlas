@@ -18,6 +18,7 @@ import { getShiftHistory } from "@/infrastructure/config/shift-schedule";
 import { getConfig } from "@/infrastructure/config/system-config";
 import { prisma } from "@/infrastructure/db/prisma";
 import { formatDateTime, formatMoney } from "@/ui/format";
+import { AuditDetail } from "@/ui/audit-detail";
 import { Section } from "@/ui/section";
 import { StatTable } from "@/ui/stats";
 import { ConfigForm, type Field } from "./config-form";
@@ -53,7 +54,7 @@ const money = (v: string | null) => (v === null ? "—" : `$${formatMoney(Number
 function Pill({ on, yes = "Activo", no = "Inactivo" }: { on: boolean; yes?: string; no?: string }) {
   return (
     <span
-      className={`rounded px-1.5 text-xs font-black ${on ? "bg-ok-bg text-ok" : "bg-done-bg text-done"}`}
+      className={`rounded px-1.5 text-xs font-semibold ${on ? "bg-ok-bg text-ok" : "bg-done-bg text-done"}`}
     >
       {on ? yes : no}
     </span>
@@ -63,7 +64,7 @@ function Pill({ on, yes = "Activo", no = "Inactivo" }: { on: boolean; yes?: stri
 function Row({ summary, children }: { summary: React.ReactNode; children: React.ReactNode }) {
   return (
     <details className="border-b border-line">
-      <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1.5 text-sm hover:bg-canvas">
+      <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1.5 text-sm hover:bg-hover">
         {summary}
       </summary>
       <div className="flex flex-col gap-2 bg-panel px-2 pb-3">{children}</div>
@@ -72,7 +73,8 @@ function Row({ summary, children }: { summary: React.ReactNode; children: React.
 }
 
 export default async function ConfigPage({ searchParams }: PageProps<"/admin/configuracion">) {
-  await requirePermission("config.manage");
+  // ADMIN_READONLY sees the configuration (BR-49); every change still requires config.manage.
+  await requirePermission("admin.view");
   const sp = await searchParams;
   const tab: Tab = typeof sp.tab === "string" && sp.tab in TABS ? (sp.tab as Tab) : "productos";
   const now = new Date();
@@ -83,20 +85,20 @@ export default async function ConfigPage({ searchParams }: PageProps<"/admin/con
 
   return (
     <>
-      <h1 className="text-2xl font-black">Configuración</h1>
+      <h1 className="text-2xl font-semibold">Configuración</h1>
       <nav
         aria-label="Secciones de configuración"
-        className="flex flex-wrap gap-1 border-b-2 border-ink"
+        className="flex flex-wrap gap-x-5 border-b border-line"
       >
         {(Object.keys(TABS) as Tab[]).map((t) => (
           <Link
             key={t}
             href={`/admin/configuracion?tab=${t}`}
             aria-current={t === tab ? "page" : undefined}
-            className={`-mb-0.5 rounded-t border-2 px-3 py-1.5 text-sm font-bold ${
+            className={`-mb-px border-b-2 px-1 py-2 text-sm transition-colors duration-150 ${
               t === tab
-                ? "border-ink border-b-canvas bg-canvas"
-                : "border-transparent text-ink-2 hover:bg-panel"
+                ? "border-accent font-semibold text-brand"
+                : "border-transparent font-medium text-ink-3 hover:text-brand"
             }`}
           >
             {TABS[t]}
@@ -138,17 +140,7 @@ export default async function ConfigPage({ searchParams }: PageProps<"/admin/con
             { header: "Acción", cell: (r) => r.action },
             {
               header: "Detalle",
-              cell: (r) => (
-                <span className="font-mono text-xs break-all text-ink-2">
-                  {[
-                    r.before ? `antes ${JSON.stringify(r.before)}` : null,
-                    r.after ? `después ${JSON.stringify(r.after)}` : null,
-                    r.metadata?.reason ? `motivo: ${String(r.metadata.reason)}` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              ),
+              cell: (r) => <AuditDetail before={r.before} after={r.after} metadata={r.metadata} />,
             },
           ]}
         />
@@ -172,7 +164,7 @@ async function ProductsTab({ now, q, review }: { now: Date; q: string; review: s
   return (
     <>
       <Section title="Nuevo número de parte">
-        <div className="p-1">
+        <div className="p-3">
           <ConfigForm
             command="createProduct"
             submitLabel="Crear"
@@ -192,14 +184,14 @@ async function ProductsTab({ now, q, review }: { now: Date; q: string; review: s
         </div>
       </Section>
       <Section title="Números de parte" count={total}>
-        <form className="flex flex-wrap items-end gap-2 p-2 text-xs font-bold uppercase text-ink-2">
+        <form className="flex flex-wrap items-end gap-2 p-2 text-xs font-medium text-ink-3">
           <input type="hidden" name="tab" value="productos" />
           <label className="flex flex-col">
             Buscar PN
             <input
               name="q"
               defaultValue={q}
-              className="h-9 rounded border-2 border-ink px-2 font-mono text-sm normal-case"
+              className="h-9 rounded-control border border-line-strong px-2 font-mono text-sm normal-case"
             />
           </label>
           <label className="flex flex-col">
@@ -207,14 +199,14 @@ async function ProductsTab({ now, q, review }: { now: Date; q: string; review: s
             <select
               name="rev"
               defaultValue={review}
-              className="h-9 rounded border-2 border-ink bg-white px-2 text-sm normal-case"
+              className="h-9 rounded-control border border-line-strong bg-panel px-2 text-sm normal-case"
             >
               <option value="">Todos</option>
               <option value="REVIEW">Con revisión pendiente</option>
               <option value="OK">Sin pendientes</option>
             </select>
           </label>
-          <button className="h-9 rounded bg-brand px-3 text-sm font-black text-white">
+          <button className="h-9 rounded bg-brand px-3 text-sm font-semibold text-white">
             Filtrar
           </button>
           <span className="normal-case">
@@ -234,7 +226,7 @@ async function ProductsTab({ now, q, review }: { now: Date; q: string; review: s
                   </span>
                   <Pill on={p.active} />
                   {p.dataReviewStatus === "REVIEW" && (
-                    <span className="rounded bg-warn-bg px-1.5 text-xs font-black text-warn">
+                    <span className="rounded bg-warn-bg px-1.5 text-xs font-semibold text-warn">
                       DATA REVIEW
                     </span>
                   )}
@@ -254,13 +246,13 @@ async function ProductsTab({ now, q, review }: { now: Date; q: string; review: s
               }
             >
               {p.dataReviewNotes.length > 0 && (
-                <ul className="mt-2 rounded border border-warn bg-warn-bg p-2 text-xs text-warn">
+                <ul className="mt-2 rounded-control border border-warn bg-warn-bg p-2 text-xs text-warn">
                   {p.dataReviewNotes.map((n) => (
                     <li key={n}>DATA REVIEW REQUIRED: {n}</li>
                   ))}
                 </ul>
               )}
-              <h3 className="pt-2 text-xs font-black uppercase text-ink-2">Precio (BR-36)</h3>
+              <h3 className="pt-2 text-xs font-medium text-ink-3">Precio (BR-36)</h3>
               <ConfigForm
                 command="schedulePrice"
                 fixed={{ productId: p.id }}
@@ -318,9 +310,7 @@ async function ProductsTab({ now, q, review }: { now: Date; q: string; review: s
                   },
                 ]}
               />
-              <h3 className="pt-2 text-xs font-black uppercase text-ink-2">
-                Ruta (versiones inmutables)
-              </h3>
+              <h3 className="pt-2 text-xs font-medium text-ink-3">Ruta (versiones inmutables)</h3>
               <ConfigForm
                 command="publishRoute"
                 fixed={{ partNumber: p.partNumber }}
@@ -387,7 +377,7 @@ async function ProductsTab({ now, q, review }: { now: Date; q: string; review: s
                   />
                 </details>
               ))}
-              <h3 className="pt-2 text-xs font-black uppercase text-ink-2">Datos y estado</h3>
+              <h3 className="pt-2 text-xs font-medium text-ink-3">Datos y estado</h3>
               <ConfigForm
                 command="updateProduct"
                 fixed={{ productId: p.id }}
@@ -443,7 +433,7 @@ async function ProcessesTab() {
   return (
     <>
       <Section title="Nuevo proceso">
-        <div className="p-1">
+        <div className="p-3">
           <ConfigForm
             command="createProcess"
             submitLabel="Crear"
@@ -467,7 +457,7 @@ async function ProcessesTab() {
                 <Pill on={p.active} />
                 {p.department !== null && <span className="text-ink-2">Depto {p.department}</span>}
                 {p.dataReviewStatus === "REVIEW" && (
-                  <span className="rounded bg-warn-bg px-1.5 text-xs font-black text-warn">
+                  <span className="rounded bg-warn-bg px-1.5 text-xs font-semibold text-warn">
                     DATA REVIEW
                   </span>
                 )}
@@ -531,7 +521,7 @@ async function TargetsTab({ today, shifts }: { today: string; shifts: string[] }
   return (
     <>
       <Section title="Nueva meta o cambio (BR-40)">
-        <div className="p-1">
+        <div className="p-3">
           <ConfigForm
             command="setTarget"
             submitLabel="Guardar meta"
@@ -635,7 +625,7 @@ async function UsersTab({ now }: { now: Date }) {
   return (
     <>
       <Section title="Nuevo usuario">
-        <div className="p-1">
+        <div className="p-3">
           <ConfigForm
             command="createUser"
             submitLabel="Crear"
@@ -668,7 +658,7 @@ async function UsersTab({ now }: { now: Date }) {
               <>
                 <b>{u.displayName}</b>
                 <span className="font-mono text-ink-2">{u.username}</span>
-                <span className="font-bold">{ROLE_LABELS[u.role]}</span>
+                <span className="font-semibold">{ROLE_LABELS[u.role]}</span>
                 <Pill on={u.active} />
                 <span className="text-ink-3">{u.openSessions} sesión(es) abierta(s)</span>
               </>
@@ -737,7 +727,7 @@ async function ReasonsTab() {
   return (
     <>
       <Section title="Nuevo motivo (BR-39)">
-        <div className="p-1">
+        <div className="p-3">
           <ConfigForm
             command="createReason"
             submitLabel="Crear"
@@ -767,7 +757,7 @@ async function ReasonsTab() {
         return (
           <Section key={c} title={REASON_CATEGORY_LABELS[c]} count={list.length}>
             {!active && (
-              <p className="px-2 py-1 text-xs font-bold text-warn">
+              <p className="px-2 py-1 text-xs font-semibold text-warn">
                 Sin motivos activos: en piso se captura texto libre.
               </p>
             )}
@@ -831,7 +821,7 @@ async function ShiftsTab({
       <Section title={`Horario vigente (${timeZone})`}>
         <div className="grid grid-cols-2 gap-2 p-2 text-sm md:grid-cols-7">
           {DAYS.map((d, i) => (
-            <div key={d} className="rounded border border-line p-1">
+            <div key={d} className="rounded-control border border-line p-1">
               <b>{d}</b>
               {current
                 .filter((s) => s.weekday === i + 1)
@@ -905,7 +895,7 @@ async function ParametersTab({ timeZone }: { timeZone: string }) {
   return (
     <>
       <Section title="Impresión de tickets">
-        <div className="p-1">
+        <div className="p-3">
           <ConfigForm
             command="setPrintingConfig"
             submitLabel="Guardar"

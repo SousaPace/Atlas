@@ -27,10 +27,34 @@ export type SessionUser = {
   expiresAt: Date;
 };
 
-// Simple in-process brute-force brake. Good enough for a single app server on the plant LAN.
-const failures = new Map<string, { count: number; until: number }>();
+/**
+ * Brute-force brake: MAX_FAILURES consecutive failures, each less than LOCK_MS after the previous
+ * one, lock the account until LOCK_MS after the last failure. Read back from audit_log (not kept
+ * in memory), so the lock survives restarts and holds across app processes. Attempts made
+ * while locked are LOGIN_BLOCKED and do not extend the lock.
+ */
 const MAX_FAILURES = 5;
 const LOCK_MS = 5 * 60_000;
+
+async function lockedUntil(db: PrismaClient, key: string, now: Date): Promise<Date | null> {
+  const recent = await db.auditLog.findMany({
+    where: {
+      entityType: "user",
+      entityId: key,
+      action: { in: ["LOGIN_FAILED", "LOGIN_SUCCESS"] },
+      createdAt: { lte: now },
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: MAX_FAILURES,
+    select: { action: true, createdAt: true },
+  });
+  if (recent.length < MAX_FAILURES || recent.some((r) => r.action !== "LOGIN_FAILED")) return null;
+  for (let i = 1; i < recent.length; i++) {
+    if (recent[i - 1].createdAt.getTime() - recent[i].createdAt.getTime() >= LOCK_MS) return null;
+  }
+  const until = new Date(recent[0].createdAt.getTime() + LOCK_MS);
+  return until > now ? until : null;
+}
 
 export type LoginResult =
   { ok: true; token: string; user: SessionUser } | { ok: false; reason: "INVALID" | "LOCKED" };
@@ -43,27 +67,25 @@ export async function login(
   // Attempted identifier is truncated; the password is NEVER logged.
   const username = input.username.trim().toLowerCase().slice(0, 60);
   const tech = { ip: input.ip ?? null, userAgent: input.userAgent?.slice(0, 200) ?? null };
-  const f = failures.get(username);
-  if (f && f.count >= MAX_FAILURES && f.until > now.getTime()) {
-    const known = await db.user.findUnique({ where: { username }, select: { id: true } });
+  const user = await db.user.findUnique({ where: { username } });
+  const key = user?.id ?? username; // audit_log.entity_id of this account's attempts
+  const until = await lockedUntil(db, key, now);
+  if (until) {
     await db.auditLog.create({
       data: {
-        actorId: known?.id ?? null,
+        actorId: user?.id ?? null,
         action: "LOGIN_BLOCKED",
         entityType: "user",
-        entityId: known?.id ?? username,
-        metadata: { username, ...tech, lockedUntil: new Date(f.until).toISOString() },
+        entityId: key,
+        metadata: { username, ...tech, lockedUntil: until.toISOString() },
         createdAt: now,
       },
     });
     return { ok: false, reason: "LOCKED" };
   }
 
-  const user = await db.user.findUnique({ where: { username } });
   const valid = await verifyPassword(input.password, user?.passwordHash ?? DUMMY_HASH);
   if (!user || !user.active || !valid) {
-    const prev = f && f.until > now.getTime() ? f.count : 0;
-    failures.set(username, { count: prev + 1, until: now.getTime() + LOCK_MS });
     await db.auditLog.create({
       data: {
         actorId: user?.id ?? null,
@@ -74,15 +96,12 @@ export async function login(
           username,
           ...tech,
           reason: !user ? "UNKNOWN_USER" : !user.active ? "INACTIVE_USER" : "BAD_PASSWORD",
-          failuresInWindow: prev + 1,
         },
         createdAt: now,
       },
     });
     return { ok: false, reason: "INVALID" };
   }
-  failures.delete(username);
-
   // BR-01: the session ends at the end of the current shift (or next shift boundary).
   // BR-01/BR-41: the session ends with the shift of the schedule in force now.
   const expiresAt = sessionExpiry(now, await getShiftHistory(db));

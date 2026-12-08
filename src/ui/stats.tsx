@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { EmptyState, table as t } from "./kit";
 
 /** Horizontal ranking bars (≤ 24px, rounded data end, value at the tip in ink). */
 export function BarList({
@@ -13,14 +14,14 @@ export function BarList({
   empty?: string;
   max?: number;
 }) {
-  if (!rows.length) return <p className="px-2 py-3 text-sm text-ink-3">{empty}</p>;
+  if (!rows.length) return <EmptyState className="px-3">{empty}</EmptyState>;
   const top = max ?? Math.max(...rows.map((r) => r.value), 1);
   return (
-    <ul className="flex flex-col gap-1.5 px-2 py-2">
+    <ul className="flex flex-col gap-1.5 px-3 py-2">
       {rows.map((r) => (
         <li
           key={r.key}
-          className="grid grid-cols-[minmax(7rem,14rem)_1fr] items-center gap-2 text-sm"
+          className="grid grid-cols-[minmax(7rem,14rem)_1fr] items-center gap-2 text-[13px]"
         >
           <span className="truncate" title={typeof r.label === "string" ? r.label : undefined}>
             {r.href ? (
@@ -42,7 +43,7 @@ export function BarList({
                 maxWidth: "calc(100% - 5rem)",
               }}
             />
-            <span className="whitespace-nowrap font-bold">{format(r.value)}</span>
+            <span className="tabular font-semibold whitespace-nowrap">{format(r.value)}</span>
             {r.sub && <span className="whitespace-nowrap text-xs text-ink-2">{r.sub}</span>}
           </span>
         </li>
@@ -68,14 +69,14 @@ export function StatTable<T>({
   rowKey: (row: T) => string;
   empty?: string;
 }) {
-  if (!rows.length) return <p className="px-2 py-3 text-sm text-ink-3">{empty}</p>;
+  if (!rows.length) return <EmptyState className="px-3">{empty}</EmptyState>;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-sm">
-        <thead>
-          <tr className="border-b-2 border-ink text-left text-xs uppercase tracking-wide text-ink-2">
+    <div className={t.wrap}>
+      <table className={t.table}>
+        <thead className={t.thead}>
+          <tr>
             {columns.map((c) => (
-              <th key={c.header} className={`px-2 py-1 ${c.align === "right" ? "text-right" : ""}`}>
+              <th key={c.header} className={c.align === "right" ? t.thNum : t.th}>
                 {c.header}
               </th>
             ))}
@@ -83,12 +84,9 @@ export function StatTable<T>({
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={rowKey(r)} className="border-b border-line hover:bg-canvas">
+            <tr key={rowKey(r)} className={t.tr}>
               {columns.map((c) => (
-                <td
-                  key={c.header}
-                  className={`px-2 py-1 ${c.align === "right" ? "text-right tabular-nums" : ""}`}
-                >
+                <td key={c.header} className={c.align === "right" ? t.tdNum : t.td}>
                   {c.cell(r)}
                 </td>
               ))}
@@ -103,8 +101,10 @@ export function StatTable<T>({
 /** The same numbers as a chart, one click away (the chart never gates a value). */
 export function ChartTable({ children }: { children: ReactNode }) {
   return (
-    <details className="border-t border-line px-1 pt-1 text-sm">
-      <summary className="cursor-pointer text-xs font-bold uppercase text-ink-2">Ver tabla</summary>
+    <details className="border-t border-line text-sm">
+      <summary className="cursor-pointer px-3 py-1.5 text-xs font-semibold text-wait hover:underline">
+        Ver tabla
+      </summary>
       {children}
     </details>
   );
@@ -118,28 +118,28 @@ export type StatNote = {
 };
 
 const NOTE_STYLE: Record<StatNote["kind"], { tag: string; cls: string }> = {
-  DATA_GAP: { tag: "DATA GAP", cls: "border-warn bg-warn-bg text-warn" },
-  BR: { tag: "BUSINESS RULE REQUIRED", cls: "border-wait bg-wait-bg text-wait" },
-  INFO: { tag: "Cómo se calcula", cls: "border-line bg-canvas text-ink-2" },
+  DATA_GAP: { tag: "DATA GAP", cls: "border-warn/40 bg-warn-bg text-warn" },
+  BR: { tag: "BUSINESS RULE REQUIRED", cls: "border-wait/40 bg-wait-bg text-wait" },
+  INFO: { tag: "Cómo se calcula", cls: "border-line-strong bg-surface-2 text-ink-2" },
 };
 
 export function Notes({ notes }: { notes: StatNote[] }) {
   if (!notes.length) return null;
   return (
-    <details className="rounded border border-line bg-panel" open={false}>
-      <summary className="cursor-pointer px-2 py-1.5 text-sm font-bold">
+    <details className="rounded-card border border-line bg-panel" open={false}>
+      <summary className="cursor-pointer px-3 py-2 text-sm font-semibold text-ink">
         Cómo se calcula · DATA GAP · reglas pendientes ({notes.length})
       </summary>
-      <ul className="flex flex-col gap-1.5 px-2 pb-2">
+      <ul className="flex flex-col gap-1.5 border-t border-line px-3 py-2">
         {notes.map((n) => (
           <li key={`${n.kind}-${n.id ?? n.title}`} className="text-sm">
             <span
-              className={`mr-2 rounded border px-1 text-[11px] font-black ${NOTE_STYLE[n.kind].cls}`}
+              className={`mr-2 rounded-badge border px-1 text-[11px] font-semibold ${NOTE_STYLE[n.kind].cls}`}
             >
               {NOTE_STYLE[n.kind].tag}
               {n.id ? ` ${n.id}` : ""}
             </span>
-            <span className="font-bold">{n.title}.</span>{" "}
+            <span className="font-semibold">{n.title}.</span>{" "}
             <span className="text-ink-2">{n.body}</span>
           </li>
         ))}
@@ -152,7 +152,7 @@ export function Notes({ notes }: { notes: StatNote[] }) {
 export function NotApplicable({ items }: { items: string[] }) {
   if (!items.length) return null;
   return (
-    <p className="rounded border border-line bg-canvas px-2 py-1 text-xs text-ink-2">
+    <p className="rounded-control border border-line bg-surface-2 px-2 py-1 text-xs text-ink-2">
       No aplica a esta sección: {items.join(" · ")}.
     </p>
   );

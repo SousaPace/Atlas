@@ -9,7 +9,7 @@ export default async function globalSetup() {
   const url = process.env.E2E_DATABASE_URL!;
   if (!/_e2e\b/.test(url))
     throw new Error("Refusing to reset a database whose name does not end in _e2e");
-  const env = { ...process.env, DATABASE_URL: url };
+  const env = { ...process.env, DATABASE_URL: url, MIGRATE_DATABASE_URL: url };
   execSync("pnpm exec prisma migrate deploy", { env, stdio: "pipe" });
   const db = new Client({ connectionString: url });
   await db.connect();

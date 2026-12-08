@@ -30,11 +30,11 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
       <AppHeader user={user} />
       <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 p-4 print:m-0 print:block print:p-0">
         {denied ? (
-          <p className="rounded border-2 border-hold bg-hold-bg p-4 font-bold text-hold">
+          <p className="rounded-control border border-hold/30 bg-hold-bg p-4 font-semibold text-hold">
             {denied}
           </p>
         ) : !info ? (
-          <p className="rounded border-2 border-hold bg-hold-bg p-4 font-bold text-hold">
+          <p className="rounded-control border border-hold/30 bg-hold-bg p-4 font-semibold text-hold">
             No existe la carga “{decodeURIComponent(code)}”.
           </p>
         ) : (
@@ -42,13 +42,13 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
             <TicketLabel t={info} />
             <div className="flex flex-1 flex-col gap-3 print:hidden">
               {nueva && (
-                <p className="rounded border-2 border-ok bg-ok-bg p-3 text-lg font-bold text-ok">
+                <p className="rounded-control border border-ok/30 bg-ok-bg p-3 text-lg font-semibold text-ok">
                   ✓ Carga {info.loadCode} creada. Imprime su ticket.
                 </p>
               )}
-              <h1 className="font-mono text-2xl font-black">{info.loadCode}</h1>
+              <h1 className="font-mono text-2xl font-semibold">{info.loadCode}</h1>
               {info.alreadyPrinted && (
-                <p className="rounded border-2 border-warn bg-warn-bg p-2 text-sm font-semibold text-warn">
+                <p className="rounded-control border border-warn/30 bg-warn-bg p-2 text-sm font-semibold text-warn">
                   Este ticket ya se imprimió: la nueva impresión es una REIMPRESIÓN (mismo Load ID,
                   no crea otra carga) y requiere motivo.
                 </p>

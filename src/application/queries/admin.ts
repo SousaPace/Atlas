@@ -201,8 +201,24 @@ export async function getDashboard(
 }
 
 export async function getRecentActivity(db: PrismaClient, take: number): Promise<ActivityItem[]> {
+  return activity(db, {}, "desc", take);
+}
+
+/** Activity of [from, to), oldest first (activity export). `truncated` when `max` was reached. */
+export async function getActivityBetween(db: PrismaClient, from: Date, to: Date, max: number) {
+  const items = await activity(db, { occurredAt: { gte: from, lt: to } }, "asc", max + 1);
+  return { items: items.slice(0, max), truncated: items.length > max };
+}
+
+async function activity(
+  db: PrismaClient,
+  where: Prisma.LoadEventWhereInput,
+  order: "asc" | "desc",
+  take: number,
+): Promise<ActivityItem[]> {
   const events = await db.loadEvent.findMany({
-    orderBy: { id: "desc" },
+    where,
+    orderBy: { id: order },
     take,
     select: {
       id: true,
@@ -275,7 +291,8 @@ export type InventoryFilter = {
   includeClosed?: boolean;
 };
 
-export async function getInventory(db: PrismaClient, f: InventoryFilter) {
+/** `limit` keeps the screen light; exports pass a higher one and say if it was reached. */
+export async function getInventory(db: PrismaClient, f: InventoryFilter, limit = 1000) {
   const where: Prisma.LoadWhereInput = {
     AND: [
       f.includeClosed ? {} : LIVE,
@@ -288,7 +305,7 @@ export async function getInventory(db: PrismaClient, f: InventoryFilter) {
     where,
     select: loadRowSelect,
     orderBy: { code: "asc" },
-    take: 1000,
+    take: limit,
   });
   const rows = loads.map(toRow);
   const sumBy = (key: (r: LoadRow) => string) => {
@@ -308,7 +325,7 @@ export async function getInventory(db: PrismaClient, f: InventoryFilter) {
   ]);
   return {
     rows,
-    truncated: loads.length === 1000,
+    truncated: loads.length === limit,
     totals: { loads: rows.length, pieces: rows.reduce((a, r) => a + r.quantity, 0) },
     byPartNumber: sumBy((r) => r.partNumber),
     byLocation: sumBy((r) => r.location),

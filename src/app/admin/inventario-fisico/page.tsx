@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { listCampaigns } from "@/application/inventory";
-import { STATUS_LABELS } from "@/domain/inventory/access";
 import { prisma } from "@/infrastructure/db/prisma";
+import { CampaignStatusBadge } from "@/ui/campaign-status";
 import { formatDateTime } from "@/ui/format";
 import { Section } from "@/ui/section";
 import { CampaignForms } from "./campaign-forms";
@@ -20,11 +20,11 @@ export default async function CampaignsPage() {
   ].sort();
   return (
     <>
-      <div className="grid gap-3 xl:grid-cols-[1fr_28rem]">
+      <div className="grid items-start gap-3 xl:grid-cols-[1fr_28rem]">
         <Section title="Campañas de inventario" count={campaigns.length}>
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b-2 border-ink text-left text-xs uppercase text-ink-2">
+              <tr className="bg-surface-2 text-left text-xs font-semibold text-ink-3">
                 <th className="px-2 py-1">Campaña</th>
                 <th className="px-2 py-1">Estado</th>
                 <th className="px-2 py-1 text-right">Localizaciones</th>
@@ -42,16 +42,21 @@ export default async function CampaignsPage() {
                 </tr>
               )}
               {campaigns.map((c) => (
-                <tr key={c.id} className="border-b border-line">
-                  <td className="px-2 py-1 font-bold">
-                    <Link href={`/admin/inventario-fisico/${c.id}`} className="text-wait underline">
+                <tr key={c.id} className="border-b border-line hover:bg-hover">
+                  <td className="px-2 py-1 font-semibold">
+                    <Link
+                      href={`/admin/inventario-fisico/${c.id}`}
+                      className="text-wait underline-offset-2 hover:underline"
+                    >
                       {c.name}
                     </Link>
                   </td>
-                  <td className="px-2 py-1">{STATUS_LABELS[c.status]}</td>
+                  <td className="px-2 py-1">
+                    <CampaignStatusBadge status={c.status} />
+                  </td>
                   <td className="px-2 py-1 text-right">{c.locations}</td>
                   <td className="px-2 py-1 text-right">{c.captures}</td>
-                  <td className="px-2 py-1 text-right font-bold">
+                  <td className="px-2 py-1 text-right font-semibold">
                     {c.summary?.total.accuracy != null ? `${c.summary.total.accuracy}%` : "—"}
                   </td>
                   <td className="px-2 py-1 whitespace-nowrap">
@@ -80,7 +85,7 @@ export default async function CampaignsPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b-2 border-ink text-left text-xs uppercase text-ink-2">
+                <tr className="bg-surface-2 text-left text-xs font-semibold text-ink-3">
                   <th className="px-2 py-1">Localización</th>
                   {closed.map((c) => (
                     <th key={c.id} className="px-2 py-1 text-right">
@@ -92,14 +97,14 @@ export default async function CampaignsPage() {
               <tbody>
                 {codes.map((code) => (
                   <tr key={code} className="border-b border-line">
-                    <td className="px-2 py-1 font-bold">{code}</td>
+                    <td className="px-2 py-1 font-semibold">{code}</td>
                     {closed.map((c) => {
                       const l = c.summary!.byLocation.find((x) => x.code === code);
                       const bad = l && l.accuracy !== null && l.accuracy < 95;
                       return (
                         <td
                           key={c.id}
-                          className={`px-2 py-1 text-right ${bad ? "font-bold text-hold" : ""}`}
+                          className={`px-2 py-1 text-right ${bad ? "font-semibold text-hold" : ""}`}
                         >
                           {l
                             ? `${l.accuracy ?? "—"}% · ${l.netDiffPieces > 0 ? "+" : ""}${l.netDiffPieces} pzs`

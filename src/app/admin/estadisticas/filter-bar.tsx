@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { btnPrimary, btnSecondary, inputClass, labelClass } from "@/ui/kit";
 import {
   DATE_PRESETS,
   GRAINS,
@@ -20,9 +21,8 @@ export type FilterOptions = {
   users: { username: string; name: string }[];
 };
 
-const field = "flex flex-col text-xs font-bold uppercase text-ink-2";
-const control =
-  "h-9 rounded border-2 border-ink bg-white px-2 text-sm font-normal normal-case text-ink";
+const field = labelClass;
+const control = `${inputClass} font-normal normal-case`;
 
 /**
  * One row of filters above everything they scope. A plain GET form: nothing is queried until
@@ -53,7 +53,7 @@ export function FilterBar({
   return (
     <form
       action="/admin/estadisticas"
-      className="flex flex-col gap-2 rounded border border-line bg-panel p-2 print:hidden"
+      className="flex flex-col gap-2 rounded-control border border-line bg-panel p-2 print:hidden"
     >
       <input type="hidden" name="tab" value={filters.tab} />
       {/* Filters that do not apply here are kept so they come back on other tabs. */}
@@ -67,14 +67,14 @@ export function FilterBar({
       <fieldset className="flex flex-wrap items-end gap-2">
         <legend className="sr-only">Periodo</legend>
         <div
-          className="flex flex-wrap overflow-hidden rounded border-2 border-ink"
+          className="flex flex-wrap gap-0.5 rounded-control border border-line-strong bg-panel p-0.5"
           role="radiogroup"
         >
           {DATE_PRESETS.map((p) => (
             <label
               key={p}
-              className={`cursor-pointer px-3 py-1.5 text-sm font-bold has-[:focus-visible]:outline-3 ${
-                preset === p ? "bg-ink text-white" : "bg-white hover:bg-canvas"
+              className={`cursor-pointer rounded-[4px] px-2.5 py-1 text-sm font-semibold transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${
+                preset === p ? "bg-selected text-brand" : "text-ink-3 hover:bg-hover hover:text-ink"
               }`}
             >
               <input
@@ -129,7 +129,7 @@ export function FilterBar({
               list="stats-pn"
               placeholder="Todos"
               autoComplete="off"
-              className={`${control} w-44 font-mono uppercase`}
+              className={`${control} w-44 font-mono uppercase placeholder:normal-case`}
             />
             <datalist id="stats-pn">
               {options.products.map((p) => (
@@ -203,15 +203,10 @@ export function FilterBar({
           </label>
         )}
         <div className="ml-auto flex gap-2">
-          <Link
-            href={`/admin/estadisticas?tab=${filters.tab}`}
-            className="flex h-9 items-center rounded border-2 border-ink px-3 text-sm font-bold hover:bg-canvas"
-          >
+          <Link href={`/admin/estadisticas?tab=${filters.tab}`} className={btnSecondary}>
             Limpiar filtros
           </Link>
-          <button className="h-9 rounded bg-brand px-4 text-sm font-black text-brand-ink">
-            Aplicar filtros
-          </button>
+          <button className={btnPrimary}>Aplicar filtros</button>
         </div>
       </div>
     </form>

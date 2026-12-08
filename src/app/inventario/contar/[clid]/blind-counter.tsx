@@ -88,7 +88,7 @@ export function BlindCounter({
       {msg && (
         <p
           role={msg.ok ? "status" : "alert"}
-          className={`rounded border-2 p-3 text-lg font-bold ${msg.ok ? "border-ok bg-ok-bg text-ok" : "border-hold bg-hold-bg text-hold"}`}
+          className={`rounded-control border p-3 text-lg font-semibold ${msg.ok ? "border-ok/30 bg-ok-bg text-ok" : "border-hold/30 bg-hold-bg text-hold"}`}
         >
           {msg.ok && "✓ "}
           {msg.text}
@@ -112,21 +112,21 @@ export function BlindCounter({
           <button
             type="button"
             onClick={() => setItem({ known: false, code: "SIN TICKET" })}
-            className="h-12 rounded border-2 border-ink font-bold"
+            className="h-12 rounded-control border border-line-strong font-semibold"
           >
             Material sin ticket / ilegible
           </button>
         </>
       ) : (
-        <section className="flex flex-col gap-3 rounded border-2 border-ink bg-panel p-3">
+        <section className="flex flex-col gap-3 rounded-card border border-line bg-panel p-3 shadow-card">
           <div>
-            <div className="font-mono text-2xl font-black">{item.code}</div>
+            <div className="font-mono text-2xl font-semibold">{item.code}</div>
             {item.known ? (
               <div className="font-semibold">
                 {item.partNumber} · {item.description}
               </div>
             ) : (
-              <div className="font-bold text-warn">
+              <div className="font-semibold text-warn">
                 No registrado en ATLAS: identifica el material.
               </div>
             )}
@@ -142,7 +142,7 @@ export function BlindCounter({
                     setPn(e.target.value);
                     id.current = null;
                   }}
-                  className="h-12 rounded border-2 border-ink px-2"
+                  className="h-12 rounded-control border border-line-strong px-2"
                 />
               </label>
               <label className="flex flex-col gap-1 font-semibold">
@@ -154,7 +154,7 @@ export function BlindCounter({
                     setNotes(e.target.value);
                     id.current = null;
                   }}
-                  className="h-12 rounded border-2 border-ink px-2"
+                  className="h-12 rounded-control border border-line-strong px-2"
                 />
               </label>
             </>
@@ -169,21 +169,21 @@ export function BlindCounter({
                 setQty(e.target.value.replace(/\D/g, ""));
                 id.current = null;
               }}
-              className="h-20 rounded border-2 border-ink px-3 text-4xl font-black"
+              className="h-20 rounded-control border border-line-strong px-3 text-4xl font-semibold"
             />
           </label>
           <div className="grid grid-cols-2 gap-2">
             <button
               onClick={reset}
               disabled={pending}
-              className="h-16 rounded border-2 border-ink text-lg font-bold"
+              className="h-16 rounded-control border border-line-strong text-lg font-semibold"
             >
               CANCELAR
             </button>
             <button
               onClick={save}
               disabled={pending || qty === ""}
-              className="h-16 rounded bg-ok text-lg font-black text-white disabled:opacity-40"
+              className="h-16 rounded bg-ok text-lg font-semibold text-white disabled:opacity-40"
             >
               {pending ? "GUARDANDO…" : "GUARDAR"}
             </button>
@@ -191,8 +191,8 @@ export function BlindCounter({
         </section>
       )}
 
-      <section className="rounded border border-line bg-panel">
-        <h2 className="border-b border-line px-2 py-1.5 text-sm font-black uppercase">
+      <section className="rounded-control border border-line bg-panel">
+        <h2 className="border-b border-line px-2 py-1.5 text-[15px] font-semibold">
           Mis capturas aquí ({active.length})
         </h2>
         {captures.length === 0 && <p className="p-2 text-sm text-ink-3">Aún no capturas nada.</p>}
@@ -202,7 +202,7 @@ export function BlindCounter({
               key={c.id}
               className={`flex flex-wrap items-center gap-2 p-2 ${c.voidedAt ? "text-ink-3 line-through" : ""}`}
             >
-              <span className="font-mono font-bold">{c.scannedCode}</span>
+              <span className="font-mono font-semibold">{c.scannedCode}</span>
               <span>{formatQty(c.countedQty)} pzs</span>
               <span className="text-xs text-ink-2">{formatTime(c.countedAt)}</span>
               {c.voidedAt ? (
@@ -213,7 +213,7 @@ export function BlindCounter({
                     placeholder="Motivo"
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
-                    className="h-10 flex-1 rounded border-2 border-ink px-2"
+                    className="h-10 flex-1 rounded-control border border-line-strong px-2"
                   />
                   <button
                     disabled={!reason.trim() || pending}
@@ -230,7 +230,7 @@ export function BlindCounter({
                         router.refresh();
                       })
                     }
-                    className="h-10 rounded bg-hold px-3 font-bold text-white disabled:opacity-40"
+                    className="h-10 rounded bg-hold px-3 font-semibold text-white disabled:opacity-40"
                   >
                     Anular
                   </button>
@@ -238,7 +238,7 @@ export function BlindCounter({
               ) : (
                 <button
                   onClick={() => setVoiding(c.id)}
-                  className="ml-auto rounded border border-hold px-2 py-1 text-xs font-bold text-hold"
+                  className="ml-auto rounded-control border border-hold px-2 py-1 text-xs font-semibold text-hold"
                 >
                   Anular
                 </button>

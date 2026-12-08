@@ -5,9 +5,11 @@ import { useRef, useState, useTransition } from "react";
 import type { ShiftDef } from "@/domain/shifts";
 import { uuidv4 } from "@/ui/uuid";
 import { configCommandAction } from "./actions";
+import { useReadOnly } from "@/ui/read-only";
+import { inputClass } from "@/ui/kit";
 
 const DAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
-const control = "h-9 rounded border-2 border-ink bg-white px-2 text-sm";
+const control = inputClass;
 
 /**
  * Edits a NEW schedule version (BR-41): starts from the current one, applies from a future
@@ -22,6 +24,7 @@ export function ShiftEditor({
   timeZone: string;
   minDate: string;
 }) {
+  const readOnly = useReadOnly();
   const router = useRouter();
   const [rows, setRows] = useState<ShiftDef[]>(current);
   const [effectiveFrom, setEffectiveFrom] = useState(minDate);
@@ -55,11 +58,12 @@ export function ShiftEditor({
     });
   }
 
+  if (readOnly) return null; // ADMIN_READONLY: no actions
   return (
     <div className="flex flex-col gap-2 p-2">
       <table className="w-full max-w-2xl border-collapse text-sm">
         <thead>
-          <tr className="border-b-2 border-ink text-left text-xs uppercase text-ink-2">
+          <tr className="bg-surface-2 text-left text-xs font-semibold text-ink-3">
             <th className="px-1 py-1">Día que inicia</th>
             <th className="px-1 py-1">Turno</th>
             <th className="px-1 py-1">Inicio</th>
@@ -114,7 +118,7 @@ export function ShiftEditor({
                 <button
                   type="button"
                   onClick={() => setRows(rows.filter((_, j) => j !== i))}
-                  className="h-9 rounded border-2 border-ink px-2 text-xs font-bold"
+                  className="h-9 rounded-control border border-line-strong px-2 text-xs font-semibold"
                 >
                   Quitar
                 </button>
@@ -131,11 +135,11 @@ export function ShiftEditor({
         <button
           type="button"
           onClick={() => setRows([...rows, { weekday: 1, name: "", start: "07:00", end: "15:00" }])}
-          className="h-9 rounded border-2 border-ink px-3 text-sm font-bold"
+          className="h-9 rounded-control border border-line-strong px-3 text-sm font-semibold"
         >
           + Agregar turno
         </button>
-        <label className="flex flex-col text-xs font-bold uppercase text-ink-2">
+        <label className="flex flex-col text-xs font-medium text-ink-3">
           Aplica desde *
           <input
             type="date"
@@ -145,11 +149,11 @@ export function ShiftEditor({
             className={control}
           />
         </label>
-        <label className="flex flex-col text-xs font-bold uppercase text-ink-2">
+        <label className="flex flex-col text-xs font-medium text-ink-3">
           Zona horaria
           <input value={tz} onChange={(e) => setTz(e.target.value)} className={`${control} w-56`} />
         </label>
-        <label className="flex flex-col text-xs font-bold uppercase text-ink-2">
+        <label className="flex flex-col text-xs font-medium text-ink-3">
           Nota
           <input
             value={note}
@@ -161,12 +165,15 @@ export function ShiftEditor({
           type="button"
           onClick={submit}
           disabled={pending}
-          className="h-9 rounded bg-brand px-3 text-sm font-black text-white disabled:opacity-60"
+          className="h-9 rounded bg-brand px-3 text-sm font-semibold text-white disabled:opacity-60"
         >
           {pending ? "Guardando…" : "Programar horario"}
         </button>
         {msg && (
-          <span role="status" className={`text-sm font-bold ${msg.ok ? "text-ok" : "text-hold"}`}>
+          <span
+            role="status"
+            className={`text-sm font-semibold ${msg.ok ? "text-ok" : "text-hold"}`}
+          >
             {msg.text}
           </span>
         )}

@@ -61,10 +61,14 @@ export async function createLoadUseCase(
 
           // BR-10: a shop order is not bound to one PN. Loads of other PNs under the same order
           // are allowed and recorded as an auditable SHOP_ORDER_PN_DIFFERS event.
-          const shopOrder = await tx.shopOrder.upsert({
+          // Atomic get-or-create: two operators may open the same new order at the same time
+          // (a Prisma upsert would fail one of them on the unique key).
+          await tx.$executeRaw`
+            INSERT INTO shop_order (id, number, source)
+            VALUES (gen_random_uuid(), ${req.shopOrderNumber}, 'MANUAL')
+            ON CONFLICT (number) DO NOTHING`;
+          const shopOrder = await tx.shopOrder.findUniqueOrThrow({
             where: { number: req.shopOrderNumber },
-            update: {},
-            create: { number: req.shopOrderNumber, source: "MANUAL" },
           });
           const otherPns = await tx.load.findMany({
             where: { shopOrderId: shopOrder.id, productId: { not: product.id } },

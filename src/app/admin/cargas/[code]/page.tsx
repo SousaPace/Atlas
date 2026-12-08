@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
+import { OctagonMinus } from "lucide-react";
 import Link from "next/link";
 import { getLoadDetail } from "@/application/queries/admin";
 import { getLoadView } from "@/application/queries/load-view";
 import { requirePermission } from "@/app/lib/session";
+import { isReadOnlyRole } from "@/domain/permissions";
 import { parseScannedCode } from "@/domain/ids";
 import { ROLE_LABELS, type Role } from "@/domain/states";
 import { prisma } from "@/infrastructure/db/prisma";
 import { describeEvent } from "@/ui/event-text";
 import { formatDateTime, formatMinutes, formatQty, minutesBetween } from "@/ui/format";
-import { IconStop } from "@/ui/icons";
 import { activeReasons } from "@/application/queries/config";
 import { LoadActions } from "@/ui/load-actions";
 import { requirementText } from "@/ui/requirement-text";
@@ -75,21 +76,21 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
   ]);
   if (!d || !view) {
     return (
-      <p className="rounded border-2 border-hold bg-hold-bg p-3 font-bold text-hold">
+      <p className="rounded-control border border-hold/30 bg-hold-bg p-3 font-semibold text-hold">
         No existe la carga “{decodeURIComponent(code)}”.
       </p>
     );
   }
-  const th = "px-2 py-1 text-left text-xs uppercase tracking-wide text-ink-2";
+  const th = "px-2 py-1 text-left text-xs text-ink-3";
   const td = "px-2 py-1 align-top";
 
   return (
     <>
       {/* Header */}
-      <section className="flex flex-wrap items-start gap-x-8 gap-y-2 rounded border-2 border-ink bg-panel p-3">
+      <section className="flex flex-wrap items-start gap-x-8 gap-y-2 rounded-card border border-line bg-panel p-3 shadow-card">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="font-mono text-3xl font-black">{d.displayCode}</h1>
+            <h1 className="font-mono text-3xl font-semibold">{d.displayCode}</h1>
             <StatusBadge status={d.status} size="lg" />
           </div>
           <p className="text-sm text-ink-2">
@@ -99,25 +100,25 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
         </div>
         <dl className="grid grid-cols-[auto_auto] gap-x-3 text-sm">
           <dt className="text-ink-2">PN</dt>
-          <dd className="font-bold">
+          <dd className="font-semibold">
             {d.partNumber} <span className="font-normal text-ink-2">{d.description}</span>
           </dd>
           <dt className="text-ink-2">Shop Order</dt>
-          <dd className="font-bold">{d.shopOrder}</dd>
+          <dd className="font-semibold">{d.shopOrder}</dd>
           <dt className="text-ink-2">Proceso</dt>
-          <dd className="font-bold">
+          <dd className="font-semibold">
             {view.currentStep?.label ?? AXIS_LABELS.inventory[d.states.inventory]}
           </dd>
         </dl>
         <div>
-          <div className="text-xs font-bold uppercase text-ink-2">Cantidad actual</div>
-          <div className="text-4xl font-black">{formatQty(d.quantity)}</div>
+          <div className="text-xs font-medium text-ink-3">Cantidad actual</div>
+          <div className="text-4xl font-semibold">{formatQty(d.quantity)}</div>
         </div>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-sm">
           {(Object.keys(AXIS_TITLES) as (keyof typeof AXIS_TITLES)[]).map((k) => (
             <div key={k} className="contents">
               <dt className="text-ink-2">{AXIS_TITLES[k]}</dt>
-              <dd className="font-bold">{AXIS_LABELS[k][d.states[k]] ?? d.states[k]}</dd>
+              <dd className="font-semibold">{AXIS_LABELS[k][d.states[k]] ?? d.states[k]}</dd>
             </div>
           ))}
         </dl>
@@ -128,7 +129,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
           <Section title="Ruta congelada y sellos" count={d.steps.length}>
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b-2 border-ink">
+                <tr className="border-b border-line">
                   <th className={th}>#</th>
                   <th className={th}>Proceso</th>
                   <th className={th}>Estado</th>
@@ -150,7 +151,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                       className={`border-b border-line ${s.isCurrent ? "bg-wait-bg" : ""}`}
                     >
                       <td className={td}>{s.position}</td>
-                      <td className={`${td} font-bold`}>
+                      <td className={`${td} font-semibold`}>
                         {s.label}
                         {s.kind === "REWORK" && (
                           <span className="ml-1 text-xs text-warn">RETRABAJO</span>
@@ -160,7 +161,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                       <td className={`${td} whitespace-nowrap`}>
                         {s.arrivedAt ? formatDateTime(s.arrivedAt) : "—"}
                       </td>
-                      <td className={`${td} ${over ? "font-bold text-hold" : ""}`}>
+                      <td className={`${td} ${over ? "font-semibold text-hold" : ""}`}>
                         {mins !== null ? formatMinutes(mins) : "—"}
                         {s.targetMinutes ? ` / ${formatMinutes(s.targetMinutes)}` : ""}
                         {over && " ▲"}
@@ -174,7 +175,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                         ) : s.status === "PENDING" || s.status === "SKIPPED" ? (
                           "—"
                         ) : (
-                          <span className="font-bold text-hold">Pendiente</span>
+                          <span className="font-semibold text-hold">Pendiente</span>
                         )}
                       </td>
                       <td className={td}>
@@ -188,7 +189,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                         ) : s.status === "PENDING" ? (
                           "—"
                         ) : (
-                          <span className="font-bold text-hold">Pendiente</span>
+                          <span className="font-semibold text-hold">Pendiente</span>
                         )}
                       </td>
                     </tr>
@@ -198,10 +199,21 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
             </table>
           </Section>
 
-          <Section title="Historial (inmutable)" count={d.timeline.length}>
+          <Section
+            title="Historial (inmutable)"
+            count={d.timeline.length}
+            actions={
+              <a
+                href={`/api/export/cargas/${encodeURIComponent(d.code)}/historial`}
+                className="text-sm font-semibold text-wait underline"
+              >
+                Descargar Excel
+              </a>
+            }
+          >
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b-2 border-ink">
+                <tr className="border-b border-line">
                   <th className={th}>Fecha</th>
                   <th className={th}>Evento</th>
                   <th className={th}>Detalle</th>
@@ -217,7 +229,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                       <td className={`${td} whitespace-nowrap text-ink-2`}>
                         {formatDateTime(e.at)}
                       </td>
-                      <td className={`${td} font-bold whitespace-nowrap`}>{t.title}</td>
+                      <td className={`${td} font-semibold whitespace-nowrap`}>{t.title}</td>
                       <td className={td}>{t.detail}</td>
                       <td className={`${td} whitespace-nowrap`}>
                         {e.actor}
@@ -237,18 +249,20 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
         </div>
 
         <div className="flex flex-col gap-3">
-          <Section title="Acciones de administrador">
-            <div className="p-1">
-              <p className="mb-2 rounded border-l-4 border-wait bg-wait-bg p-2 text-sm font-bold text-wait">
-                {requirementText(view.requirement)}
-              </p>
-              <LoadActions
-                view={view}
-                partNumbers={products.map((p) => p.partNumber)}
-                reasons={await activeReasons(prisma)}
-              />
-            </div>
-          </Section>
+          {!isReadOnlyRole(user.role) && (
+            <Section title="Acciones de administrador">
+              <div className="p-1">
+                <p className="mb-2 rounded-control border-l-[3px] border-l-edge-info bg-wait-bg p-2 text-sm font-semibold text-wait">
+                  {requirementText(view.requirement)}
+                </p>
+                <LoadActions
+                  view={view}
+                  partNumbers={products.map((p) => p.partNumber)}
+                  reasons={await activeReasons(prisma)}
+                />
+              </div>
+            </Section>
+          )}
 
           <Section
             title="HOLDs"
@@ -261,12 +275,16 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
             <ul className="divide-y divide-line text-sm">
               {d.holds.map((h) => (
                 <li key={h.id} className="p-2">
-                  <div className="font-bold">
+                  <div className="font-semibold">
                     {h.releasedAt ? (
                       "Liberado · "
                     ) : (
                       <span className="text-hold">
-                        <IconStop className="mr-1 align-[-0.1em]" />
+                        <OctagonMinus
+                          size={15}
+                          aria-hidden
+                          className="mr-1 inline align-[-0.15em]"
+                        />
                         ABIERTO ·{" "}
                       </span>
                     )}
@@ -293,7 +311,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
             <ul className="divide-y divide-line text-sm">
               {d.discrepancies.map((x) => (
                 <li key={x.id} className="p-2">
-                  <div className="font-bold">
+                  <div className="font-semibold">
                     {x.previousQty} → {x.proposedQty} ·{" "}
                     {
                       { PENDING: "PENDIENTE", APPROVED: "Aprobado", REJECTED: "Rechazado" }[
@@ -341,7 +359,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                   Original{" "}
                   <Link
                     href={`/admin/cargas/${d.returnInfo.originalCode}`}
-                    className="font-mono font-bold text-wait underline"
+                    className="font-mono font-semibold text-wait underline"
                   >
                     {d.returnInfo.originalCode}
                   </Link>{" "}
@@ -378,7 +396,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
             <ul className="divide-y divide-line text-sm">
               {d.reworks.map((w) => (
                 <li key={`${w.kind}-${w.id}`} className="p-2">
-                  <div className="font-bold">
+                  <div className="font-semibold">
                     {w.kind === "FULL" && "Retrabajo de toda la carga"}
                     {w.kind === "CHILD" && (
                       <>
@@ -432,7 +450,9 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                 <li key={i} className="p-2">
                   <b>{formatQty(x.quantity)} pzs</b> · {x.reason}
                   {x.fromHold && (
-                    <span className="ml-1 text-xs font-bold text-hold">(resolución de HOLD)</span>
+                    <span className="ml-1 text-xs font-semibold text-hold">
+                      (resolución de HOLD)
+                    </span>
                   )}
                   <div className="text-xs text-ink-2">
                     {x.by} · {formatDateTime(x.at)} · {x.location}
@@ -449,7 +469,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                   <li key={sh.shipmentId} className="p-2">
                     <Link
                       href={`/embarques/${sh.shipmentId}`}
-                      className="font-mono font-bold text-wait underline"
+                      className="font-mono font-semibold text-wait underline"
                     >
                       {sh.number}
                     </Link>{" "}

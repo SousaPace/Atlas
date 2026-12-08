@@ -11,7 +11,9 @@ test("statistics: executive summary, tabs and combined filters applied on demand
   // Default period: this month.
   await expect(page.getByRole("radio", { name: "Este mes" })).toBeChecked();
   for (const t of ["Producción", "Inventario actual", "Pérdidas", "HOLD activos"]) {
-    await expect(page.getByText(t, { exact: true }).first()).toBeVisible();
+    await expect(
+      page.getByText(t, { exact: true }).filter({ visible: true }).first(),
+    ).toBeVisible();
   }
 
   // Tabs keep the filters; every tab renders. (Scoped: the admin menu also has "Inventario".)
@@ -35,12 +37,19 @@ test("statistics: executive summary, tabs and combined filters applied on demand
   // Filters only run on "Aplicar filtros".
   await tabs.getByRole("link", { name: "Pérdidas", exact: true }).click();
   await page.getByRole("radio", { name: "7 días" }).check({ force: true });
-  await page.getByLabel("Número de parte").fill("AL-3308-C");
-  await page.getByLabel("Proceso").selectOption("100");
-  await page.getByLabel("Turno").selectOption("Turno 2");
+  await page.getByRole("combobox", { name: "Número de parte" }).fill("AL-3308-C"); // not the global search
+  await page.getByRole("combobox", { name: /^Proceso/ }).selectOption("100");
+  await page.getByRole("combobox", { name: /^Turno/ }).selectOption("Turno 2");
   await expect(page).not.toHaveURL(/pn=/);
   await page.getByRole("button", { name: "Aplicar filtros" }).click();
-  await expect(page).toHaveURL(/r=7d.*pn=AL-3308-C.*proc=100.*turno=Turno\+2.*tab=perdidas/);
+  await expect(page).toHaveURL(/pn=AL-3308-C/);
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject({
+    r: "7d",
+    pn: "AL-3308-C",
+    proc: "100",
+    turno: "Turno 2",
+    tab: "perdidas",
+  });
   await expect(page.getByText("Piezas perdidas (conteo)")).toBeVisible();
 
   // A filter that does not apply to the section is kept and announced.
