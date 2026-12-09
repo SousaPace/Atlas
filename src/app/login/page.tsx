@@ -54,7 +54,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
           <div className="w-full max-w-[400px]">
             <h1 className="mb-7">
               <span className="sr-only">ATLAS by Orion Castings</span>
-              <AtlasBrandLockup className="w-[220px] md:w-[240px]" />
+              <AtlasBrandLockup width={240} className="w-[220px] md:w-[240px]" />
             </h1>
             <h2 className="text-2xl leading-tight font-semibold text-ink">Iniciar sesión</h2>
             <p className="mt-1.5 mb-6 text-sm text-ink-3">

@@ -166,12 +166,12 @@ docs/                   diseño, decisiones y reglas de negocio
 
 ## Branding
 
-El nombre del producto es **ATLAS — Manufacturing Traceability**. Arte oficial en
-`docs/branding/source/` (logo completo, isotipo "A" y wordmark). Las copias web en
-`public/brand/` y los íconos `src/app/icon.png` / `apple-icon.png` solo están recortadas y
-reducidas; nunca recoloreadas ni deformadas. El arte es azul marino sobre blanco: se coloca
-siempre sobre superficie clara (en el encabezado oscuro, el isotipo va sobre una placa blanca).
-Uso: logo completo en login; isotipo + "ATLAS" en el encabezado (solo isotipo en teléfono).
+El nombre del producto es **ATLAS — Manufacturing Traceability**. Logo oficial (2026-12-09):
+`docs/branding/source/atlas-logo-2026-12-09.png`. La copia web `public/brand/atlas-lockup-2026-12-09.png`
+y los íconos `src/app/icon.png` / `apple-icon.png` (la primera A) solo tienen el fondo blanco
+vuelto transparente, recorte y reducción; nunca recoloreados ni deformados (detalle en
+`docs/DESIGN_SYSTEM.md` §2). El arte es azul marino: va siempre sobre superficie clara.
+Uso: logo completo en login y en el encabezado.
 Los nombres técnicos (base de datos `trazabilidad`, tablas, rutas) no cambian.
 
 ## Sesiones por turno

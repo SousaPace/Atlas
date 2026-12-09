@@ -33,17 +33,21 @@ Never write a loose hex in a screen. Use a class (`bg-panel`, `text-ink-3`, `bor
 
 ## 2. Brand
 
-- **Logo (2026-12-08)**: `docs/branding/source/atlas-logo-2026-12.png` — black ATLAS letters, blue
-  stroke in the A and blue star in the second A, "by Orion Castings" in blue underneath, transparent
-  background. Use it only on light surfaces.
-- **Lockup** `AtlasBrandLockup` (`src/ui/brand.tsx`) shows `public/brand/atlas-lockup.png`: that
-  file cropped to the ink and downscaled (830 × 250), nothing redrawn or recolored. Header 140 px
-  wide (96 px on phones), login 240 px. Same rank as `ArgosBrandLockup`; neither product is shown
-  inside the other.
-- **Favicon** `src/app/icon.png` (512) and `apple-icon.png` (180): the first A of the logo, cropped,
-  on a white square.
-- The previous artwork (`atlas-wordmark.png`, `atlas-logo.png`, `atlas-isotipo.png`) stays in
-  `docs/branding/source` as history only; it is no longer served.
+- **Logo (2026-12-09)**: `docs/branding/source/atlas-logo-2026-12-09.png` (2172 × 724, RGB, white
+  background), byte-for-byte the file the user sent — navy ATLAS letters, blue parallelogram in the
+  first A, blue 4-point star in the second A, "by Orion Castings" in navy underneath. Use it only on
+  light surfaces; there is no approved light version for dark backgrounds.
+- **Derived files** (technical only: nothing redrawn or recolored):
+  - `public/brand/atlas-lockup-2026-12-09.png` (1000 × 238, RGBA): white background keyed out to transparent
+    (each pixel unmixed into white + navy #011023 + blue #1653C3, so the edges stay antialiased with
+    no white fringe), cropped to the ink, downscaled with Lanczos.
+  - `src/app/icon.png` (512) and `apple-icon.png` (180): the first A with its blue parallelogram,
+    cut from the same transparent file, on a white square (78 % of the side).
+- **Lockup** `AtlasBrandLockup` (`src/ui/brand.tsx`) shows `atlas-lockup-2026-12-09.png` (dated name: a new logo gets a new URL so no cache shows the old one; `width` prop also sets the <img> size attributes so it never renders at 1000 px without CSS). Header 176 px wide
+  (122 px on phones), i.e. 42 / 29 px tall as before; login 240 px. Same rank as
+  `ArgosBrandLockup`; neither product is shown inside the other.
+- The previous artwork (`atlas-logo-2026-12.png`, `atlas-wordmark.png`, `atlas-logo.png`,
+  `atlas-isotipo.png`) stays in `docs/branding/source` as history only; it is no longer served.
 - `public/brand/orion-castings-light.png` (white corporate logo for the navy login panel) is the
   same file ARGOS uses.
 - No umbrella brand (e.g. OLYMPUS) — not approved.

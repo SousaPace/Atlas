@@ -45,8 +45,8 @@ export function AppHeader({ user }: { user: SessionUser }) {
         aria-label="ATLAS by Orion Castings, inicio"
         className="mt-[17px] shrink-0 rounded-[4px] focus-visible:outline-offset-4 sm:mt-[10px]"
       >
-        {/* centered on the header axis (y = 31): 96 px wide → 29 px tall, 140 → 42 */}
-        <AtlasBrandLockup className="w-[96px] sm:w-[140px]" />
+        {/* centered on the header axis (y = 31): 122 px wide → 29 px tall, 176 → 42 */}
+        <AtlasBrandLockup width={176} className="w-[122px] sm:w-[176px]" />
       </Link>
       {/* brand | navigation: the divider spans exactly the U tabs' y = 17 → 45 */}
       <span aria-hidden className="mt-[17px] h-7 w-px shrink-0 bg-accent lg:-mr-1" />
