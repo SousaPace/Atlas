@@ -5,6 +5,8 @@ import { isDomainError, type DomainErrorCode } from "@/domain/errors";
 export type ActionError = {
   code: DomainErrorCode | "UNAUTHENTICATED" | "INTERNAL";
   message: string;
+  /** Operator-facing fields a screen may lay out on its own (`details.display` of the error). */
+  display?: Record<string, string>;
 };
 export type ActionResult<T> = { ok: true; data: T } | { ok: false; error: ActionError };
 
@@ -20,7 +22,11 @@ export async function runAction<T>(name: string, fn: () => Promise<T>): Promise<
       if (e.code === "INVALID_INPUT" || e.code === "DUPLICATE_ACTION_CONFLICT") {
         console.warn(`[action:${name}] ${e.code}`, e.details ?? "");
       }
-      return { ok: false, error: { code: e.code, message: e.message } };
+      const display = e.details?.display as Record<string, string> | undefined;
+      return {
+        ok: false,
+        error: { code: e.code, message: e.message, ...(display ? { display } : {}) },
+      };
     }
     const ref = randomUUID().slice(0, 8);
     console.error(`[action:${name}] ref=${ref}`, e);

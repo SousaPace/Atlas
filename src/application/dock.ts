@@ -203,6 +203,7 @@ export async function loadAtDockUseCase(deps: Deps, actor: Actor, raw: unknown) 
             throw new DomainError(
               "INVALID_STATE",
               `La carga ${code} NO va en este camión (${current.number}). No la subas.`,
+              { display: { kind: "WRONG_TRUCK", loadCode: code, shipmentNumber: current.number } },
             );
           }
           const total = current.items.length;

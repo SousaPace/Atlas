@@ -1,5 +1,6 @@
 "use client";
 
+import { OctagonX } from "lucide-react";
 import { useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { loadAtDockAction } from "@/app/actions/operations";
 import { SHIPPING_DOCKS } from "@/domain/shipping";
@@ -8,7 +9,12 @@ import { uuidv4 } from "@/ui/uuid";
 
 type Result =
   | { ok: true; text: string; detail: string; printHref?: string }
-  | { ok: false; text: string; detail?: string };
+  | {
+      ok: false;
+      text: string;
+      detail?: string;
+      wrongTruck?: { loadCode: string; shipmentNumber: string };
+    };
 
 const KEY = "atlas.anden";
 
@@ -53,7 +59,17 @@ export function DockLoader() {
       try {
         const res = await loadAtDockAction({ clientActionId, dock, loadCode: code });
         delete ids.current[key];
-        if (!res.ok) return setResult({ ok: false, text: res.error.message });
+        if (!res.ok) {
+          const d = res.error.display;
+          return setResult({
+            ok: false,
+            text: res.error.message,
+            wrongTruck:
+              d?.kind === "WRONG_TRUCK"
+                ? { loadCode: d.loadCode, shipmentNumber: d.shipmentNumber }
+                : undefined,
+          });
+        }
         const r = res.data as {
           shipmentId: string;
           shipmentNumber: string;
@@ -101,22 +117,38 @@ export function DockLoader() {
       ) : (
         <p className="font-semibold text-ink-2">Elige el andén donde estás cargando.</p>
       )}
-      {result && (
+      {result && !result.ok && result.wrongTruck ? (
         <div
-          role={result.ok ? "status" : "alert"}
-          className={`rounded-card border-2 p-4 text-center ${result.ok ? "border-ok bg-ok-bg text-ok" : "border-hold bg-hold text-white"}`}
+          role="alert"
+          className="flex flex-col items-center rounded-card bg-hold p-4 text-center text-white"
         >
-          <p className="text-2xl font-bold">{result.ok ? result.text : "✗ " + result.text}</p>
-          {result.detail && <p className="mt-1 text-lg font-semibold">{result.detail}</p>}
-          {result.ok && result.printHref && (
-            <a
-              href={result.printHref}
-              className="mt-3 inline-block rounded bg-brand px-5 py-3 text-lg font-semibold text-brand-ink"
-            >
-              Imprimir hoja y marcar embarcado
-            </a>
-          )}
+          <OctagonX size={36} aria-hidden />
+          <p className="mt-2 text-2xl font-bold">NO SUBIR AL CAMIÓN</p>
+          <hr className="my-3 w-full border-white/40" />
+          <p className="text-sm">Carga escaneada</p>
+          <p className="mt-1 font-mono text-2xl font-bold">{result.wrongTruck.loadCode}</p>
+          <p className="mt-2 text-lg">
+            No pertenece al embarque {result.wrongTruck.shipmentNumber}.
+          </p>
         </div>
+      ) : (
+        result && (
+          <div
+            role={result.ok ? "status" : "alert"}
+            className={`rounded-card border-2 p-4 text-center ${result.ok ? "border-ok bg-ok-bg text-ok" : "border-hold bg-hold text-white"}`}
+          >
+            <p className="text-2xl font-bold">{result.ok ? result.text : "✗ " + result.text}</p>
+            {result.detail && <p className="mt-1 text-lg font-semibold">{result.detail}</p>}
+            {result.ok && result.printHref && (
+              <a
+                href={result.printHref}
+                className="mt-3 inline-block rounded bg-brand px-5 py-3 text-lg font-semibold text-brand-ink"
+              >
+                Imprimir hoja y marcar embarcado
+              </a>
+            )}
+          </div>
+        )
       )}
     </div>
   );
