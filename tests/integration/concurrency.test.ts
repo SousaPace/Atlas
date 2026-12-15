@@ -23,7 +23,15 @@ import {
 import { DomainError } from "@/domain/errors";
 import type { LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
-import { id, resetDb, seedBasics, testDb, type Fixture, enterWarehouse } from "./helpers";
+import {
+  id,
+  resetDb,
+  seedBasics,
+  testDb,
+  type Fixture,
+  enterWarehouse,
+  readyToShip,
+} from "./helpers";
 
 /**
  * Phase 9 (docs/DESIGN.md §13): every critical operation under double taps, network retries,
@@ -399,6 +407,7 @@ describe("shipments and returns", () => {
     const code = await create(100);
     await toWarehouse(code);
     const d = await draft(code, 60);
+    await readyToShip(deps, d.shipmentId);
     const req = {
       clientActionId: id(),
       shipmentId: d.shipmentId,
@@ -417,6 +426,8 @@ describe("shipments and returns", () => {
     await toWarehouse(code);
     const d1 = await draft(code, 70);
     const d2 = await draft(code, 30, fx.users.admin);
+    await readyToShip(deps, d1.shipmentId);
+    await readyToShip(deps, d2.shipmentId);
     const r = await compete([
       () => confirm(d1, 70, fx.users.wh),
       () => confirm(d2, 30, fx.users.admin),
@@ -435,6 +446,7 @@ describe("shipments and returns", () => {
     const code = await create(100);
     await toWarehouse(code);
     const d = await draft(code, 60);
+    await readyToShip(deps, d.shipmentId);
     await confirm(d, 60, fx.users.wh);
     const req = { clientActionId: id(), shipmentItemId: d.itemId, quantity: 20, reason: "RMA" };
     await duplicates(() => registerReturnUseCase(deps, fx.users.qa, req));

@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { OctagonMinus } from "lucide-react";
+import { OctagonMinus, Printer } from "lucide-react";
 import Link from "next/link";
 import { getLoadDetail } from "@/application/queries/admin";
 import { getLoadView } from "@/application/queries/load-view";
 import { requirePermission } from "@/app/lib/session";
-import { isReadOnlyRole } from "@/domain/permissions";
+import { can, isReadOnlyRole } from "@/domain/permissions";
 import { parseScannedCode } from "@/domain/ids";
 import { ROLE_LABELS, type Role } from "@/domain/states";
 import { prisma } from "@/infrastructure/db/prisma";
@@ -256,6 +256,15 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                 <p className="mb-2 rounded-control border-l-[3px] border-l-edge-info bg-wait-bg p-2 text-sm font-semibold text-wait">
                   {requirementText(view.requirement)}
                 </p>
+                {can(user.role, "ticket.print") && (
+                  <Link
+                    href={`/tickets/${d.code}`}
+                    className="mb-2 flex h-14 items-center gap-2 rounded-control border border-line-strong bg-panel px-3 text-lg font-semibold text-ink hover:bg-surface-2"
+                  >
+                    <Printer size={20} aria-hidden />
+                    REIMPRIMIR TICKET
+                  </Link>
+                )}
                 <LoadActions
                   view={view}
                   partNumbers={products.map((p) => p.partNumber)}

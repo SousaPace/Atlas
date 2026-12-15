@@ -49,6 +49,14 @@ export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
               ENLAZAR CARGAS
             </Link>
           )}
+          {can(user.role, "shipment.load") && (
+            <Link
+              href="/piso/anden"
+              className="flex h-16 items-center justify-center rounded-control border border-line-strong bg-panel text-lg font-semibold text-brand"
+            >
+              CARGAR CAMIÓN (ANDÉN)
+            </Link>
+          )}
           {can(user.role, "shipment.manage") && (
             <Link
               href="/embarques"

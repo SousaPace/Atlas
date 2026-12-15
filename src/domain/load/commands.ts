@@ -103,7 +103,7 @@ const COMMAND_ACTION: Record<LoadCommandType, Action> = {
   RESOLVE_HOLD_TO_SCRAP: "hold.resolveToScrap",
   START_REWORK: "rework.start",
   CORRECT_PART_NUMBER: "pn.correct",
-  SHIP_QUANTITY: "shipment.manage",
+  SHIP_QUANTITY: "shipment.ship", // BR-52: only issued by confirming a shipment
   RECORD_RETURN_RECEIVED: "return.register",
   DISPOSITION_RETURN: "return.disposition",
   TRASH_LOAD: "load.trash",

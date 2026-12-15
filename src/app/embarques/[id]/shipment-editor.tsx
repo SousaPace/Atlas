@@ -12,13 +12,15 @@ import {
   removeShipmentItemAction,
 } from "@/app/actions/operations";
 import type { ActionResult } from "@/app/lib/action-result";
-import { formatMoney, formatQty } from "@/ui/format";
+import { shipmentReadiness } from "@/domain/shipping";
+import { formatMoney, formatQty, formatTime } from "@/ui/format";
 import { ScanInput } from "@/ui/scan-input";
 import { uuidv4 } from "@/ui/uuid";
 
 export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
   const router = useRouter();
   const draft = s.status === "DRAFT";
+  const ready = shipmentReadiness(s.items, s.confirmationPrintedAt);
   const [scanned, setScanned] = useState<{ code: string; quantity: number } | null>(null);
   const [qty, setQty] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -137,6 +139,7 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
               <th className="px-2 py-1">PN</th>
               <th className="px-2 py-1">SO</th>
               <th className="px-2 py-1 text-right">Piezas</th>
+              <th className="px-2 py-1">En el camión</th>
               {draft ? (
                 <th className="px-2 py-1 text-right">En almacén</th>
               ) : (
@@ -149,7 +152,7 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
           <tbody>
             {s.items.length === 0 && (
               <tr>
-                <td colSpan={6} className="p-3 text-ink-3">
+                <td colSpan={7} className="p-3 text-ink-3">
                   Sin partidas.
                 </td>
               </tr>
@@ -160,6 +163,9 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
                 <td className="px-2 py-1">{i.partNumber}</td>
                 <td className="px-2 py-1">{i.shopOrder}</td>
                 <td className="px-2 py-1 text-right font-semibold">{formatQty(i.quantity)}</td>
+                <td className={`px-2 py-1 ${i.loadedAt ? "font-semibold text-ok" : "text-ink-3"}`}>
+                  {i.loadedAt ? `✓ ${formatTime(i.loadedAt)}` : "pendiente"}
+                </td>
                 {draft ? (
                   <td
                     className={`px-2 py-1 text-right ${i.quantity > i.loadStock || !i.loadInWarehouse ? "font-semibold text-hold" : ""}`}
@@ -208,11 +214,36 @@ export function ShipmentEditor({ shipment: s }: { shipment: ShipmentDetail }) {
       </div>
 
       {draft && (
+        <section className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-panel p-3 shadow-card">
+          <span className="font-semibold">
+            Andén: {ready.loaded} de {ready.total} cargas escaneadas en el camión
+            {s.confirmationPrintedAt
+              ? ` · hoja impresa ${formatTime(s.confirmationPrintedAt)}`
+              : " · hoja sin imprimir"}
+          </span>
+          {ready.canPrint && (
+            <Link
+              href={`/embarques/${s.id}/confirmacion`}
+              className="rounded bg-brand px-3 py-2 text-sm font-semibold text-brand-ink"
+            >
+              {s.confirmationPrintedAt
+                ? "Reimprimir hoja de confirmación"
+                : "Imprimir hoja de confirmación"}
+            </Link>
+          )}
+          {ready.blocker && (
+            <span className="w-full text-sm font-semibold text-warn">{ready.blocker}</span>
+          )}
+        </section>
+      )}
+
+      {draft && (
         <div className="flex flex-wrap gap-2">
           {!confirming ? (
             <>
               <button
-                disabled={pending || s.items.length === 0}
+                disabled={pending || !ready.canShip}
+                title={ready.blocker ?? undefined}
                 onClick={() => setConfirming(true)}
                 className="h-16 flex-1 rounded bg-ok px-4 text-lg font-semibold text-white disabled:opacity-40"
               >

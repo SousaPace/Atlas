@@ -12,7 +12,15 @@ import { enterWarehouseUseCase } from "@/application/warehouse-entry";
 import { DomainError } from "@/domain/errors";
 import type { LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
-import { enterWarehouse, id, resetDb, seedBasics, testDb, type Fixture } from "./helpers";
+import {
+  enterWarehouse,
+  id,
+  resetDb,
+  seedBasics,
+  testDb,
+  type Fixture,
+  readyToShip,
+} from "./helpers";
 
 const db = testDb();
 const deps = { db };
@@ -160,6 +168,7 @@ describe("BR-47 FG load enters the warehouse placed in boxes", () => {
         loadCode: code,
         quantity,
       });
+      await readyToShip(deps, s.shipmentId);
       await confirmShipmentUseCase(deps, fx.users.wh, {
         clientActionId: id(),
         shipmentId: s.shipmentId,

@@ -17,7 +17,15 @@ import {
 import { DomainError } from "@/domain/errors";
 import type { LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
-import { id, resetDb, seedBasics, testDb, type Fixture, enterWarehouse } from "./helpers";
+import {
+  id,
+  resetDb,
+  seedBasics,
+  testDb,
+  type Fixture,
+  enterWarehouse,
+  readyToShip,
+} from "./helpers";
 
 const db = testDb();
 const deps = { db };
@@ -337,6 +345,7 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
       loadCode: code,
       quantity: shipQty,
     });
+    await readyToShip(deps, s.shipmentId);
     await confirmShipmentUseCase(deps, fx.users.wh, {
       clientActionId: id(),
       shipmentId: s.shipmentId,

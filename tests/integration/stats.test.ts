@@ -33,7 +33,15 @@ import type { LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
 import { DEFAULT_SHIFT_SCHEDULE as S, zonedTimeToUtc } from "@/domain/shifts";
 import { parseStatsFilters } from "@/domain/stats/filters";
-import { id, resetDb, seedBasics, testDb, type Fixture, enterWarehouse } from "./helpers";
+import {
+  id,
+  resetDb,
+  seedBasics,
+  testDb,
+  type Fixture,
+  enterWarehouse,
+  readyToShip,
+} from "./helpers";
 
 const db = testDb();
 let fx: Fixture;
@@ -239,6 +247,7 @@ describe("operation statistics over one plant day", () => {
       loadCode: A,
       quantity: 45,
     });
+    await readyToShip(deps, sh.shipmentId);
     await confirmShipmentUseCase(deps, fx.users.wh, {
       clientActionId: id(),
       shipmentId: sh.shipmentId,

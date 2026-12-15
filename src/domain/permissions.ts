@@ -38,6 +38,10 @@ export const PERMISSIONS = {
   "scrap.record": ["QUALITY", "ADMIN", "SUPERADMIN"], // CC records quantity LOSS, never SCRAP
   "hold.resolveToScrap": ["QUALITY", "ADMIN", "SUPERADMIN"], // explicit, audited HOLD resolution to scrap
   "shipment.manage": ["WAREHOUSE", "ADMIN", "SUPERADMIN"], // BR-13: WAREHOUSE normal flow, ADMIN intervention
+  // BR-52: scan a planned load onto the truck at the dock (forklift drivers load the trucks)
+  "shipment.load": ["FORKLIFT", "WAREHOUSE", "ADMIN", "SUPERADMIN"],
+  // BR-52: mark it shipped once loaded and printed (forklift drivers close it at the dock)
+  "shipment.ship": ["FORKLIFT", "WAREHOUSE", "ADMIN", "SUPERADMIN"],
   "return.register": ["QUALITY", "SUPERADMIN"], // BR-14
   "return.disposition": ["QUALITY", "SUPERADMIN"], // BR-14
   "pn.correct": ["ADMIN", "SUPERADMIN"], // BR-11
@@ -82,6 +86,8 @@ export const ACTION_LABELS: Record<Action, string> = {
   "scrap.record": "registrar scrap",
   "hold.resolveToScrap": "resolver un HOLD mandando a scrap",
   "shipment.manage": "crear y cerrar embarques",
+  "shipment.load": "subir cargas al camión en el andén",
+  "shipment.ship": "marcar un embarque como embarcado",
   "return.register": "registrar devoluciones",
   "return.disposition": "decidir la disposición de devoluciones",
   "pn.correct": "corregir número de parte",

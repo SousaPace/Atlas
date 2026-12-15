@@ -11,7 +11,15 @@ import { getTicketInfo, recordBrowserPrint } from "@/application/tickets";
 import { DomainError } from "@/domain/errors";
 import type { LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
-import { id, resetDb, seedBasics, testDb, type Fixture, enterWarehouse } from "./helpers";
+import {
+  id,
+  resetDb,
+  seedBasics,
+  testDb,
+  type Fixture,
+  enterWarehouse,
+  readyToShip,
+} from "./helpers";
 
 const db = testDb();
 const deps = { db };
@@ -72,6 +80,7 @@ async function shippedReturn() {
     loadCode: code,
     quantity: 100,
   });
+  await readyToShip(deps, s.shipmentId);
   await confirmShipmentUseCase(deps, fx.users.wh, {
     clientActionId: id(),
     shipmentId: s.shipmentId,

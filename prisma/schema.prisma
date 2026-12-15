@@ -716,6 +716,11 @@ model Shipment {
   number        String         @unique // SHP-000001
   customer      String?
   status        ShipmentStatus @default(DRAFT)
+  /// BR-50: dock (andén) 1…SHIPPING_DOCKS; null = not scheduled yet.
+  dock          Int?
+  /// BR-50: attention window; windowStart is the shipment's time. Both or neither.
+  windowStart   DateTime?      @map("window_start") @db.Timestamptz(6)
+  windowEnd     DateTime?      @map("window_end") @db.Timestamptz(6)
   createdById   String         @map("created_by_id") @db.Uuid
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   shippedById   String?        @map("shipped_by_id") @db.Uuid
@@ -723,8 +728,17 @@ model Shipment {
   cancelledById String?        @map("cancelled_by_id") @db.Uuid
   cancelledAt   DateTime?      @map("cancelled_at") @db.Timestamptz(6)
 
+  /// BR-53: the agreed window before Atlas moved the late shipment (null = never moved).
+  originalWindowStart DateTime? @map("original_window_start") @db.Timestamptz(6)
+  originalWindowEnd   DateTime? @map("original_window_end") @db.Timestamptz(6)
+
+  /// BR-52: last print of the confirmation sheet (required before SHIPPED). Both or neither.
+  confirmationPrintedAt   DateTime? @map("confirmation_printed_at") @db.Timestamptz(6)
+  confirmationPrintedById String?   @map("confirmation_printed_by_id") @db.Uuid
+
   items ShipmentItem[]
 
+  @@index([windowStart])
   @@map("shipment")
 }
 
@@ -732,17 +746,20 @@ model Shipment {
 /// Snapshots keep shipped quantities/values auditable even if floor data is archived.
 /// Price and value are frozen when the shipment is confirmed (BR-13), never recalculated.
 model ShipmentItem {
-  id                 String   @id @default(uuid()) @db.Uuid
-  shipmentId         String   @map("shipment_id") @db.Uuid
-  loadId             String   @map("load_id") @db.Uuid
+  id                 String    @id @default(uuid()) @db.Uuid
+  shipmentId         String    @map("shipment_id") @db.Uuid
+  loadId             String    @map("load_id") @db.Uuid
   quantity           Int
-  loadCodeSnapshot   String   @map("load_code_snapshot")
-  partNumberSnapshot String   @map("part_number_snapshot")
-  shopOrderSnapshot  String   @map("shop_order_snapshot")
-  unitPriceSnapshot  Decimal? @map("unit_price_snapshot") @db.Decimal(14, 4)
-  valueSnapshot      Decimal? @map("value_snapshot") @db.Decimal(16, 4)
-  addedById          String   @map("added_by_id") @db.Uuid
-  addedAt            DateTime @default(now()) @map("added_at") @db.Timestamptz(6)
+  loadCodeSnapshot   String    @map("load_code_snapshot")
+  partNumberSnapshot String    @map("part_number_snapshot")
+  shopOrderSnapshot  String    @map("shop_order_snapshot")
+  unitPriceSnapshot  Decimal?  @map("unit_price_snapshot") @db.Decimal(14, 4)
+  valueSnapshot      Decimal?  @map("value_snapshot") @db.Decimal(16, 4)
+  addedById          String    @map("added_by_id") @db.Uuid
+  addedAt            DateTime  @default(now()) @map("added_at") @db.Timestamptz(6)
+  /// BR-52: scanned onto the truck at the dock (null = not yet). Both or neither.
+  loadedAt           DateTime? @map("loaded_at") @db.Timestamptz(6)
+  loadedById         String?   @map("loaded_by_id") @db.Uuid
 
   shipment Shipment         @relation(fields: [shipmentId], references: [id])
   load     Load             @relation(fields: [loadId], references: [id])

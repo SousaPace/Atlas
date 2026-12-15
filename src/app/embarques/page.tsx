@@ -4,7 +4,7 @@ import { listShipments } from "@/application/queries/operations";
 import { requirePermission } from "@/app/lib/session";
 import { prisma } from "@/infrastructure/db/prisma";
 import { AppHeader } from "@/ui/app-header";
-import { formatDateTime, formatMoney, formatQty } from "@/ui/format";
+import { formatDateTime, formatMoney, formatQty, formatTime } from "@/ui/format";
 import { NewShipment } from "./new-shipment";
 
 export const metadata: Metadata = { title: "Embarques" };
@@ -20,6 +20,9 @@ export default async function ShipmentsPage() {
       <main className="flex w-full flex-1 flex-col gap-3 p-3 sm:px-4 xl:px-5">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <h1 className="text-2xl font-semibold">Embarques</h1>
+          <Link href="/tablero/almacen" className="text-sm font-semibold text-wait underline">
+            Tablero de almacén
+          </Link>
           <NewShipment />
         </div>
         <div className="overflow-x-auto rounded-control border border-line bg-panel">
@@ -29,6 +32,7 @@ export default async function ShipmentsPage() {
                 <th className="px-2 py-1">Número</th>
                 <th className="px-2 py-1">Cliente</th>
                 <th className="px-2 py-1">Estado</th>
+                <th className="px-2 py-1">Andén · ventana</th>
                 <th className="px-2 py-1 text-right">Partidas</th>
                 <th className="px-2 py-1 text-right">Piezas</th>
                 <th className="px-2 py-1 text-right">Valor</th>
@@ -38,7 +42,7 @@ export default async function ShipmentsPage() {
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="p-3 text-ink-3">
+                  <td colSpan={8} className="p-3 text-ink-3">
                     Sin embarques.
                   </td>
                 </tr>
@@ -52,6 +56,11 @@ export default async function ShipmentsPage() {
                   </td>
                   <td className="px-2 py-1">{s.customer ?? "—"}</td>
                   <td className="px-2 py-1 font-semibold">{STATUS[s.status]}</td>
+                  <td className="px-2 py-1 whitespace-nowrap">
+                    {s.dock && s.windowStart && s.windowEnd
+                      ? `${s.dock} · ${formatDateTime(s.windowStart)}–${formatTime(s.windowEnd)}`
+                      : "—"}
+                  </td>
                   <td className="px-2 py-1 text-right">{s.items}</td>
                   <td className="px-2 py-1 text-right font-semibold">{formatQty(s.pieces)}</td>
                   <td className="px-2 py-1 text-right">

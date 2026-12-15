@@ -372,7 +372,9 @@ describe("shipments (BR-13)", () => {
     const wh = toWarehouse(newLoad());
     fails(() => cmd(wh, { ...c, quantity: 151 }, WH), "INVALID_INPUT");
     fails(() => cmd(run(wh, { type: "PLACE_HOLD", reason: "x" }, QA), c, WH), "LOAD_ON_HOLD");
-    fails(() => cmd(wh, c, FORK), "FORBIDDEN");
+    // BR-52: forklift drivers close shipments at the dock; Quality and cycle counters cannot
+    fails(() => cmd(wh, c, QA), "FORBIDDEN");
+    fails(() => cmd(wh, c, CC), "FORBIDDEN");
   });
 });
 

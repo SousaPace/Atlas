@@ -3,10 +3,13 @@ import { DomainError } from "@/domain/errors";
 import { parseScannedCode } from "@/domain/ids";
 import type { Actor } from "@/domain/load/snapshot";
 import { assertCan } from "@/domain/permissions";
+import { plantTimeZone } from "@/domain/shifts";
+import { buildSchedule, shipmentReadiness } from "@/domain/shipping";
 import { Prisma } from "@/generated/prisma/client";
 import { withIdempotency } from "@/infrastructure/db/idempotency";
 import { priceAt } from "@/infrastructure/db/prices";
 import type { Tx } from "@/infrastructure/db/types";
+import { getShiftHistory } from "@/infrastructure/config/shift-schedule";
 import { TX_OPTIONS, makeCtx, type Deps } from "./deps";
 import { runLoadCommandInTx } from "./load-commands";
 import { removeBoxesOfEmptiedLoad } from "./warehouse-entry";
@@ -38,6 +41,14 @@ async function lockDraft(tx: Tx, shipmentId: string) {
     );
   }
   return s;
+}
+
+/** BR-52: the printed confirmation no longer matches once the planned loads change. */
+async function voidConfirmationPrint(tx: Tx, shipmentId: string) {
+  await tx.shipment.update({
+    where: { id: shipmentId },
+    data: { confirmationPrintedAt: null, confirmationPrintedById: null },
+  });
 }
 
 async function audit(
@@ -99,6 +110,71 @@ export async function createShipmentUseCase(deps: Deps, actor: Actor, raw: unkno
             customer: s.customer,
           });
           return { shipmentId: s.id, number };
+        },
+      ),
+    TX_OPTIONS,
+  );
+  return result;
+}
+
+export const scheduleShipmentSchema = z.object({
+  clientActionId: z.uuid(),
+  shipmentId: z.uuid(),
+  /** Absent = leave as is; "" or null = none. */
+  customer: z.string().trim().max(120).nullish(),
+  /** null = take it off the schedule. */
+  schedule: z
+    .object({
+      dock: z.number().int(),
+      date: z.string().trim(),
+      start: z.string().trim(),
+      end: z.string().trim(),
+    })
+    .nullable(),
+});
+
+/**
+ * BR-50: puts a draft at a dock with its attention window (plant date + HH:MM–HH:MM), or takes
+ * it off the schedule. Only drafts: a shipped or cancelled one keeps what it had.
+ */
+export async function scheduleShipmentUseCase(deps: Deps, actor: Actor, raw: unknown) {
+  assertCan(actor.role, "shipment.manage");
+  const req = parse(scheduleShipmentSchema, raw);
+  const ctx = makeCtx(deps);
+  const timeZone = plantTimeZone(await getShiftHistory(deps.db));
+  const sched = req.schedule ? buildSchedule(req.schedule, timeZone) : null;
+  const { result } = await deps.db.$transaction(
+    (tx) =>
+      withIdempotency(
+        tx,
+        {
+          clientActionId: req.clientActionId,
+          userId: actor.userId,
+          actionType: "SCHEDULE_SHIPMENT",
+          request: req,
+        },
+        async () => {
+          const s = await lockDraft(tx, req.shipmentId);
+          await tx.shipment.update({
+            where: { id: s.id },
+            data: {
+              dock: sched?.dock ?? null,
+              windowStart: sched?.windowStart ?? null,
+              windowEnd: sched?.windowEnd ?? null,
+              // BR-53: a manual schedule is the new agreement (e.g. arranged with the customer)
+              originalWindowStart: null,
+              originalWindowEnd: null,
+              ...(req.customer !== undefined ? { customer: req.customer?.trim() || null } : {}),
+            },
+          });
+          await audit(tx, actor, "SHIPMENT_SCHEDULED", s.id, req.clientActionId, ctx.now, {
+            number: s.number,
+            customer: req.customer,
+            dock: sched?.dock ?? null,
+            windowStart: sched?.windowStart.toISOString() ?? null,
+            windowEnd: sched?.windowEnd.toISOString() ?? null,
+          });
+          return { shipmentId: s.id };
         },
       ),
     TX_OPTIONS,
@@ -178,6 +254,7 @@ export async function addShipmentItemUseCase(deps: Deps, actor: Actor, raw: unkn
               addedAt: ctx.now,
             },
           });
+          await voidConfirmationPrint(tx, shipment.id);
           await audit(tx, actor, "SHIPMENT_ITEM_SET", shipment.id, req.clientActionId, ctx.now, {
             number: shipment.number,
             loadCode: code,
@@ -218,6 +295,7 @@ export async function removeShipmentItemUseCase(deps: Deps, actor: Actor, raw: u
           });
           if (!item) throw new DomainError("NOT_FOUND", "Esa partida ya no está en el embarque.");
           await tx.shipmentItem.delete({ where: { id: item.id } });
+          await voidConfirmationPrint(tx, req.shipmentId);
           await audit(
             tx,
             actor,
@@ -278,7 +356,7 @@ export const confirmShipmentSchema = z.object({
  * items (BR-13), and the shipment becomes immutable. All or nothing.
  */
 export async function confirmShipmentUseCase(deps: Deps, actor: Actor, raw: unknown) {
-  assertCan(actor.role, "shipment.manage");
+  assertCan(actor.role, "shipment.ship");
   const req = parse(confirmShipmentSchema, raw);
   const ctx = makeCtx(deps);
   const { result, replayed } = await deps.db.$transaction(
@@ -303,6 +381,18 @@ export async function confirmShipmentUseCase(deps: Deps, actor: Actor, raw: unkn
             throw new DomainError(
               "STALE_STATE",
               `El embarque ${shipment.number} cambió mientras lo revisabas. Actualiza y confirma de nuevo.`,
+            );
+          }
+          // BR-52: every load scanned onto the truck at the dock, and the sheet printed after.
+          const { confirmationPrintedAt } = await tx.shipment.findUniqueOrThrow({
+            where: { id: shipment.id },
+            select: { confirmationPrintedAt: true },
+          });
+          const ready = shipmentReadiness(items, confirmationPrintedAt);
+          if (!ready.canShip) {
+            throw new DomainError(
+              "INVALID_STATE",
+              `El embarque ${shipment.number} todavía no puede salir. ${ready.blocker}`,
             );
           }
           let total = new Prisma.Decimal(0);

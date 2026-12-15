@@ -108,3 +108,41 @@ export async function enterWarehouse(
     boxes: boxes ?? [{ rack: "AD21", side: "AD21", pieces: load.quantity, copies: 1 }],
   });
 }
+
+/**
+ * BR-52: a shipment leaves only after every load was scanned onto the truck at the dock and the
+ * confirmation sheet was printed. Test shortcut: schedules it today at dock 4, 00:00–00:01 (the
+ * earliest window, so the dock works on it first), the forklift scans every item, WAREHOUSE
+ * prints. Uses the real use cases.
+ */
+export async function readyToShip(target: PrismaClient | Deps, shipmentId: string) {
+  const { scheduleShipmentUseCase } = await import("@/application/shipments");
+  const { loadAtDockUseCase, recordConfirmationPrintUseCase } = await import("@/application/dock");
+  const { plantDateOf } = await import("@/domain/shifts");
+  const deps: Deps = "db" in target ? target : { db: target };
+  const actor = async (username: string): Promise<Actor> => {
+    const u = await deps.db.user.findUniqueOrThrow({ where: { username } });
+    return { userId: u.id, role: u.role as Role, displayName: u.displayName };
+  };
+  const [wh, fork] = [await actor("wh"), await actor("fork")];
+  const now = deps.clock?.() ?? new Date();
+  await scheduleShipmentUseCase(deps, wh, {
+    clientActionId: randomUUID(),
+    shipmentId,
+    schedule: {
+      dock: 4,
+      date: plantDateOf(now, "America/Mexico_City"),
+      start: "00:00",
+      end: "00:01",
+    },
+  });
+  const items = await deps.db.shipmentItem.findMany({ where: { shipmentId } });
+  for (const i of items) {
+    await loadAtDockUseCase(deps, fork, {
+      clientActionId: randomUUID(),
+      dock: 4,
+      loadCode: i.loadCodeSnapshot,
+    });
+  }
+  await recordConfirmationPrintUseCase(deps, wh, { clientActionId: randomUUID(), shipmentId });
+}

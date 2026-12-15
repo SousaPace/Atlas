@@ -10,6 +10,7 @@ import { getReturnCandidates } from "@/application/queries/operations";
 import { registerReturnUseCase } from "@/application/returns";
 import { convertToVariantsUseCase } from "@/application/load-conversion";
 import { enterWarehouseUseCase } from "@/application/warehouse-entry";
+import { loadAtDockUseCase, recordConfirmationPrintUseCase } from "@/application/dock";
 import { purgeLoadUseCase, restoreLoadUseCase, trashLoadUseCase } from "@/application/load-trash";
 import {
   addShipmentItemUseCase,
@@ -17,6 +18,7 @@ import {
   confirmShipmentUseCase,
   createShipmentUseCase,
   removeShipmentItemUseCase,
+  scheduleShipmentUseCase,
 } from "@/application/shipments";
 import { runAction, UNAUTHENTICATED, type ActionResult } from "@/app/lib/action-result";
 import { getSessionUser, toActor } from "@/app/lib/session";
@@ -74,6 +76,15 @@ export async function purgeLoadAction(req: unknown) {
 }
 export async function createShipmentAction(req: unknown) {
   return run("createShipment", (a) => createShipmentUseCase(deps, a, req));
+}
+export async function scheduleShipmentAction(req: unknown) {
+  return run("scheduleShipment", (a) => scheduleShipmentUseCase(deps, a, req));
+}
+export async function recordConfirmationPrintAction(req: unknown) {
+  return run("recordConfirmationPrint", (a) => recordConfirmationPrintUseCase(deps, a, req));
+}
+export async function loadAtDockAction(req: unknown) {
+  return run("loadAtDock", (a) => loadAtDockUseCase(deps, a, req));
 }
 export async function addShipmentItemAction(req: unknown) {
   return run("addShipmentItem", (a) => addShipmentItemUseCase(deps, a, req));
