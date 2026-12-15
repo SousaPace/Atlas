@@ -80,6 +80,11 @@ export default async function WarehouseBoardPage({ searchParams }: PageProps<"/t
         <h2 className="shrink-0 border-b border-line px-5 py-[1vh] text-2xl font-semibold">
           Embarques de hoy
           <span className="ml-3 text-xl font-normal text-ink-3">{b.shipments.length}</span>
+          {hidden > 0 && (
+            <span className="ml-4 text-xl font-semibold text-ink-2">
+              · se muestran {shown.length}, +{hidden} más
+            </span>
+          )}
         </h2>
         {shown.length === 0 ? (
           <p className="flex flex-1 items-center justify-center text-2xl text-ink-3">
@@ -114,7 +119,7 @@ export default async function WarehouseBoardPage({ searchParams }: PageProps<"/t
                 return (
                   <Fragment key={s.id}>
                     <tr className={cx("border-t border-line", done && "text-ink-3")}>
-                      <td className="tabular px-5 pt-[1vh] font-semibold">
+                      <td className="tabular px-5 pt-[0.8vh] font-semibold">
                         {formatTime(s.windowStart)}–{formatTime(s.windowEnd)}
                         {s.originalWindow && (
                           <span className="block text-[1.6vh] font-semibold whitespace-nowrap text-warn">
@@ -122,12 +127,14 @@ export default async function WarehouseBoardPage({ searchParams }: PageProps<"/t
                           </span>
                         )}
                       </td>
-                      <td className="tabular px-3 pt-[1vh] text-[3.2vh] font-bold">{s.dock}</td>
-                      <td className="truncate px-3 pt-[1vh] font-semibold">{s.customer ?? "—"}</td>
-                      <td className="truncate px-3 pt-[1vh] font-mono">{s.number}</td>
-                      <td className="tabular px-3 pt-[1vh] text-right">{s.boxes}</td>
-                      <td className="tabular px-3 pt-[1vh] text-right">{formatQty(s.pieces)}</td>
-                      <td className="px-5 pt-[1vh] text-right">
+                      <td className="tabular px-3 pt-[0.8vh] text-[3.2vh] font-bold">{s.dock}</td>
+                      <td className="truncate px-3 pt-[0.8vh] font-semibold">
+                        {s.customer ?? "—"}
+                      </td>
+                      <td className="truncate px-3 pt-[0.8vh] font-mono">{s.number}</td>
+                      <td className="tabular px-3 pt-[0.8vh] text-right">{s.boxes}</td>
+                      <td className="tabular px-3 pt-[0.8vh] text-right">{formatQty(s.pieces)}</td>
+                      <td className="px-5 pt-[0.8vh] text-right">
                         <span
                           className={cx(
                             "inline-block rounded-badge px-3 py-[0.3vh] text-[2vh] font-semibold whitespace-nowrap",
@@ -140,7 +147,7 @@ export default async function WarehouseBoardPage({ searchParams }: PageProps<"/t
                     </tr>
                     <tr className={cx(done && "text-ink-3")}>
                       <td />
-                      <td colSpan={6} className="px-3 pb-[1vh]">
+                      <td colSpan={6} className="px-3 pb-[0.8vh]">
                         <ul className="flex flex-wrap gap-x-6 gap-y-[0.2vh] text-[2vh]">
                           {lines.map((g) => (
                             <li key={`${g.shopOrder}-${g.partNumber}`} className="tabular">
@@ -161,11 +168,6 @@ export default async function WarehouseBoardPage({ searchParams }: PageProps<"/t
               })}
             </tbody>
           </table>
-        )}
-        {hidden > 0 && (
-          <p className="mt-auto border-t border-line px-5 py-[0.8vh] text-xl font-semibold text-ink-2">
-            +{hidden} más
-          </p>
         )}
       </section>
 
