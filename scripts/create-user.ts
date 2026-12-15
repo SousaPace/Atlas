@@ -1,7 +1,7 @@
 /**
  * Creates one Atlas user from the command line. Meant for the FIRST admin of a database with no
  * users (e.g. trazabilidad_real, whose users Argos also uses); after that, users are managed in
- * /admin/configuracion. The password is typed (not shown) and never logged.
+ * OLYMPUS (Cuentas de ATLAS). The password is typed (not shown) and never logged.
  *
  *   DATABASE_URL=postgresql://…/trazabilidad_real pnpm user:create <usuario> "<Nombre>" <ROL>
  *

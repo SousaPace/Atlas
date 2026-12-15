@@ -1,11 +1,10 @@
 import { DomainError } from "../errors";
 import type { LoadEvent } from "../events";
 import { formatLoadCode } from "../ids";
-import { stepLabel } from "./snapshot";
 import { assertCan } from "../permissions";
 import type { Actor, Ctx, LoadSnapshot, StepClass, StepSnapshot } from "./snapshot";
 
-/** Technical guard only (not a plant rule): real routes already have 23 steps. */
+/** Technical limit for publishing / importing routes (not for creating loads). */
 export const MAX_ROUTE_STEPS = 50;
 
 export type RouteTemplateStep = {
@@ -48,31 +47,11 @@ export function freezeRoute(steps: RouteTemplateStep[], ctx: Ctx): FrozenStep[] 
   if (steps.length === 0) {
     throw new DomainError(
       "INVALID_STATE",
-      "El producto no tiene ruta configurada. Pide a Admin que la configure.",
+      "El producto no tiene ruta configurada. Pide que la publiquen en OLYMPUS.",
     );
   }
-  if (steps.length > MAX_ROUTE_STEPS) {
-    throw new DomainError("INVALID_STATE", `La ruta excede ${MAX_ROUTE_STEPS} procesos.`);
-  }
-  // BR-48 (pending): what a SYSTEM or REVIEW_REQUIRED step does on the floor is NOT defined.
-  // Instead of assuming CC / Quality / forklift / skipping, no load can be created on such a
-  // route until its steps are classified in a new route version (explicit, versioned action).
-  const unclassified = steps.filter((s) => s.stepClass !== "OPERATIONAL");
-  if (unclassified.length) {
-    throw new DomainError(
-      "INVALID_STATE",
-      `La ruta vigente tiene ${unclassified.length} paso(s) sin comportamiento definido ` +
-        `(${[...new Set(unclassified.map((s) => `${s.processCode} ${s.stepClass}`))].join(", ")}). ` +
-        "No se pueden crear cargas hasta clasificarlos (BR-48).",
-    );
-  }
-  const inactive = steps.find((s) => !s.processActive);
-  if (inactive) {
-    throw new DomainError(
-      "INVALID_STATE",
-      `La ruta usa el proceso inactivo ${stepLabel(inactive)}.`,
-    );
-  }
+  // User decision 2026-12-09 (OLY-013): a ticket can always be printed, so creating a load is
+  // never blocked by the route's step classes (former BR-48 lock), inactive processes or length.
   const ordered = [...steps].sort((a, b) => a.sequence - b.sequence);
   return ordered.map((s, i) => ({
     id: ctx.newId(),
@@ -94,12 +73,7 @@ export function freezeRoute(steps: RouteTemplateStep[], ctx: Ctx): FrozenStep[] 
 
 export function createLoad(input: CreateLoadInput, actor: Actor, ctx: Ctx): CreatedLoad {
   assertCan(actor.role, "load.create");
-  if (!input.product.active) {
-    throw new DomainError(
-      "INVALID_STATE",
-      `El número de parte ${input.product.partNumber} está inactivo.`,
-    );
-  }
+  // User decision 2026-12-09 (OLY-013): an inactive product (BR-38) does not block a new load.
   if (!Number.isInteger(input.quantity) || input.quantity < 1) {
     throw new DomainError("INVALID_INPUT", "La cantidad debe ser un número entero mayor a cero.");
   }
@@ -131,6 +105,8 @@ export function createLoad(input: CreateLoadInput, actor: Actor, ctx: Ctx): Crea
     pendingReturn: null,
     printCount: 0,
     referenceRoute: null,
+    trash: null,
+    hasActivity: false,
   };
 
   const events: LoadEvent[] = [

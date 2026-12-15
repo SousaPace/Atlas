@@ -81,6 +81,7 @@ enum LineageKind {
   MERGE
   SPLIT
   RETURN
+  CONVERSION // BR-46: base part → its -M# variant at machining
 }
 
 enum RcvDecision {
@@ -197,6 +198,20 @@ enum TargetPeriod {
   DAY
   WEEK
   MONTH
+}
+
+/// FG / WIP warehouse (taken over from Argos 2026-12-11).
+enum WarehouseBoxKind {
+  WIP
+  FG
+}
+
+enum WarehouseMovementType {
+  IMPORT // brought from Argos' warehouse_box (legacy_argos_id)
+  CREATE
+  EDIT // data of the box changed, place unchanged
+  MOVE // rack / side / position changed (may also change data)
+  REMOVE // logical removal with reason; the row is never deleted
 }
 
 // ───────────────────────── Users & sessions ─────────────────────────
@@ -469,6 +484,10 @@ model Load {
   createdById    String         @map("created_by_id") @db.Uuid
   createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  /// BR-45: in the trash since (null = active). Purged for good 7 days later.
+  trashedAt      DateTime?      @map("trashed_at") @db.Timestamptz(6)
+  trashedById    String?        @map("trashed_by_id") @db.Uuid
+  trashReason    String?        @map("trash_reason")
 
   shopOrder    ShopOrder           @relation(fields: [shopOrderId], references: [id])
   product      Product             @relation(fields: [productId], references: [id])
@@ -491,6 +510,7 @@ model Load {
   returnedAs         CustomerReturn?         @relation("ReturnResulting")
   inventoryCounts    InventoryCount[]
   inventorySnapshots InventorySnapshotLine[]
+  warehouseBoxes     WarehouseBox[]
 
   @@index([productId])
   @@index([shopOrderId])
@@ -950,4 +970,75 @@ model ClientAction {
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@map("client_action")
+}
+
+// ───────────────────────── FG / WIP warehouse ─────────────────────────
+
+/// One physical box in the FG / WIP warehouse (docs/WAREHOUSE.md). Atlas is the only source of
+/// truth since the transition from Argos (2026-12-11); Argos reads it through
+/// GET /api/integracion/almacen/v1. Every nullable data field null = not known when captured (the
+/// box is then INCOMPLETE, derived in src/domain/warehouse). Never deleted: removed_at + reason.
+model WarehouseBox {
+  id            String           @id @default(uuid()) @db.Uuid
+  /// Id of the row in Argos' warehouse_box; null for boxes captured in Atlas. Unique: the import
+  /// can run again without duplicating.
+  legacyArgosId BigInt?          @unique @map("legacy_argos_id")
+  kind          WarehouseBoxKind
+  partNumber    String?          @map("part_number")
+  /// WIP only: process code and sequence of the route step where the box stopped.
+  wipStepCode   String?          @map("wip_step_code")
+  wipStepSeq    Int?             @map("wip_step_seq")
+  /// Rack row ("A/B" … "M") or AD area ("AD21", "AD22 RECIBO" …).
+  rack          String
+  /// Letter of the rack side; for an area, the area's own name.
+  side          String
+  /// 1 … 30, racks only.
+  position      Int?
+  pieces        Int?
+  addedOn       DateTime?        @map("added_on") @db.Date
+  shopOrder     String?          @map("shop_order")
+  shopOrderDate DateTime?        @map("shop_order_date") @db.Date
+  /// Optimistic concurrency: +1 on every change.
+  version       Int              @default(1)
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Null for imported boxes (Argos did not record who captured them).
+  createdById   String?          @map("created_by_id") @db.Uuid
+  /// Null = never edited.
+  updatedAt     DateTime?        @map("updated_at") @db.Timestamptz(6)
+  updatedById   String?          @map("updated_by_id") @db.Uuid
+  removedAt     DateTime?        @map("removed_at") @db.Timestamptz(6)
+  removedReason String?          @map("removed_reason")
+  removedById   String?          @map("removed_by_id") @db.Uuid
+  /// BR-47: the FG load this box holds pieces of (null = captured without a load, e.g. the
+  /// inventory imported from Argos).
+  loadId        String?          @map("load_id") @db.Uuid
+
+  load      Load?                  @relation(fields: [loadId], references: [id])
+  movements WarehouseBoxMovement[]
+
+  @@index([rack, side, position])
+  @@index([partNumber])
+  @@index([loadId])
+  @@map("warehouse_box")
+}
+
+/// Append-only history of every warehouse box: import, capture, edit, relocation, removal.
+model WarehouseBoxMovement {
+  id         BigInt                @id @default(autoincrement())
+  boxId      String                @map("box_id") @db.Uuid
+  type       WarehouseMovementType
+  occurredAt DateTime              @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  /// Null only for IMPORT rows.
+  actorId    String?               @map("actor_id") @db.Uuid
+  actorRole  Role?                 @map("actor_role")
+  /// Box fields before / after (null before on IMPORT and CREATE).
+  before     Json?
+  after      Json?
+  reason     String?
+
+  box WarehouseBox @relation(fields: [boxId], references: [id])
+
+  @@index([boxId, id])
+  @@index([occurredAt])
+  @@map("warehouse_box_movement")
 }

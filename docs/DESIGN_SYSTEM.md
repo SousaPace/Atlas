@@ -135,9 +135,9 @@ Tabs follow the existing permissions (`can(role, …)`); none was added or remov
 always visible (on phones: name + "hasta").
 
 **Contextual navigation (Admin):** a 44 px white strip under the header: Dashboard, Inventario,
-Inventario físico, Estadísticas, Configuración as text tabs (`ink-3`, active navy semibold + 2 px blue
+Inventario físico, Estadísticas as text tabs (`ink-3`, active navy semibold + 2 px blue
 underline) and the global load search on the right. The same `tabItem` style is used by the inner
-tabs of Estadísticas and Configuración. The U is never repeated below the header.
+tabs of Estadísticas. (Configuración moved to OLYMPUS on 2026-12-11, OLY-021.) The U is never repeated below the header.
 
 **Simulated data:** the banner stays on every screen while `DATA_MODE` is not `REAL` (same condition),
 24 px+, #FEF3C7 / #92400E, warning icon, semibold, capitals.

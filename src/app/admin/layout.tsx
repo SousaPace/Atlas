@@ -23,7 +23,7 @@ export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
               { href: "/admin/inventario", label: "Inventario", icon: "inventario" },
               { href: "/admin/inventario-fisico", label: "Inventario físico", icon: "fisico" },
               { href: "/admin/estadisticas", label: "Estadísticas", icon: "estadisticas" },
-              { href: "/admin/configuracion", label: "Configuración", icon: "configuracion" },
+              { href: "/admin/basurero", label: "Basurero", icon: "basurero" },
             ]}
           />
         </div>

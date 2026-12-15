@@ -110,12 +110,17 @@ export function inPeriod(col: Prisma.Sql, s: StatsScope): Prisma.Sql {
      WHERE ${col} >= w.s AND ${col} < w.e)`;
 }
 
-/** Part-number filter on a load's CURRENT product (a PN correction fixes identification). */
+/**
+ * Part-number filter on a load's CURRENT product (a PN correction fixes identification).
+ * Every statistic filters its loads through here, so it also leaves out loads in the trash
+ * (BR-45): they count nowhere until restored.
+ */
 export function pnCond(loadAlias: Prisma.Sql, s: StatsScope): Prisma.Sql {
   if (pnUnknown(s)) return Prisma.sql`FALSE`;
+  const live = Prisma.sql`${loadAlias}.trashed_at IS NULL`;
   return s.productId
-    ? Prisma.sql`${loadAlias}.product_id = ${s.productId}::uuid`
-    : Prisma.sql`TRUE`;
+    ? Prisma.sql`${live} AND ${loadAlias}.product_id = ${s.productId}::uuid`
+    : live;
 }
 
 export function processCond(col: Prisma.Sql, s: StatsScope): Prisma.Sql {
@@ -148,9 +153,11 @@ export const QTY_EVENT_TYPES = [
   "REWORK_SPLIT",
   "LOAD_LINKED",
   "SHIPMENT_COMPLETED",
+  "LOAD_CONVERTED", // BR-46: base keeps `to`
+  "LOAD_CONVERSION_CREATED", // BR-46: variant starts with `quantity`
 ];
 
-const QTY_EXPR = Prisma.sql`CASE WHEN q.type IN ('LOAD_CREATED', 'LOAD_SPLIT_CREATED', 'RETURN_LOAD_CREATED')
+const QTY_EXPR = Prisma.sql`CASE WHEN q.type IN ('LOAD_CREATED', 'LOAD_SPLIT_CREATED', 'RETURN_LOAD_CREATED', 'LOAD_CONVERSION_CREATED')
   THEN (q.payload->>'quantity')::int ELSE (q.payload->>'to')::int END`;
 
 /** Quantity of the load right after event `e` (alias of a load_event row). */
@@ -180,11 +187,13 @@ export function positionAt(l: Prisma.Sql, at: Prisma.Sql): Prisma.Sql {
         WHEN 'LOAD_CREATED' THEN p.payload->'route'->0->>'processCode'
         WHEN 'PROCESS_MOVED' THEN p.payload->>'toProcessCode'
         WHEN 'REWORK_STARTED' THEN p.payload->'newSteps'->0->>'processCode'
+        WHEN 'LOAD_CONVERSION_CREATED' THEN p.payload->>'atProcessCode'
         END, '')
       FROM load_event p
      WHERE p.load_id = ${l}.id AND p.occurred_at <= ${at}
        AND p.type IN ('LOAD_CREATED', 'LOAD_SPLIT_CREATED', 'RETURN_LOAD_CREATED', 'PROCESS_MOVED',
-                      'REWORK_STARTED', 'PRE_WAREHOUSE_ENTERED', 'WAREHOUSE_ENTERED')
+                      'REWORK_STARTED', 'PRE_WAREHOUSE_ENTERED', 'WAREHOUSE_ENTERED',
+                      'LOAD_CONVERSION_CREATED')
      ORDER BY p.occurred_at DESC, p.id DESC LIMIT 1)`;
 }
 

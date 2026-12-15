@@ -15,7 +15,9 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   // Public, non-sensitive assets (brand artwork, app icons) must load on the login screen too.
+  // The OLYMPUS admin API and the Argos warehouse read contract authenticate with their own
+  // service tokens (no session cookie).
   matcher: [
-    "/((?!login|api/health|_next/static|_next/image|brand/|icon\\.png|apple-icon\\.png|favicon\\.ico).*)",
+    "/((?!login|api/health|api/v1/admin/config/|api/integracion/almacen/v1|_next/static|_next/image|brand/|icon\\.png|apple-icon\\.png|favicon\\.ico).*)",
   ],
 };

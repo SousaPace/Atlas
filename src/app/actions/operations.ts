@@ -8,6 +8,9 @@ import {
 import { getLoadView, type LoadView } from "@/application/queries/load-view";
 import { getReturnCandidates } from "@/application/queries/operations";
 import { registerReturnUseCase } from "@/application/returns";
+import { convertToVariantsUseCase } from "@/application/load-conversion";
+import { enterWarehouseUseCase } from "@/application/warehouse-entry";
+import { purgeLoadUseCase, restoreLoadUseCase, trashLoadUseCase } from "@/application/load-trash";
 import {
   addShipmentItemUseCase,
   cancelShipmentUseCase,
@@ -53,6 +56,21 @@ export async function reworkAction(req: unknown) {
 }
 export async function correctPnAction(req: unknown) {
   return run("correctPn", (a) => correctPartNumberUseCase(deps, a, req));
+}
+export async function enterWarehouseAction(req: unknown) {
+  return run("enterWarehouse", (a) => enterWarehouseUseCase(deps, a, req));
+}
+export async function convertAction(req: unknown) {
+  return run("convert", (a) => convertToVariantsUseCase(deps, a, req));
+}
+export async function trashLoadAction(req: unknown) {
+  return run("trashLoad", (a) => trashLoadUseCase(deps, a, req));
+}
+export async function restoreLoadAction(req: unknown) {
+  return run("restoreLoad", (a) => restoreLoadUseCase(deps, a, req));
+}
+export async function purgeLoadAction(req: unknown) {
+  return run("purgeLoad", (a) => purgeLoadUseCase(deps, a, req));
 }
 export async function createShipmentAction(req: unknown) {
   return run("createShipment", (a) => createShipmentUseCase(deps, a, req));

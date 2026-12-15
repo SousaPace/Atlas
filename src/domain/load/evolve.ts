@@ -1,4 +1,4 @@
-import type { LoadEvent } from "../events";
+import { NON_ACTIVITY_EVENTS, type LoadEvent } from "../events";
 import type { LoadSnapshot, StepSnapshot } from "./snapshot";
 
 /**
@@ -10,6 +10,13 @@ export function evolve(
   e: LoadEvent,
   meta: { at: Date; actorId: string },
 ): LoadSnapshot {
+  const next = apply(s, e, meta);
+  return next.hasActivity || NON_ACTIVITY_EVENTS.has(e.type)
+    ? next
+    : { ...next, hasActivity: true };
+}
+
+function apply(s: LoadSnapshot, e: LoadEvent, meta: { at: Date; actorId: string }): LoadSnapshot {
   const updateStep = (id: string, fn: (st: StepSnapshot) => StepSnapshot) =>
     s.steps.map((st) => (st.id === id ? fn(st) : st));
 
@@ -25,6 +32,20 @@ export function evolve(
     case "RCV_REJECTED":
     case "VALIDATION_CANCELLED":
       return s;
+
+    case "LOAD_CONVERTED":
+      return {
+        ...s,
+        quantity: e.payload.to,
+        workflowState: e.payload.to === 0 ? "CLOSED" : s.workflowState,
+      };
+    case "LOAD_CONVERSION_CREATED": // the variant's state is built by the conversion itself
+      return s;
+
+    case "LOAD_TRASHED":
+      return { ...s, trash: { at: meta.at, byId: meta.actorId, reason: e.payload.reason } };
+    case "LOAD_RESTORED":
+      return { ...s, trash: null };
 
     case "CYCLE_SEALED":
     case "QUALITY_SEALED": {

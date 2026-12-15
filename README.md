@@ -116,7 +116,7 @@ DATA_MODE=REAL pnpm catalog:import data/source/bd_inicial_trazabilidad.xlsx --ap
 
 `--apply` solo escribe con `DATA_MODE=REAL` y en una base que no esté marcada como simulada
 (`MOCK`); es idempotente (repetirlo no duplica nada). Detalles y reglas: `docs/DESIGN.md` §12.
-**Pendiente antes de producción:** BR-48 (pasos `SYSTEM`/`REVIEW_REQUIRED`).
+**Pendiente antes de producción:** BR-48 (qué hacen en piso los pasos `SYSTEM`/`REVIEW_REQUIRED`; ya no bloquean crear cargas desde 2026-12-09).
 
 ### Migrar a otra computadora (Ubuntu / WSL2)
 
@@ -149,6 +149,18 @@ LD_LIBRARY_PATH=~/.local/pwlibs/root/usr/lib/x86_64-linux-gnu pnpm test:e2e
 
 Health check: `GET /api/health` → `{"status":"ok","db":"up"}`.
 
+## Configuración (en OLYMPUS)
+
+Desde 2026-12-11 ATLAS no tiene pantallas de configuración: números de parte, precios, rutas, procesos,
+metas, motivos, turnos, impresión y cuentas de usuario se administran en OLYMPUS, que escribe por
+`POST /api/v1/admin/config/{command}` (detalle en `docs/DESIGN.md` §11). Variables en `.env`:
+
+- `OLYMPUS_URL`: dirección de OLYMPUS para el aviso que queda en la dirección vieja de configuración
+  (sin ella sólo se muestra el texto).
+- `OLYMPUS_SERVICE_TOKEN_SHA256`: sha256 del token de servicio de OLYMPUS (sin ella la API responde 401).
+
+`pnpm user:create` sigue disponible para el primer usuario de una base vacía.
+
 ## Estructura
 
 ```text
@@ -177,7 +189,7 @@ Los nombres técnicos (base de datos `trazabilidad`, tablas, rutas) no cambian.
 ## Sesiones por turno
 
 La sesión dura hasta el fin del turno en que se inició y se cierra sola en el cambio de turno
-(regla BR-01). Horario por defecto (configurable, zona `America/Mexico_City`): L–V 07:30–15:30,
+(regla BR-01). Horario por defecto (se cambia en OLYMPUS, zona `America/Mexico_City`): L–V 07:30–15:30,
 15:30–23:30 y 23:30–07:30; sábado 07:30–15:30 y 15:30–22:00; domingo sin turnos. El encabezado
 muestra siempre quién está conectado y hasta qué hora.
 
@@ -207,7 +219,7 @@ El QR y el Code 128 contienen **solo** el Load ID (`LOAD-000001`).
 - **ZPL**: `GET /api/tickets/LOAD-000001/zpl` (con sesión y permiso). El QR va como bitmap
   `^GFA` porque `^BQ` nativo no pasa de ~26 mm. Los datos del usuario se sanean para que no puedan
   inyectar comandos ZPL.
-- Impresión directa por red (puerto 9100): configurar `system_config.printing` con
+- Impresión directa por red (puerto 9100): en OLYMPUS (Impresión) o en `system_config.printing` con
   `{"mode":"NETWORK_ZPL","host":"10.0.0.50","port":9100,"dpi":203,"darkness":0}`. Aparece el botón
   "Enviar directo a Zebra".
 

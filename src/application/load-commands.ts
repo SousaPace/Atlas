@@ -58,7 +58,8 @@ export const loadCommandSchema = z.discriminatedUnion("type", [
     note: text(500),
     returnToPosition: z.number().int().min(1).nullish(),
   }),
-  z.object({ type: z.literal("ENTER_WAREHOUSE") }),
+  // ENTER_WAREHOUSE is NOT accepted here: a load enters the warehouse only by being placed in
+  // boxes (BR-47, enterWarehouseUseCase).
   z.object({
     type: z.literal("RECORD_TICKET_PRINT"),
     copies: z.number().int().min(1).max(10),

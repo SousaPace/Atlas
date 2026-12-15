@@ -7,7 +7,17 @@ import type { LoadCommand, LoadCommandType } from "@/domain/load/commands";
 import { formatQty } from "@/ui/format";
 import { uuidv4 } from "@/ui/uuid";
 import { loadCommandAction } from "@/app/piso/actions";
-import { correctPnAction, reworkAction } from "@/app/actions/operations";
+import Link from "next/link";
+import { AREAS, RACKS, isArea, zoneOf } from "@/domain/warehouse/places";
+import {
+  convertAction,
+  enterWarehouseAction,
+  correctPnAction,
+  purgeLoadAction,
+  restoreLoadAction,
+  reworkAction,
+  trashLoadAction,
+} from "@/app/actions/operations";
 import type { ActionResult } from "@/app/lib/action-result";
 import { useReadOnly } from "@/ui/read-only";
 
@@ -26,11 +36,25 @@ type Catalog = CatalogReason["category"];
 /** An action the operator can open, fill in and confirm. */
 type ActionDef = {
   key: string;
-  type: LoadCommandType;
+  /**
+   * Not load commands, each its own use case: PURGE_LOAD deletes the load (BR-45),
+   * CONVERT splits it into its -M# variants (BR-46).
+   */
+  type: LoadCommandType | "PURGE_LOAD" | "CONVERT";
   label: string;
   tone: Tone;
   /** What the confirmation panel asks for. */
-  fields?: ("quantity" | "reason" | "comment" | "note" | "returnTo" | "partNumber")[];
+  fields?: (
+    | "quantity"
+    | "reason"
+    | "comment"
+    | "note"
+    | "returnTo"
+    | "partNumber"
+    | "password"
+    | "conversion"
+    | "placement"
+  )[];
   reasonLabel?: string;
   /**
    * Catalog category of the reason (BR-39). When that category has reasons configured the
@@ -54,7 +78,29 @@ type FormValues = {
   note: string;
   returnTo: string;
   partNumber: string;
+  password: string;
+  /** BR-46: pieces per variant part number (text as typed). */
+  conversion: Record<string, string>;
+  /** BR-47: where the load's boxes go when it enters the warehouse. */
+  placement: PlacementRow[];
 };
+
+/** One place: "rack|side", position (racks only), pieces per box, identical boxes. */
+type PlacementRow = { place: string; position: string; pieces: string; copies: string };
+
+/** Places that accept FG (BR-47: only FG enters with a load), racks first. */
+const FG_PLACES: { value: string; label: string }[] = [
+  ...RACKS.flatMap((r) => r.sides.map((s) => ({ rack: r.name, side: s }))),
+  ...AREAS.map((a) => ({ rack: a, side: a })),
+]
+  .filter((p) => zoneOf(p.rack, p.side)?.accepts.includes("FG"))
+  .map((p) => ({
+    value: `${p.rack}|${p.side}`,
+    label: isArea(p.rack) ? p.rack : `Rack ${p.rack} · lado ${p.side}`,
+  }));
+
+const placementTotal = (rows: PlacementRow[]) =>
+  rows.reduce((a, r) => a + (Number(r.pieces) || 0) * (Number(r.copies) || 0), 0);
 const EMPTY: FormValues = {
   quantity: "",
   reason: "",
@@ -63,10 +109,13 @@ const EMPTY: FormValues = {
   note: "",
   returnTo: "",
   partNumber: "",
+  password: "",
+  conversion: {},
+  placement: [],
 };
 
 type Outcome =
-  | { kind: "success"; message: string }
+  | { kind: "success"; message: string; links?: { href: string; label: string }[] }
   | { kind: "error"; message: string; stale: boolean }
   | { kind: "network" };
 
@@ -85,6 +134,48 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
   const q = view.quantity;
   const step = view.currentStep?.label ?? "";
   const defs: ActionDef[] = [];
+
+  // BR-46: at machining, the box that comes out becomes M1 / M2 / … (the conversion is the
+  // CC validation). Listed first: when it applies it is what the operator came to do.
+  const variants = view.conversionOptions;
+  const convTotal = (v: FormValues) =>
+    variants.reduce((a, o) => a + (Number(v.conversion[o.partNumber]) || 0), 0);
+  if (variants.length)
+    defs.push({
+      key: "convert",
+      type: "CONVERT",
+      label: `CONVERTIR A ${variants.map((o) => o.partNumber.slice(view.partNumber.length + 1)).join(" / ")}`,
+      tone: "primary",
+      fields: ["conversion"],
+      check: (v) => {
+        const total = convTotal(v);
+        if (total < 1) return "Captura cuántas piezas pasan a cada variante.";
+        if (total > q) return `Suman ${formatQty(total)} piezas y la carga tiene ${formatQty(q)}.`;
+        return null;
+      },
+      build: () => ({ type: "CONFIRM_CYCLE" }),
+      submit: (v, base) =>
+        convertAction({
+          ...base,
+          outputs: variants
+            .map((o) => ({
+              partNumber: o.partNumber,
+              quantity: Number(v.conversion[o.partNumber]) || 0,
+            }))
+            .filter((o) => o.quantity > 0),
+        }),
+      confirmText: (v) => {
+        const parts = variants
+          .filter((o) => Number(v.conversion[o.partNumber]) > 0)
+          .map((o) => `${formatQty(Number(v.conversion[o.partNumber]))} ${o.partNumber}`);
+        const rest = q - convTotal(v);
+        return `Cada variante sale como carga NUEVA con su ticket: ${parts.join(", ")}. ${
+          rest > 0
+            ? `Quedan ${formatQty(rest)} piezas de ${view.partNumber} en esta carga (validadas en ${step}).`
+            : `No queda nada de ${view.partNumber}: esta carga se cierra (queda ligada a sus variantes).`
+        }`;
+      },
+    });
 
   if (has("CONFIRM_CYCLE"))
     defs.push({
@@ -119,8 +210,38 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
       type: "ENTER_WAREHOUSE",
       label: "DAR ENTRADA A ALMACÉN",
       tone: "primary",
+      fields: ["placement"],
+      check: (v) => {
+        for (const r of v.placement) {
+          if (!r.place) return "Elige el lugar de cada renglón.";
+          if (!isArea(r.place.split("|")[0]) && !r.position) return "Escribe la posición (1–30).";
+          if (!(Number(r.pieces) > 0) || !(Number(r.copies) > 0))
+            return "Escribe piezas por caja y cuántas cajas.";
+        }
+        const total = placementTotal(v.placement);
+        return total === q
+          ? null
+          : `Las cajas suman ${formatQty(total)} piezas y la carga tiene ${formatQty(q)}.`;
+      },
       build: () => ({ type: "ENTER_WAREHOUSE" }),
-      confirmText: () => `Entrada a almacén de ${formatQty(q)} piezas.`,
+      submit: (v, base) =>
+        enterWarehouseAction({
+          ...base,
+          boxes: v.placement.map((r) => {
+            const [rack, side] = r.place.split("|");
+            return {
+              rack,
+              side,
+              position: isArea(rack) ? "" : r.position,
+              pieces: Number(r.pieces),
+              copies: Number(r.copies),
+            };
+          }),
+        }),
+      confirmText: (v) => {
+        const boxes = v.placement.reduce((a, r) => a + (Number(r.copies) || 0), 0);
+        return `Entrada a almacén de ${formatQty(q)} piezas en ${boxes} caja${boxes === 1 ? "" : "s"}. Las cajas quedan ligadas a ${view.displayCode}.`;
+      },
     });
   if (has("RESOLVE_INCREASE") && view.pendingDiscrepancy) {
     const d = view.pendingDiscrepancy;
@@ -390,6 +511,54 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
       confirmText: (v) =>
         `${view.partNumber} → ${v.partNumber}. La ruta congelada NO cambia; queda registrado el PN anterior.`,
     });
+  // BR-45: trash (password), restore, purge now (password).
+  if (has("TRASH_LOAD"))
+    defs.push({
+      key: "trash",
+      type: "TRASH_LOAD",
+      label: "MANDAR AL BASURERO",
+      tone: "danger",
+      fields: ["reason", "password"],
+      reasonLabel: "Motivo (por qué se creó por error)",
+      check: (v) => {
+        if (!v.reason.trim()) return "Escribe el motivo.";
+        return v.password ? null : "Escribe tu contraseña.";
+      },
+      build: (v) => ({ type: "TRASH_LOAD", reason: v.reason }),
+      submit: (v, base) => trashLoadAction({ ...base, reason: v.reason, password: v.password }),
+      confirmText: () =>
+        `${view.displayCode} desaparece de inventario, piso, búsquedas y estadísticas. Se puede reactivar durante 7 días; después se elimina por completo.`,
+    });
+  if (has("RESTORE_LOAD")) {
+    defs.push({
+      key: "restore",
+      type: "RESTORE_LOAD",
+      label: "REACTIVAR CARGA",
+      tone: "primary",
+      fields: ["comment"],
+      build: (v) => ({ type: "RESTORE_LOAD", comment: v.comment.trim() || null }),
+      submit: (v, base) => restoreLoadAction({ ...base, comment: v.comment.trim() || null }),
+      confirmText: () =>
+        `${view.displayCode} sale del basurero y vuelve a operar donde estaba (${view.currentStep?.label ?? "su proceso"}).`,
+    });
+    defs.push({
+      key: "purge",
+      type: "PURGE_LOAD",
+      label: "ELIMINAR YA (DEFINITIVO)",
+      tone: "danger",
+      fields: ["password"],
+      check: (v) => (v.password ? null : "Escribe tu contraseña."),
+      build: () => ({ type: "RESTORE_LOAD" }),
+      submit: (v, base) =>
+        purgeLoadAction({
+          clientActionId: base.clientActionId,
+          loadCode: base.loadCode,
+          password: v.password,
+        }),
+      confirmText: () =>
+        `${view.displayCode} se borra por completo con su historial. No se puede deshacer; solo queda una línea en la auditoría.`,
+    });
+  }
   return defs;
 }
 
@@ -420,13 +589,24 @@ export function LoadActions({
   const actionId = useRef<string | null>(null);
 
   const defs = actionsFor(view, partNumbers, reasons);
+  const convertedTotal = view.conversionOptions.reduce(
+    (a, o) => a + (Number(values.conversion[o.partNumber]) || 0),
+    0,
+  );
   const catalogOf = open?.reasonCatalog?.(values) ?? null;
 
   function openAction(def: ActionDef) {
     actionId.current = uuidv4();
     setOpen(def);
     // Rework defaults to the whole load; a smaller quantity means a child load (BR-04b).
-    setValues({ ...EMPTY, quantity: def.key === "rework" ? String(view.quantity) : "" });
+    setValues({
+      ...EMPTY,
+      quantity: def.key === "rework" ? String(view.quantity) : "",
+      placement:
+        def.key === "wh"
+          ? [{ place: "", position: "", pieces: String(view.quantity), copies: "1" }]
+          : [],
+    });
     setFormError(null);
     setOutcome(null);
   }
@@ -449,14 +629,31 @@ export function LoadActions({
           : await loadCommandAction({ ...base, command: def.build(values) });
         if (res.ok) {
           actionId.current = null;
+          if (def.type === "PURGE_LOAD")
+            return router.push("/admin/basurero?eliminada=" + view.code);
           setOpen(null);
-          const child = (res.data as { childCode?: string | null }).childCode;
-          setOutcome({
-            kind: "success",
-            message: child
-              ? `Carga hija ${child} creada — registrado. Necesita su ticket (Cycle Counter).`
-              : `${def.label.replace(/\s+/g, " ")} — registrado.`,
-          });
+          const data = res.data as {
+            childCode?: string | null;
+            children?: { code: string; partNumber: string; quantity: number }[];
+          };
+          const child = data.childCode;
+          setOutcome(
+            data.children
+              ? {
+                  kind: "success",
+                  message: "Conversión registrada. Imprime el ticket de cada carga nueva:",
+                  links: data.children.map((c) => ({
+                    href: `/tickets/${c.code}`,
+                    label: `${c.code} · ${c.partNumber} · ${formatQty(c.quantity)} pzs`,
+                  })),
+                }
+              : {
+                  kind: "success",
+                  message: child
+                    ? `Carga hija ${child} creada — registrado. Necesita su ticket (Cycle Counter).`
+                    : `${def.label.replace(/\s+/g, " ")} — registrado.`,
+                },
+          );
           router.refresh();
         } else if (res.error.code === "UNAUTHENTICATED") {
           router.push("/login?expired=1");
@@ -479,9 +676,23 @@ export function LoadActions({
   return (
     <section className="flex flex-col gap-2" aria-live="polite">
       {outcome?.kind === "success" && (
-        <p className="rounded-control border border-ok/30 bg-ok-bg p-3 text-lg font-semibold text-ok">
-          ✓ {outcome.message}
-        </p>
+        <div className="rounded-control border border-ok/30 bg-ok-bg p-3 text-lg font-semibold text-ok">
+          <p>✓ {outcome.message}</p>
+          {outcome.links && (
+            <ul className="mt-2 flex flex-col gap-1.5">
+              {outcome.links.map((l) => (
+                <li key={l.href}>
+                  <Link
+                    href={l.href}
+                    className="flex min-h-12 items-center rounded-control bg-brand px-3 font-mono text-base text-brand-ink hover:bg-brand-dark"
+                  >
+                    IMPRIMIR {l.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {outcome?.kind === "error" && (
         <div
@@ -611,6 +822,150 @@ export function LoadActions({
                 rows={2}
                 onChange={(e) => setValues({ ...values, comment: e.target.value })}
                 className="rounded-control border border-line-strong p-2 text-lg"
+              />
+            </label>
+          )}
+          {open.fields?.includes("conversion") && (
+            <div className="flex flex-col gap-2">
+              {view.conversionOptions.map((o, i) => (
+                <label key={o.partNumber} className="flex flex-col gap-1 font-semibold">
+                  <span>
+                    <span className="font-mono">{o.partNumber}</span>
+                    <span className="block text-sm font-normal text-ink-2">Sigue: {o.next}</span>
+                  </span>
+                  <input
+                    autoFocus={i === 0}
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    placeholder="0"
+                    value={values.conversion[o.partNumber] ?? ""}
+                    onChange={(e) =>
+                      setValues({
+                        ...values,
+                        conversion: {
+                          ...values.conversion,
+                          [o.partNumber]: e.target.value.replace(/\D/g, ""),
+                        },
+                      })
+                    }
+                    className="h-14 rounded-control border border-line-strong px-3 text-2xl font-semibold"
+                  />
+                </label>
+              ))}
+              <p className="text-sm font-semibold text-ink-2">
+                Carga: {formatQty(view.quantity)} pzs · a variantes: {formatQty(convertedTotal)} ·
+                quedan de {view.partNumber}: {formatQty(view.quantity - convertedTotal)}
+              </p>
+            </div>
+          )}
+          {open.fields?.includes("placement") && (
+            <div className="flex flex-col gap-2">
+              {values.placement.map((r, i) => {
+                const set = (patch: Partial<PlacementRow>) =>
+                  setValues({
+                    ...values,
+                    placement: values.placement.map((x, j) => (j === i ? { ...x, ...patch } : x)),
+                  });
+                const area = r.place ? isArea(r.place.split("|")[0]) : false;
+                return (
+                  <fieldset
+                    key={i}
+                    className="grid grid-cols-2 gap-2 rounded-control border border-line p-2"
+                  >
+                    <legend className="px-1 text-sm font-semibold text-ink-2">Lugar {i + 1}</legend>
+                    <label className="col-span-2 flex flex-col gap-1 font-semibold">
+                      Rack / área
+                      <select
+                        value={r.place}
+                        onChange={(e) => set({ place: e.target.value, position: "" })}
+                        className="h-14 rounded-control border border-line-strong bg-panel px-2 text-lg"
+                      >
+                        <option value="">— Elige —</option>
+                        {FG_PLACES.map((p) => (
+                          <option key={p.value} value={p.value}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {!area && (
+                      <label className="flex flex-col gap-1 font-semibold">
+                        Posición (1–30)
+                        <input
+                          inputMode="numeric"
+                          value={r.position}
+                          onChange={(e) => set({ position: e.target.value.replace(/\D/g, "") })}
+                          className="h-14 rounded-control border border-line-strong px-3 text-xl"
+                        />
+                      </label>
+                    )}
+                    <label className="flex flex-col gap-1 font-semibold">
+                      Piezas por caja
+                      <input
+                        inputMode="numeric"
+                        value={r.pieces}
+                        onChange={(e) => set({ pieces: e.target.value.replace(/\D/g, "") })}
+                        className="h-14 rounded-control border border-line-strong px-3 text-xl"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 font-semibold">
+                      Cajas
+                      <input
+                        inputMode="numeric"
+                        value={r.copies}
+                        onChange={(e) => set({ copies: e.target.value.replace(/\D/g, "") })}
+                        className="h-14 rounded-control border border-line-strong px-3 text-xl"
+                      />
+                    </label>
+                    {values.placement.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setValues({
+                            ...values,
+                            placement: values.placement.filter((_, j) => j !== i),
+                          })
+                        }
+                        className="col-span-2 h-10 rounded-control border border-hold/40 text-sm font-semibold text-hold"
+                      >
+                        Quitar este lugar
+                      </button>
+                    )}
+                  </fieldset>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() =>
+                  setValues({
+                    ...values,
+                    placement: [
+                      ...values.placement,
+                      { place: "", position: "", pieces: "", copies: "1" },
+                    ],
+                  })
+                }
+                className="h-12 rounded-control border border-line-strong bg-panel font-semibold text-brand"
+              >
+                + OTRO LUGAR
+              </button>
+              <p className="text-sm font-semibold text-ink-2">
+                Carga: {formatQty(view.quantity)} pzs · en cajas:{" "}
+                {formatQty(placementTotal(values.placement))} pzs
+              </p>
+            </div>
+          )}
+          {open.fields?.includes("password") && (
+            <label className="flex flex-col gap-1 font-semibold">
+              Tu contraseña
+              <input
+                type="password"
+                autoComplete="current-password"
+                autoFocus={!open.fields.includes("reason")}
+                value={values.password}
+                maxLength={200}
+                onChange={(e) => setValues({ ...values, password: e.target.value })}
+                className="h-14 rounded-control border border-line-strong px-3 text-lg"
               />
             </label>
           )}

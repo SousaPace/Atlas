@@ -4,6 +4,7 @@ import { PrismaClient } from "@/generated/prisma/client";
 import type { Actor } from "@/domain/load/snapshot";
 import type { Role } from "@/domain/states";
 import { publishProductRoute } from "@/application/product-routes";
+import type { Deps } from "@/application/deps";
 
 export function testDb(): PrismaClient {
   return new PrismaClient({
@@ -85,3 +86,25 @@ export const id = () => randomUUID();
 export const initialPrice = (unitPrice: string) => ({
   create: { unitPrice, effectiveFrom: new Date(0), reason: "Precio inicial" },
 });
+
+/**
+ * BR-47: a load enters the warehouse only placed in boxes. Test shortcut: all its pieces in one
+ * box in area AD21 (FG, no positions). Same errors as the real flow (state, role, HOLD).
+ */
+export async function enterWarehouse(
+  /** The test's db, or its deps when the test controls the clock. */
+  target: PrismaClient | Deps,
+  who: Actor,
+  loadCode: string,
+  boxes?: { rack: string; side: string; position?: string; pieces: number; copies: number }[],
+) {
+  const { enterWarehouseUseCase } = await import("@/application/warehouse-entry");
+  const deps: Deps = "db" in target ? target : { db: target };
+  const load = await deps.db.load.findUniqueOrThrow({ where: { code: loadCode } });
+  return enterWarehouseUseCase(deps, who, {
+    clientActionId: randomUUID(),
+    loadCode,
+    expectedVersion: load.version,
+    boxes: boxes ?? [{ rack: "AD21", side: "AD21", pieces: load.quantity, copies: 1 }],
+  });
+}

@@ -1,4 +1,4 @@
-import { displayLoadCode, parseScannedCode } from "@/domain/ids";
+import { displayLoadCode, cleanScannedText, parseScannedCode } from "@/domain/ids";
 import type { LoadEventPayloads, LoadEventType } from "@/domain/events";
 import { displayStatus, type DisplayStatus } from "@/domain/load/status";
 import { zonedTimeToUtc } from "@/domain/shifts";
@@ -9,7 +9,11 @@ import { readLoadSnapshot } from "@/infrastructure/db/load-repository";
  * Read models for the admin screens. Pure reads: nothing here mutates state.
  * "Live" loads = not DEPLETED/CLOSED and not out of the plant.
  */
+/** BR-45: loads in the trash exist only on the Basurero screen and their own page. */
+const NOT_TRASHED: Prisma.LoadWhereInput = { trashedAt: null };
+
 const LIVE: Prisma.LoadWhereInput = {
+  ...NOT_TRASHED,
   workflowState: { notIn: ["DEPLETED", "CLOSED"] },
   inventoryState: { not: "OUT" },
 };
@@ -134,6 +138,7 @@ export async function getDashboard(
            coalesce(sum(l.quantity) FILTER (WHERE product_price_at(p.id, ${now}) IS NULL), 0) AS unpriced
       FROM load l JOIN product p ON p.id = l.product_id
      WHERE l.workflow_state NOT IN ('DEPLETED', 'CLOSED') AND l.inventory_state <> 'OUT'
+       AND l.trashed_at IS NULL
      GROUP BY l.inventory_state`;
   const stages = ["PRODUCTION", "PRE_WAREHOUSE", "WAREHOUSE"].map((stage) => {
     const r = stageRows.find((x) => x.stage === stage);
@@ -166,6 +171,7 @@ export async function getDashboard(
     db.$queryRaw<{ id: string }[]>`
       SELECT l.id FROM load l JOIN load_route_step cs ON cs.id = l.current_step_id
        WHERE l.workflow_state NOT IN ('DEPLETED','CLOSED') AND l.inventory_state = 'PRODUCTION'
+         AND l.trashed_at IS NULL
          AND NOT EXISTS (SELECT 1 FROM load_route_step s WHERE s.load_id = l.id AND s.position > cs.position AND s.status = 'PENDING')`.then(
       (ids) => list({ id: { in: ids.map((x) => x.id) } }),
     ),
@@ -217,7 +223,7 @@ async function activity(
   take: number,
 ): Promise<ActivityItem[]> {
   const events = await db.loadEvent.findMany({
-    where,
+    where: { AND: [where, { load: NOT_TRASHED }] },
     orderBy: { id: order },
     take,
     select: {
@@ -262,12 +268,15 @@ export async function searchLoads(
   db: PrismaClient,
   rawQuery: string,
 ): Promise<{ exact: string | null; rows: LoadRow[] }> {
-  const q = rawQuery.trim();
+  const code = parseScannedCode(rawQuery);
+  const q = cleanScannedText(rawQuery); // PN / SO scanned with a US-layout scanner
   if (!q) return { exact: null, rows: [] };
-  const code = parseScannedCode(q);
-  const exact = code ? await db.load.findUnique({ where: { code }, select: { code: true } }) : null;
+  const exact = code
+    ? await db.load.findFirst({ where: { code, ...NOT_TRASHED }, select: { code: true } })
+    : null;
   const rows = await db.load.findMany({
     where: {
+      ...NOT_TRASHED,
       OR: [
         ...(code ? [{ code }] : []),
         { code: { contains: q, mode: "insensitive" } },
@@ -295,7 +304,7 @@ export type InventoryFilter = {
 export async function getInventory(db: PrismaClient, f: InventoryFilter, limit = 1000) {
   const where: Prisma.LoadWhereInput = {
     AND: [
-      f.includeClosed ? {} : LIVE,
+      f.includeClosed ? NOT_TRASHED : LIVE,
       f.stage ? { inventoryState: f.stage as Prisma.EnumInventoryStateFilter["equals"] } : {},
       f.partNumber ? { product: { partNumber: f.partNumber } } : {},
       f.process ? { currentStep: { processCodeSnapshot: f.process } } : {},

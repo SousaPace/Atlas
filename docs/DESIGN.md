@@ -20,9 +20,9 @@ servidor de desarrollo se siente lento conviene mover el repo a `~/works/...`.
 
 ## 2. Stack final
 
-- **Next.js 16 (App Router) + React 19 + TypeScript**: una sola app para admin, piso,
-  estadísticas y configuración. Server Actions para mutaciones desde la UI; Route Handlers
-  (`/api/...`) para health, impresión y futuras integraciones.
+- **Next.js 16 (App Router) + React 19 + TypeScript**: una sola app para admin, piso
+  y estadísticas (la configuración se administra en OLYMPUS, §11). Server Actions para mutaciones desde
+  la UI; Route Handlers (`/api/...`) para health, impresión, exportes y la API administrativa de OLYMPUS.
 - **PostgreSQL** como única infraestructura. Sin Redis, colas ni microservicios.
 - **Prisma 7.10** (estable; `latest` en npm apunta a un RC de Prisma 8, que se evita) con
   el driver adapter `pg`. Para `SELECT … FOR UPDATE`, triggers e índices parciales se usa
@@ -114,8 +114,7 @@ src/
     admin/                 desktop-first
     piso/                  mobile-first
     estadisticas/
-    configuracion/
-    api/
+    api/                   incl. v1/admin/config/[command] (OLYMPUS)
   ui/                      componentes compartidos (badges de estado, scanner input, …)
 tests/integration/
 docs/
@@ -231,7 +230,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | 5 ✅ | Enlace, hold, retrabajo, scrap, embarques, devoluciones, corrección de PN | dominio + integración + e2e (teléfono y laptop) |
 | 6 ✅ | Inventario físico por campañas (conteo ciego, conciliación, validación, historial) | dominio + integración + e2e |
 | 7 ✅ | Estadísticas: resumen ejecutivo + secciones (producción, inventario, pérdidas, procesos, calidad, embarques, inventario físico, usuarios), filtros combinables, DATA GAP documentados (§10) | dominio + integración (incl. inventario reconstruido = proyección) + e2e |
-| 8 ✅ | Configuración: productos, rutas versionadas, procesos, precios con vigencia, metas por PN/turno/proceso, usuarios y roles, catálogo de motivos, turnos con vigencia, impresión; todo auditado (BR-36…41) | dominio + integración (incl. guardas en BD) + e2e |
+| 8 ✅ | Configuración (desde 2026-12-11 en OLYMPUS, §11): productos, rutas versionadas, procesos, precios con vigencia, metas por PN/turno/proceso, usuarios y roles, catálogo de motivos, turnos con vigencia, impresión; todo auditado (BR-36…41) | dominio + integración (incl. guardas en BD) + e2e |
 | 9 ✅ | Hardening (§13): seguridad PostgreSQL (TRUNCATE bloqueado, rol de app restringido), freno de login persistente, concurrencia e idempotencia de las operaciones críticas, migraciones y catálogo real en BD desechable, exportes de inventario físico e historial, e2e al día | lint/typecheck/build limpios; unitarias, integración y e2e en verde; verificación de migraciones y catálogo documentada en §13 |
 
 ## 8. Reglas de negocio
@@ -272,15 +271,18 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-16 | Almacén es una etapa posterior a la ruta (pre-almacén → almacén), no un paso de la ruta. `42SH000` SHIP (FINISH) es el **último paso productivo** de la ruta, no el embarque: no crea un Shipment (BR-13 sigue siendo independiente). |
 | BR-36 | **Precios con historial y vigencia (2026-09-28).** Cada PN tiene registros `precio + vigente desde`; un cambio nunca sobrescribe ni borra el anterior. Se pueden programar precios futuros. Nunca dos precios vigentes al mismo tiempo para un PN (único por PN + vigencia). Un precio ya vigente no se borra: se **corrige** con motivo (queda el registro reemplazado); un precio futuro que aún no aplica se puede **cancelar** con motivo. Todo auditado (usuario, hora). Estadísticas valúan con el precio vigente en la fecha del evento; los embarques conservan su precio congelado. Cierra DG-01. |
 | BR-37 | **Cambio de rol permitido.** ADMIN puede cambiar el rol de un usuario (se cierran sus sesiones). Cada evento guarda el rol del actor en ese momento (`actor_role`). Cierra DG-02 (eventos anteriores sin rol: se muestra el rol actual, marcado). |
-| BR-38 | **Desactivación lógica, nunca borrado.** Producto inactivo: no permite cargas nuevas ni aparece para nuevas operaciones; las cargas existentes siguen normal y conserva rutas, precios e historial. Proceso inactivo: no se agrega a rutas nuevas; **no puede desactivarse mientras esté en una ruta vigente** (primero se publica una ruta sin él); las cargas con ese proceso en su ruta congelada lo completan normal. Nunca se modifica una ruta congelada. Activar/desactivar exige motivo y queda auditado; reactivar es la misma entidad. |
+| BR-38 | **Desactivación lógica, nunca borrado.** Producto inactivo: no aparece para nuevas operaciones, pero **sí permite cargas nuevas** (decisión del usuario 2026-12-09, OLY-013: "siempre debo de poder imprimir tickets"; aparece en Crear ticket); las cargas existentes siguen normal y conserva rutas, precios e historial. Proceso inactivo: no se agrega a rutas nuevas; **no puede desactivarse mientras esté en una ruta vigente** (primero se publica una ruta sin él); las cargas con ese proceso en su ruta congelada lo completan normal. Nunca se modifica una ruta congelada. Activar/desactivar exige motivo y queda auditado; reactivar es la misma entidad. |
 | BR-39 | **Catálogo de motivos (DG-04).** Motivos configurables por categoría (HOLD, retrabajo, pérdida de conteo, scrap; "rechazo RCV" sólo como histórico, BR-44). En piso se elige un motivo del catálogo y se puede agregar comentario libre. Los motivos se desactivan, nunca se borran; los registros guardan el motivo usado (id + texto al momento). |
 | BR-40 | **Metas por PN y opcionalmente turno/proceso (DG-05).** No se exige configurar todas las combinaciones; se usa la meta más específica que exista (ver §10). Una meta nueva con vigencia reemplaza a la anterior desde su fecha; nunca se borra historial. |
 | BR-41 | **Turnos con vigencia (DG-06).** El horario de turnos tiene fecha de vigencia; un cambio no modifica el histórico: cada evento se interpreta con el horario vigente el día en que ocurrió. Todo cambio de configuración queda auditado y no se borra configuración histórica referenciada. |
 | BR-44 | **RCV se realiza externamente en papel por Quality y no forma parte del workflow digital de ATLAS (2026-09-29).** Flujo: … → routing_seq 900 (CC + Quality) → FORKLIFT → pre-almacén → almacén (Warehouse). No hay sello, aprobación ni rechazo RCV digital; la entrada a almacén no lo exige. Legado conservado sólo para historia/auditoría: eventos `RCV_APPROVED`/`RCV_REJECTED`, tabla `rcv_review`, enum `RcvDecision`, categoría de motivo `RCV_REJECT` y el rol `RCV` (no asignable; usuarios existentes sólo consultan). |
-| BR-45 | **Clase del paso de ruta** (`OPERATIONAL` / `SYSTEM` / `REVIEW_REQUIRED`), versionada con la ruta y congelada en la carga. Definición conceptual (2026-09-29): **OPERATIONAL** → puede requerir CC y movimiento físico según la ruta; **SYSTEM** → paso administrativo/de sistema, por defecto sin sello CC ni movimiento físico; **REVIEW_REQUIRED** → comportamiento no confirmado. La importación no decide por el nombre: todo paso importado queda `REVIEW_REQUIRED`. Reclasificar = publicar una nueva versión de la ruta (nunca cambia rutas congeladas). La mecánica de piso de SYSTEM y REVIEW_REQUIRED sigue pendiente (BR-48). |
+| BR-45 | **Basurero de cargas (2026-12-14, decisión del dueño).** ADMIN y SUPERADMIN pueden mandar al basurero una carga **sin actividad** (solo creada y con ticket impreso: sin sellos, movimientos, cambios de cantidad, HOLD, scrap, retrabajo, enlaces, conteos, devoluciones ni embarques), con **motivo y su propia contraseña**. En el basurero la carga no aparece en inventario, piso, búsquedas, dashboard, conteos ni estadísticas; al escanearla se ve "EN BASURERO" y no se puede operar. Se puede **reactivar** (sin contraseña) durante **7 días**; después se **elimina por completo** sola (revisión cada hora y al abrir la pantalla Basurero). "Eliminar ya" la borra antes, con contraseña. El borrado quita la carga, su ruta congelada y sus eventos; solo queda una línea `LOAD_PURGED` en `audit_log`. El código LOAD-xxxxxx no se reutiliza. 5 contraseñas incorrectas en 15 min bloquean la acción (`TRASH_PASSWORD_FAILED`). Guardas en BD: `load_purge_guard()` (migración `20261214120000_load_trash`). |
+| BR-46 | **Conversión a variantes M (2026-12-14, decisión del dueño).** Un número de parte `X-M1`, `X-M2`… es la misma pieza `X` después de un cambio en maquinado; cada variante es un número de parte propio con su ruta ERP. La conversión se hace **solo en el paso de maquinado** de la carga base (proceso del departamento CNC 101: 42MC…, 42CN…), con la validación de Cycle Counter pendiente, y **la hace Cycle Counter** (y SUPERADMIN). **La conversión es la validación.** De una carga pueden salir varias variantes (p. ej. 300 → 100 M1 + 100 M2 + 100 M3). Cada una es una **carga nueva** (Load ID nuevo y ticket propio, mismo Shop Order, genealogía `CONVERSION`) que sigue **su propia ruta**: los pasos anteriores a su maquinado quedan omitidos (`42OT999` incluido), su maquinado queda validado con la cantidad convertida y lo siguiente es lo que diga su ruta (SHIP, SAND/FILE…). Lo que no se convierte se queda en la carga base, validado en su maquinado, y sigue su ruta; si no queda nada, la base se **cierra** (nunca se borra). Pendiente: DR-293 y DR-296 tienen variantes M pero su ruta base no tiene paso de maquinado. |
+| BR-47 | **Un solo inventario: carga FG ↔ cajas del almacén (2026-12-15, decisión del dueño).** Una carga FG entra al almacén **solo** colocándola en cajas: Warehouse captura uno o varios lugares (rack·lado·posición o área AD que acepte FG), piezas por caja y número de cajas; las piezas de las cajas deben sumar exactamente la cantidad de la carga. Cada caja queda ligada a la carga (`warehouse_box.load_id`), es FG, con el número de parte de la carga y fecha de hoy; mismas validaciones que la captura (6 cajas por posición, zona). El comando genérico ENTER_WAREHOUSE ya no se acepta. Embarque completo (la carga queda en 0) → sus cajas se dan de baja con motivo "Embarcada en SH-…". Las 1,528 cajas del inventario inicial (importadas de Argos) quedan sin carga. Solo FG; las cajas WIP no se ligan. Pendiente: embarque parcial, scrap o HOLD de una carga ya en almacén (qué caja se reduce). Argos lo ve por el contrato v1 (`loadCode`). |
+| BR-45 | **Clase del paso de ruta** (`OPERATIONAL` / `SYSTEM` / `REVIEW_REQUIRED`), versionada con la ruta y congelada en la carga. Definición conceptual (2026-09-29): **OPERATIONAL** → puede requerir CC y movimiento físico según la ruta; **SYSTEM** → paso administrativo/de sistema, por defecto sin sello CC ni movimiento físico; **REVIEW_REQUIRED** → comportamiento no confirmado. La importación no decide por el nombre: todo paso importado queda `REVIEW_REQUIRED`. Reclasificar = publicar una nueva versión de la ruta (nunca cambia rutas congeladas). La mecánica de piso de SYSTEM y REVIEW_REQUIRED sigue pendiente (BR-48), pero ya no impide crear cargas (2026-12-09). |
 | BR-46 | **Calidad del dato ≠ estado operativo.** `data_review_status` (OK / REVIEW) + notas en Product y Process; `REVIEW` no desactiva nada. Los PN importados quedan activos. |
 | BR-47 | **Precio desconocido ≠ $0.** Un PN puede no tener precio (NULL). Ningún valor monetario lo suma como $0: se excluye del monto y se indica cuántas piezas/líneas quedan sin precio ("incompleto"). Los embarques guardan `unit_price_snapshot` NULL si no había precio. |
-| BR-49 | **Administrador de solo lectura** (`ADMIN_READONLY`, 2026-10-08). Ve todas las pantallas de administración (dashboard, inventario, fichas, inventario físico incl. conciliación global, estadísticas, configuración) y descarga todos los exportes; **no** puede ejecutar ninguna acción: está sólo en `load.view`, `admin.view` y `stats.view`. Interpretación a confirmar: no se le asignan funciones de inventario físico (contar/auditar/validar) y, si tuviera una previa, no puede usarla. |
+| BR-49 | **Administrador de solo lectura** (`ADMIN_READONLY`, 2026-10-08). Ve todas las pantallas de administración (dashboard, inventario, fichas, inventario físico incl. conciliación global, estadísticas) y descarga todos los exportes; **no** puede ejecutar ninguna acción: está sólo en `load.view`, `admin.view` y `stats.view`. Interpretación a confirmar: no se le asignan funciones de inventario físico (contar/auditar/validar) y, si tuviera una previa, no puede usarla. |
 | B6 | **Datos simulados vs reales.** Además de `DATA_MODE` del entorno, la base guarda su marca en `system_config.dataMode` (el seed pone `MOCK`; la importación real pone `REAL`). El seed se niega en una base `REAL`; el importador se niega con `DATA_MODE≠REAL`, en una base `MOCK`, o en una base sin marca que ya tenga productos/procesos. |
 
 ### 8.2 BUSINESS RULE REQUIRED (pendientes)
@@ -298,7 +300,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | BR-35 | **Fórmulas**: % de cumplimiento de validaciones (¿cantidad o también oportunidad/tiempo?) y % de producción que entra a retrabajo (¿sobre qué base?). | Validaciones = sellos dados ÷ sellos requeridos de los pasos alcanzados en el periodo (sin límite de tiempo). Retrabajo = piezas enviadas a retrabajo ÷ piezas producidas (BR-32) en el mismo periodo. |
 | BR-42 | **Catálogo de motivos vacío.** ¿Qué pasa si una categoría no tiene motivos configurados? | Se acepta texto libre en esa categoría (no se bloquea la planta). En cuanto hay un motivo activo, la lista es obligatoria y el texto libre se rechaza. |
 | BR-43 | **Vigencias y correcciones de configuración.** ¿Quién/cuándo? | Horario de turnos: desde mañana o después (cancelable antes de iniciar). Metas: desde hoy o después; una meta ya aplicada no se corrige, se reemplaza con otra fila (no hay corrección retroactiva de metas). Precio: futuro o "desde ahora"; corregir un precio aplicado revalúa lo que se valuó con él (excepto embarques). Un Admin no puede cambiar su propio rol ni desactivarse. Contraseña mínima 8 caracteres. |
-| BR-48 | **Qué hacen en piso los pasos `SYSTEM` y `REVIEW_REQUIRED`** (qué representan `42OT999` System Generated Inventory, `42CM000` y demás ambiguos; ¿cómo avanza la carga por un paso SYSTEM?). | Nada se asume: un paso SYSTEM/REVIEW_REQUIRED no pide CC, Quality ni montacargas, no se salta y no bloquea cargas existentes. Candado provisional: **no se pueden crear cargas** cuya ruta vigente tenga pasos SYSTEM o REVIEW_REQUIRED (mensaje BR-48) hasta clasificarlos en una nueva versión de ruta. Las cargas ya existentes (rutas congeladas OPERATIONAL) no cambian. |
+| BR-48 | **Qué hacen en piso los pasos `SYSTEM` y `REVIEW_REQUIRED`** (qué representan `42OT999` System Generated Inventory, `42CM000` y demás ambiguos; ¿cómo avanza la carga por un paso SYSTEM?). | **Decisión del usuario 2026-12-09 (OLY-013): "siempre debo de poder imprimir tickets".** Se quitó el candado: crear una carga (y su ticket) ya no se rechaza por pasos SYSTEM/REVIEW_REQUIRED, por un proceso inactivo en la ruta ni por rutas de más de 50 pasos; la ruta se congela tal cual, con su clase. Hoy el piso no distingue la clase: un paso SYSTEM/REVIEW_REQUIRED se trabaja igual que uno OPERATIONAL (confirmación CC, movimiento de montacargas y Calidad si el paso la pide). Qué debe hacer cada clase en piso sigue pendiente (BUSINESS RULE REQUIRED). |
 
 ## 9. Deuda técnica conocida
 
@@ -307,7 +309,7 @@ dominio a partir de los 4 ejes; nunca se guarda.
 | `pg` DeprecationWarning | `@prisma/adapter-pg` 7.10 encola consultas en la conexión de una transacción interactiva; `pg` 8 las serializa (correcto) pero advierte que `pg@9` lo prohibirá. | Mantener `pg` en `^8` hasta que Prisma lo resuelva; revisar al actualizar Prisma. |
 | TRUNCATE | ~~Los triggers append-only no cubren `TRUNCATE`.~~ Resuelto en Fase 9 (§13): trigger `forbid_truncate` en todas las tablas + rol de app sin `TRUNCATE`. | Tablas nuevas: agregar su trigger `<tabla>_no_truncate` en la misma migración. |
 | Bloqueo de login | ~~En memoria.~~ Resuelto en Fase 9 (§13): se lee de `audit_log`. | — |
-| Números de carga | `load_code_seq` no es transaccional: una creación rechazada (p. ej. candado BR-48) o revertida consume un número, así que puede haber saltos (LOAD-000001 rechazada → la siguiente es LOAD-000002). No se pierde ningún dato. | Si el negocio exige folios sin huecos, es una regla nueva (BUSINESS RULE REQUIRED). |
+| Números de carga | `load_code_seq` no es transaccional: una creación rechazada (p. ej. shop order o producto inválido) o revertida consume un número, así que puede haber saltos (LOAD-000001 rechazada → la siguiente es LOAD-000002). No se pierde ningún dato. | Si el negocio exige folios sin huecos, es una regla nueva (BUSINESS RULE REQUIRED). |
 | Zona horaria de la sesión PG | `@prisma/adapter-pg` escribe fechas como hora UTC sin zona y lee `timestamptz` como UTC: con la sesión en otra zona (el servidor local usa `America/Mexico_City`) cada instante quedaba corrido por el offset. Corregido (2026-09-28) forzando `TimeZone=UTC` en todas las conexiones (app, seed, tests + prueba de regresión). | Los datos de desarrollo creados antes quedan 6 h corridos: re-sembrar (`pnpm db:reset`). |
 | Estadísticas: evolución de inventario | Se reconstruye desde `load_event` (subconsultas laterales por carga × periodo). Bien para el volumen actual. | Si crece el volumen, snapshot diario materializado. |
 | Acciones pendientes por rol | Lee el snapshot de cada carga viva (N consultas en lotes de 20). | Si crece el volumen, derivarlo en SQL. |
@@ -350,12 +352,20 @@ esta sección". Un valor inexistente vacía solo las métricas que usan ese filt
 | DG-07 | Evento "inicio de proceso" (BR-09) | Tiempo por proceso incluye la espera antes de empezar. |
 | DG-08 | Precio de venta / factura / cliente estructurado | "Vendido" = embarcado (FOB) al precio congelado del embarque. |
 
-## 11. Configuración (Fase 8)
+## 11. Configuración (Fase 8 → OLYMPUS)
 
-`/admin/configuracion` (permiso `config.manage`, solo ADMIN). Pestañas: Productos y precios (alta, descripción,
-activar/desactivar, precios con vigencia, versiones de ruta), Procesos, Metas, Usuarios, Motivos, Turnos y
-Parámetros (impresión). Cada cambio pasa por `configAction` (permiso → validación Zod → idempotencia →
-transacción → `audit_log` con antes/después, usuario y hora) y cada pestaña muestra su auditoría.
+**Desde 2026-12-11 (OLY-021, decisión del dueño) ATLAS ya no tiene pantallas de configuración: se administra
+en OLYMPUS.** La dirección vieja sólo muestra un aviso con enlace a OLYMPUS (variable `OLYMPUS_URL`; sin ella,
+sólo el texto). El CLI `pnpm user:create` se conserva para el primer usuario de una base vacía.
+
+OLYMPUS escribe por `POST /api/v1/admin/config/{command}` (OLY-019): token de servicio Bearer (ATLAS guarda
+sólo su sha256 en `OLYMPUS_SERVICE_TOKEN_SHA256`), actor = `app_user.id` de ATLAS en `X-Olympus-Actor` (debe
+existir, estar activo y tener `config.manage`), cuerpo `{ input, olympus: { userId, username, requestId } }`.
+Los comandos son la lista `COMMANDS` de `src/application/configuration/commands.ts`: productos (alta,
+descripción, activar/desactivar, precios con vigencia, versiones de ruta), procesos, metas, usuarios, motivos,
+turnos e impresión. Cada cambio pasa por `configAction` (permiso → validación Zod → idempotencia →
+transacción → `audit_log` con antes/después, usuario, hora y `metadata.olympus`). OLYMPUS lee la base de
+ATLAS en solo lectura; la API no expone lecturas.
 
 Guardas en la base (además de la aplicación): `product_price` y `shift_schedule_version` nunca se borran y solo
 pasan de ACTIVE a SUPERSEDED/CANCELLED; `production_target` es inmutable; `reason` no se borra; índices únicos
@@ -367,7 +377,7 @@ En piso, HOLD, pérdida de conteo (disminución), scrap y retrabajo eligen motiv
 ## 12. Catálogo real: importación inicial (bootstrap)
 
 Flujo: `bd_inicial_trazabilidad.xlsx` → `pnpm catalog:import` → PostgreSQL → ATLAS. La aplicación **nunca** lee
-Excel; después de importar, el catálogo se administra en Configuración (versiones de ruta, activar/desactivar,
+Excel; después de importar, el catálogo se administra en OLYMPUS (versiones de ruta, activar/desactivar,
 precios). `process colored 1.xlsb` es sólo fuente original/validación.
 
 - `pnpm catalog:import <archivo.xlsx>` → **DRY-RUN** por defecto (no escribe nada; `--report salida.json`).
@@ -382,7 +392,7 @@ precios). `process colored 1.xlsb` es sólo fuente original/validación.
   `source_metadata` (D10); discrepancias Sheet1 vs Sheet4 (AC126X01R0, AC205X15, AC206X05R1) quedan como nota
   DATA REVIEW del PN (se usa Sheet4, D1–D3).
 - Sin decisión humana nada se "limpia": todo lo sospechoso queda como **DATA REVIEW** en el reporte y en las
-  notas del PN/proceso (visible en Configuración).
+  notas del PN/proceso (visibles en OLYMPUS).
 
 ## 13. Hardening (Fase 9)
 
@@ -428,7 +438,7 @@ por la llave única (ahora `INSERT … ON CONFLICT DO NOTHING`).
 | `prisma migrate diff` base ↔ schema | Vacío (antes: FKs de motivos fuera del schema) |
 | Catálogo real `--apply` en base REAL desechable | 416 PN, 141 procesos, 416 rutas, 2312 pasos; 0 errores, 440 DATA REVIEW |
 | Segunda corrida | Plan vacío (0 altas, 416/141/416 sin cambio) |
-| Crear carga con ruta importada | Rechazada por BR-48 (pasos REVIEW_REQUIRED) |
+| Crear carga con ruta importada | OK desde 2026-12-09 (OLY-013); antes la rechazaba el candado BR-48 |
 | Clasificar la ruta (nueva versión OPERATIONAL) y crear carga | OK; ruta congelada con `routing_seq` y Calidad en 900 |
 
 **Exportes a Excel** (`src/ui/exports.ts`, `src/app/admin/estadisticas/export.ts`, `/api/export/...`; ADMIN y

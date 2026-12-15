@@ -22,7 +22,7 @@ const WEEKDAY_SHIFTS = (weekday: number): ShiftDef[] => [
   { weekday, name: "Turno 3", start: "23:30", end: "07:30" },
 ];
 
-/** Default agreed on 2026-09-25; editable in /configuracion. */
+/** Default agreed on 2026-09-25; editable in OLYMPUS (via the Atlas admin API). */
 export const DEFAULT_SHIFT_SCHEDULE: ShiftSchedule = {
   timeZone: "America/Mexico_City",
   shifts: [

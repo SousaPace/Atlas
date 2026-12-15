@@ -147,7 +147,8 @@ describe("Cycle Counter validation (BR-07)", () => {
       testCtx(),
     );
     expect(d.events[0].type).toBe("VALIDATION_CANCELLED");
-    expect({ ...d.state, version: before.version }).toEqual(before);
+    // Only the activity flag changes: a cancelled validation is work on the load (BR-45).
+    expect({ ...d.state, version: before.version }).toEqual({ ...before, hasActivity: true });
   });
 });
 

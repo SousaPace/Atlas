@@ -128,7 +128,7 @@ export async function publishProductRoute(deps: Deps, actor: Actor, raw: unknown
                   }
                 : undefined,
               after: { version, steps },
-              metadata: { partNumber: product.partNumber },
+              metadata: { partNumber: product.partNumber, ...deps.auditMetadata },
               clientActionId: req.clientActionId,
             },
           });

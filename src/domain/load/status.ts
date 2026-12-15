@@ -1,8 +1,17 @@
 import { stepLabel, currentStep, type LoadSnapshot } from "./snapshot";
+import { purgeDateOf } from "./trash";
 
 /** Visual status shown everywhere (always with text + icon, never color alone). */
 export type DisplayStatus =
-  "OK" | "HOLD" | "REWORK" | "WAITING" | "COMPLETED" | "BLOCKED" | "CLOSED" | "DEPLETED";
+  | "OK"
+  | "HOLD"
+  | "REWORK"
+  | "WAITING"
+  | "COMPLETED"
+  | "BLOCKED"
+  | "CLOSED"
+  | "DEPLETED"
+  | "TRASHED";
 
 /** Minimal fields needed to derive the visual status (a full snapshot also satisfies it). */
 export type StatusInput = Pick<
@@ -11,9 +20,12 @@ export type StatusInput = Pick<
 > & {
   openHolds: readonly unknown[];
   pendingDiscrepancy: unknown;
+  /** BR-45 (absent = not in the trash; lists never show trashed loads). */
+  trash?: unknown;
 };
 
 export function displayStatus(s: StatusInput): DisplayStatus {
+  if (s.trash) return "TRASHED";
   if (s.workflowState === "DEPLETED") return "DEPLETED";
   if (s.workflowState === "CLOSED" || s.inventoryState === "OUT") return "CLOSED";
   if (s.openHolds.length > 0) return "HOLD";
@@ -31,10 +43,12 @@ export type Requirement =
   | { kind: "QUALITY_SEAL"; step: string }
   | { kind: "MOVE"; to: string }
   | { kind: "WAREHOUSE_ENTRY" }
+  | { kind: "TRASHED"; purgeAt: string }
   | { kind: "NONE" };
 
 /** What the load needs next to keep flowing. Drives the main action on the floor screen. */
 export function nextRequirement(s: LoadSnapshot): Requirement {
+  if (s.trash) return { kind: "TRASHED", purgeAt: purgeDateOf(s.trash.at).toISOString() };
   if (s.workflowState === "DEPLETED") return { kind: "NONE" };
   if (s.workflowState === "CLOSED" || s.inventoryState === "OUT") return { kind: "NONE" };
   if (s.openHolds.length > 0) return { kind: "RELEASE_HOLD" };

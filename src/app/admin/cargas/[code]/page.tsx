@@ -54,6 +54,7 @@ const LINEAGE_KIND: Record<string, string> = {
   MERGE: "enlace",
   SPLIT: "retrabajo parcial",
   RETURN: "devolución",
+  CONVERSION: "conversión a variante M",
 };
 const STEP_STATUS: Record<string, string> = {
   PENDING: "○ Pendiente",

@@ -22,6 +22,7 @@ export type DomainErrorCode =
   | "LOAD_ON_HOLD"
   | "LOAD_BLOCKED"
   | "LOAD_CLOSED"
+  | "LOAD_TRASHED"
   | "INVALID_STATE"
   | "SEAL_MISSING"
   | "SEAL_DUPLICATE"

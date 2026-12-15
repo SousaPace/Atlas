@@ -45,6 +45,24 @@ export function nextDerivedCode(prefix: string, existing: string[]): string {
 
 const SEP = "['\\-/_ ]?"; // HID layouts may turn '-' into ', / or _
 
+/**
+ * Scanned part numbers and shop orders, key by key. A scanner set to a US keyboard on a Spanish
+ * (Latin America) Windows types the '-' key as an apostrophe: "201-00724-001-M1" arrives as
+ * "201'00724'001'M1". No part number or shop order has an apostrophe, so it is always a '-'.
+ * Also drops control chars and ZPL ^ ~. Safe on every keystroke (see cleanScannedText).
+ */
+export function fixScannedText(raw: string): string {
+  return raw.replace(/[\u0000-\u001f\u007f^~]/g, "").replace(/'/g, "-");
+}
+
+/**
+ * Final value of a scanned part number / shop order: fixScannedText, trimmed, without the
+ * trailing '-' some labels add ("201'00724'001'"). No part number or shop order ends in '-'.
+ */
+export function cleanScannedText(raw: string): string {
+  return fixScannedText(raw).trim().replace(/-+$/, "");
+}
+
 const SCAN_RE = new RegExp(
   `^(RETURN${SEP})?LOAD${SEP}(\\d{1,9})((?:${SEP}R\\d+)*)(?:${SEP}M\\d+)?$`,
 );

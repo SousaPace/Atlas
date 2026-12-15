@@ -9,7 +9,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { getLoadView } from "@/application/queries/load-view";
+import { getLoadView, type LineageItem } from "@/application/queries/load-view";
 import { requirePermission } from "@/app/lib/session";
 import { parseScannedCode } from "@/domain/ids";
 import { prisma } from "@/infrastructure/db/prisma";
@@ -36,6 +36,22 @@ const STEP_STATUS: Record<string, { icon: LucideIcon; cls: string; label: string
   SKIPPED: { icon: CircleMinus, cls: "text-ink-3 line-through", label: "Omitido" },
 };
 
+/** Genealogy headings, by direction and kind. */
+const LINEAGE_TITLE: Record<LineageItem["direction"], Record<LineageItem["kind"], string>> = {
+  to: {
+    CONVERSION: "Se convirtió en",
+    MERGE: "Sus piezas se enlazaron a",
+    SPLIT: "Retrabajo parcial: separó",
+    RETURN: "Devolución: originó",
+  },
+  from: {
+    CONVERSION: "Viene de (conversión)",
+    MERGE: "Recibió piezas de",
+    SPLIT: "Carga hija de retrabajo de",
+    RETURN: "Devolución de",
+  },
+};
+
 export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[code]">) {
   const user = await requirePermission("load.view");
   const { code } = await params;
@@ -57,6 +73,9 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
       </>
     );
   }
+
+  const converted = view.lineage.some((l) => l.direction === "to" && l.kind === "CONVERSION");
+  const closed = view.workflowState === "CLOSED" || view.workflowState === "DEPLETED";
 
   return (
     <>
@@ -116,8 +135,28 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
         )}
 
         <p className="rounded-r-control border-l-[3px] border-l-edge-info bg-wait-bg p-3 font-semibold text-wait">
-          {requirementText(view.requirement)}
+          {converted && view.quantity === 0
+            ? "Convertida: todas sus piezas pasaron a las cargas de abajo."
+            : requirementText(view.requirement)}
         </p>
+
+        {view.lineage.length > 0 && <Lineage items={view.lineage} />}
+
+        {view.warehouseBoxes.length > 0 && (
+          <section className="rounded-card border border-line bg-panel p-3 shadow-card">
+            <h2 className="font-semibold text-ink">En almacén</h2>
+            <ul className="mt-1 flex flex-col gap-1">
+              {view.warehouseBoxes.map((b) => (
+                <li key={b.place} className="flex items-baseline gap-2">
+                  <span className="font-mono text-lg font-semibold">{b.place}</span>
+                  <span className="text-ink-2">
+                    {b.boxes} caja{b.boxes === 1 ? "" : "s"} · {formatQty(b.pieces)} pzs
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         <LoadActions view={view} reasons={await activeReasons(prisma)} />
 
@@ -151,7 +190,11 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
                       ? `CC: ${s.cycle.by} (${s.cycle.quantity})`
                       : s.status === "PENDING"
                         ? ""
-                        : "CC pendiente"}
+                        : closed && s.status === "IN_PROCESS"
+                          ? converted
+                            ? "Aquí se convirtió (ver arriba)"
+                            : "Carga cerrada aquí"
+                          : "CC pendiente"}
                     {s.requiresQualitySeal &&
                       (s.quality ? ` · Calidad: ${s.quality.by}` : " · Calidad pendiente")}
                   </span>
@@ -169,6 +212,49 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
         </Link>
       </main>
     </>
+  );
+}
+
+/** What happened to this load: what it turned into / gave pieces to, and where it came from. */
+function Lineage({ items }: { items: LineageItem[] }) {
+  const groups = new Map<string, LineageItem[]>();
+  for (const it of items) {
+    const title = LINEAGE_TITLE[it.direction][it.kind];
+    groups.set(title, [...(groups.get(title) ?? []), it]);
+  }
+  return (
+    <section className="rounded-card border border-line bg-panel p-3 shadow-card">
+      <h2 className="font-semibold text-ink">Qué pasó con esta carga</h2>
+      {[...groups.entries()].map(([title, list]) => (
+        <div key={title} className="mt-2">
+          <p className="text-sm font-semibold text-ink-2">
+            {title}
+            {list.length > 1 &&
+              ` · ${formatQty(list.reduce((a, l) => a + l.quantity, 0))} pzs en ${list.length} cargas`}
+          </p>
+          <ul className="mt-1 flex flex-col gap-1.5">
+            {list.map((l) => (
+              <li key={`${l.direction}-${l.code}`}>
+                <Link
+                  href={`/piso/carga/${l.code}`}
+                  className="flex flex-col rounded-control border border-line-strong px-3 py-2 hover:bg-hover"
+                >
+                  <span className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="font-mono font-semibold text-brand">{l.code}</span>
+                    <span className="font-mono">{l.partNumber}</span>
+                    <span className="ml-auto font-semibold">{formatQty(l.quantity)} pzs</span>
+                  </span>
+                  <span className="text-sm text-ink-2">
+                    {formatDateTime(l.at)} · ahora:{" "}
+                    {l.now.closed ? "cerrada" : `${l.now.where} · ${formatQty(l.now.quantity)} pzs`}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
   );
 }
 

@@ -1,4 +1,5 @@
 import type { Requirement } from "@/domain/load/status";
+import { formatDateTime } from "./format";
 
 /** Plain-language "what this load needs next", shown to every role. */
 export function requirementText(r: Requirement): string {
@@ -15,6 +16,8 @@ export function requirementText(r: Requirement): string {
       return "En HOLD: Calidad o Admin deben liberarla.";
     case "RESOLVE_DISCREPANCY":
       return "Bloqueada: aumento de cantidad pendiente de aprobación de Admin.";
+    case "TRASHED":
+      return `En el basurero: se elimina por completo el ${formatDateTime(r.purgeAt)} si nadie la reactiva.`;
     case "NONE":
       return "Sin acciones pendientes.";
   }

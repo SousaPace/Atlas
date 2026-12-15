@@ -1,6 +1,7 @@
-"use server";
-
-import { revalidatePath } from "next/cache";
+/**
+ * Configuration commands, run by OLYMPUS through the admin API (POST /api/v1/admin/config/{command}).
+ * Atlas has no configuration screens since OLY-021: OLYMPUS is the only writer.
+ */
 import {
   cancelPrice,
   correctPrice,
@@ -8,12 +9,8 @@ import {
   schedulePrice,
   setProductActive,
   updateProduct,
-} from "@/application/configuration/products";
-import {
-  createProcess,
-  setProcessActive,
-  updateProcess,
-} from "@/application/configuration/processes";
+} from "./products";
+import { createProcess, setProcessActive, updateProcess } from "./processes";
 import {
   cancelShiftVersion,
   createReason,
@@ -21,29 +18,26 @@ import {
   setPrintingConfig,
   setReasonActive,
   updateReason,
-} from "@/application/configuration/settings";
-import { setTarget } from "@/application/configuration/targets";
+} from "./settings";
+import { setTarget } from "./targets";
 import {
   changeUserRole,
   createUser,
   resetUserPassword,
   setUserActive,
   updateUserName,
-} from "@/application/configuration/users";
-import type { Deps } from "@/application/deps";
-import { publishProductRoute } from "@/application/product-routes";
-import { runAction, UNAUTHENTICATED, type ActionResult } from "@/app/lib/action-result";
-import { getSessionUser, toActor } from "@/app/lib/session";
+} from "./users";
+import type { Deps } from "../deps";
+import { publishProductRoute } from "../product-routes";
 import { DomainError } from "@/domain/errors";
 import type { Actor } from "@/domain/load/snapshot";
 import { zonedTimeToUtc } from "@/domain/shifts";
 import { getPlantTimeZone } from "@/infrastructure/config/shift-schedule";
-import { prisma } from "@/infrastructure/db/prisma";
 
-type UseCase = (deps: Deps, actor: Actor, raw: unknown) => Promise<unknown>;
+export type UseCase = (deps: Deps, actor: Actor, raw: unknown) => Promise<unknown>;
 
 /** Whitelist of configuration commands. Every use case re-checks `config.manage`. */
-const COMMANDS = {
+export const COMMANDS = {
   createProduct,
   updateProduct,
   setProductActive,
@@ -150,17 +144,6 @@ async function setPrintingFromForm(deps: Deps, actor: Actor, raw: unknown) {
   });
 }
 
-export async function configCommandAction(
-  command: ConfigCommand,
-  payload: unknown,
-): Promise<ActionResult<unknown>> {
-  const user = await getSessionUser();
-  if (!user) return UNAUTHENTICATED;
-  const fn: UseCase | undefined = COMMANDS[command];
-  if (!fn) return { ok: false, error: { code: "INVALID_INPUT", message: "Acción desconocida." } };
-  const res = await runAction(`config:${command}`, () =>
-    fn({ db: prisma }, toActor(user), payload),
-  );
-  if (res.ok) revalidatePath("/admin/configuracion");
-  return res;
+export function isConfigCommand(name: string): name is ConfigCommand {
+  return Object.hasOwn(COMMANDS, name);
 }

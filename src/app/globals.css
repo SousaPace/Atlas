@@ -108,7 +108,9 @@ input[type="number"] {
   -moz-appearance: textfield;
 }
 
-/* Ticket printing: a named page so only the label sheet uses the 100×150 mm format. */
+/* Ticket printing: a named page so only the label sheet uses the 100×150 mm format. The label is
+   drawn landscape (150×100 mm, read along the length): it is turned 90° clockwise onto the portrait
+   stock, the same way the ZPL prints it (top of the view = right edge of the label). */
 @page ticket {
   size: 100mm 150mm;
   margin: 0;
@@ -122,5 +124,7 @@ input[type="number"] {
     box-shadow: none !important;
     border: 0 !important;
     margin: 0 !important;
+    transform-origin: top left;
+    transform: translateX(100mm) rotate(90deg);
   }
 }

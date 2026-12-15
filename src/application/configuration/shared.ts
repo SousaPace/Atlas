@@ -57,7 +57,7 @@ export async function configAction<S extends z.ZodType<{ clientActionId: string 
                 entityId: a.entityId,
                 before: a.before === undefined ? undefined : json(a.before),
                 after: a.after === undefined ? undefined : json(a.after),
-                metadata: json({ role: actor.role, ...(a.metadata ?? {}) }),
+                metadata: json({ role: actor.role, ...(a.metadata ?? {}), ...deps.auditMetadata }),
                 clientActionId: req.clientActionId,
                 createdAt: ctx.now,
               },

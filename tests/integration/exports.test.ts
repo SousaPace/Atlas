@@ -38,7 +38,7 @@ import {
   reconciliationExport,
 } from "@/ui/exports";
 import { LINE_STATUS_LABELS } from "@/ui/reconciliation-labels";
-import { id, resetDb, seedBasics, testDb, type Fixture } from "./helpers";
+import { id, resetDb, seedBasics, testDb, type Fixture, enterWarehouse } from "./helpers";
 
 const db = testDb();
 const deps = { db };
@@ -134,7 +134,7 @@ describe("Excel exports mirror the screens", () => {
       await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
       await exec(fx.users.qa, code, { type: "SEAL_QUALITY" });
       await exec(fx.users.fork, code, { type: "MOVE" });
-      await exec(fx.users.wh, code, { type: "ENTER_WAREHOUSE" });
+      await enterWarehouse(db, fx.users.wh, code);
     };
     await toWarehouse(counted);
     await toWarehouse(missing);

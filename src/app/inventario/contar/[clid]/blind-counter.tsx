@@ -10,6 +10,7 @@ import {
 import { formatQty, formatTime } from "@/ui/format";
 import { ScanInput } from "@/ui/scan-input";
 import { uuidv4 } from "@/ui/uuid";
+import { fixScannedText } from "@/domain/ids";
 
 type Capture = {
   id: string;
@@ -139,7 +140,7 @@ export function BlindCounter({
                   value={pn}
                   maxLength={60}
                   onChange={(e) => {
-                    setPn(e.target.value);
+                    setPn(fixScannedText(e.target.value));
                     id.current = null;
                   }}
                   className="h-12 rounded-control border border-line-strong px-2"

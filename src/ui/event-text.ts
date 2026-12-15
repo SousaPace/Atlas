@@ -1,4 +1,5 @@
 import { EVENT_LABELS, type LoadEventPayloads, type LoadEventType } from "@/domain/events";
+import { formatDateTime } from "./format";
 
 const fmt = (n: number) => new Intl.NumberFormat("es-MX").format(n);
 const signed = (n: number) => (n > 0 ? `+${fmt(n)}` : fmt(n));
@@ -82,6 +83,21 @@ function detail<T extends LoadEventType>(type: T, p: LoadEventPayloads[T]): stri
       return `Motivo: ${(p as LoadEventPayloads["RCV_REJECTED"]).reason}`;
     case "LOAD_DEPLETED":
       return `Motivo: ${(p as LoadEventPayloads["LOAD_DEPLETED"]).reason}`;
+    case "LOAD_CONVERTED": {
+      const q = p as LoadEventPayloads["LOAD_CONVERTED"];
+      const outs = q.outputs.map((o) => `${o.childCode} ${o.partNumber} ${fmt(o.quantity)} pzs`);
+      return `En ${q.processCode}: ${outs.join(" · ")} · quedan ${fmt(q.to)} pzs`;
+    }
+    case "LOAD_CONVERSION_CREATED": {
+      const q = p as LoadEventPayloads["LOAD_CONVERSION_CREATED"];
+      return `${q.partNumber} · ${fmt(q.quantity)} pzs de ${q.parentCode} (${q.parentPartNumber}) en ${q.atProcessCode} · SO ${q.shopOrderNumber}`;
+    }
+    case "LOAD_TRASHED": {
+      const q = p as LoadEventPayloads["LOAD_TRASHED"];
+      return `Motivo: ${q.reason} · se elimina por completo el ${formatDateTime(q.purgeAt)} si nadie la reactiva`;
+    }
+    case "LOAD_RESTORED":
+      return (p as LoadEventPayloads["LOAD_RESTORED"]).comment ?? "";
     default:
       return "";
   }

@@ -33,7 +33,7 @@ import type { LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
 import { DEFAULT_SHIFT_SCHEDULE as S, zonedTimeToUtc } from "@/domain/shifts";
 import { parseStatsFilters } from "@/domain/stats/filters";
-import { id, resetDb, seedBasics, testDb, type Fixture } from "./helpers";
+import { id, resetDb, seedBasics, testDb, type Fixture, enterWarehouse } from "./helpers";
 
 const db = testDb();
 let fx: Fixture;
@@ -80,7 +80,7 @@ async function toWarehouse(code: string) {
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
     await exec(fx.users.fork, code, { type: "MOVE" });
   }
-  await exec(fx.users.wh, code, { type: "ENTER_WAREHOUSE" });
+  await enterWarehouse(deps, fx.users.wh, code);
 }
 async function rework(who: Actor, code: string, quantity: number, returnToPosition: number) {
   tick();
@@ -180,14 +180,14 @@ describe("production statistics", () => {
     await rework(fx.users.qa, a, 50, 2); // whole load back to 200, then warehouse again
     await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" });
     await exec(fx.users.fork, a, { type: "MOVE" });
-    await exec(fx.users.wh, a, { type: "ENTER_WAREHOUSE" });
+    await enterWarehouse(deps, fx.users.wh, a);
     const b = await create("PN-2002", 30);
     await toWarehouse(b);
     const r = await rework(fx.users.qa, b, 10, 2); // child b-R1 with 10 pieces
     const child = r.childCode!;
     await exec(fx.users.cc, child, { type: "CONFIRM_CYCLE" });
     await exec(fx.users.fork, child, { type: "MOVE" });
-    await exec(fx.users.wh, child, { type: "ENTER_WAREHOUSE" });
+    await enterWarehouse(deps, fx.users.wh, child);
     const p = await getProductionStats(db, await scope({ r: "mes" }), S);
     expect(p.totals).toMatchObject({ pieces: 50 + 30, loads: 2 });
     // Rework steps are reported apart in the per-process view.
@@ -336,10 +336,15 @@ describe("operation statistics over one plant day", () => {
         {
           kind: "CYCLE_SEAL",
           label: "Validación Cycle Counter",
-          roles: ["CYCLE_COUNTER"],
+          roles: ["CYCLE_COUNTER", "SUPERADMIN"],
           loads: 2,
         },
-        { kind: "RELEASE_HOLD", label: "Liberar HOLD", roles: ["QUALITY", "ADMIN"], loads: 2 },
+        {
+          kind: "RELEASE_HOLD",
+          label: "Liberar HOLD",
+          roles: ["QUALITY", "ADMIN", "SUPERADMIN"],
+          loads: 2,
+        },
       ]),
     );
     expect(u.byRole.find((r) => r.role === "CYCLE_COUNTER")).toMatchObject({ cycleSeals: 5 });

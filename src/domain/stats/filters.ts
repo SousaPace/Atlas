@@ -1,4 +1,5 @@
 import { zonedTimeToUtc } from "../shifts";
+import { cleanScannedText } from "../ids";
 
 /**
  * Statistics filters (Fase 7). They live in the URL so a view can be shared and reloaded, and
@@ -181,7 +182,10 @@ export function parseStatsFilters(raw: Raw, today: string): StatsFilters {
     preset,
     fromDate,
     toDate,
-    pn: one(raw, "pn")?.toUpperCase() ?? null,
+    pn: (() => {
+      const v = one(raw, "pn");
+      return v ? cleanScannedText(v).toUpperCase() || null : null;
+    })(),
     process: one(raw, "proc"),
     shift: one(raw, "turno"),
     location: one(raw, "loc"),

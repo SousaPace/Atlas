@@ -198,6 +198,11 @@ export async function setPrintingConfig(deps: Deps, actor: Actor, raw: unknown) 
         "INVALID_INPUT",
         "Para impresión por red escribe la IP de la impresora.",
       );
+    if (req.value.mode === "WINDOWS_ZPL" && !req.value.queue)
+      throw new DomainError(
+        "INVALID_INPUT",
+        "Para la Zebra por USB escribe el nombre de la cola de Windows (p. ej. ZDesigner ZT410-203dpi ZPL).",
+      );
     const before = await getConfig(tx, "printing");
     await tx.systemConfig.upsert({
       where: { key: "printing" },

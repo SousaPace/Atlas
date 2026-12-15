@@ -5,7 +5,7 @@ import type { Analysis, DesiredProcess, DesiredProduct } from "./analyze";
 /**
  * What an import would change, computed against PostgreSQL. Idempotent by natural keys:
  * - Process by code, Product by part number: never duplicated.
- * - Existing records are NEVER overwritten (they may have been edited in Configuración);
+ * - Existing records are NEVER overwritten (they may have been edited in OLYMPUS);
  *   the importer only fills fields that are still unknown (null) and reports conflicts.
  * - Route: identical to the current version (same order, operation and routing_seq) → nothing;
  *   different → a NEW version (loads keep their frozen route).

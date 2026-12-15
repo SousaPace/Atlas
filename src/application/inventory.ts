@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DomainError } from "@/domain/errors";
-import { parseScannedCode } from "@/domain/ids";
+import { cleanScannedText, parseScannedCode } from "@/domain/ids";
 import {
   INVENTORY_FUNCTIONS,
   assertCampaignAdmin,
@@ -342,7 +342,8 @@ export async function advanceCampaign(deps: Deps, actor: Actor, raw: unknown) {
               FROM load l
               JOIN product p ON p.id = l.product_id
               LEFT JOIN load_route_step s ON s.id = l.current_step_id
-             WHERE l.workflow_state NOT IN ('DEPLETED', 'CLOSED') AND l.inventory_state <> 'OUT'`;
+             WHERE l.workflow_state NOT IN ('DEPLETED', 'CLOSED') AND l.inventory_state <> 'OUT'
+               AND l.trashed_at IS NULL`;
             await tx.inventoryCampaign.update({
               where: { id: c.id },
               data: {
@@ -432,8 +433,8 @@ export async function identifyForCount(
     );
   const code = parseScannedCode(raw);
   const load = code
-    ? await db.load.findUnique({
-        where: { code },
+    ? await db.load.findFirst({
+        where: { code, trashedAt: null }, // BR-45: a load in the trash counts as unregistered
         select: { code: true, product: { select: { partNumber: true, description: true } } },
       })
     : null;
@@ -452,7 +453,12 @@ export const captureSchema = z.object({
   campaignLocationId: z.uuid(),
   code: z.string().trim().min(1).max(60),
   countedQty: z.number().int().min(0).max(1_000_000),
-  partNumberNote: z.string().trim().max(60).nullish(),
+  partNumberNote: z
+    .string()
+    .trim()
+    .max(60)
+    .nullish()
+    .transform((v) => (v ? cleanScannedText(v) || null : v)),
   notes: z.string().trim().max(500).nullish(),
 });
 
@@ -481,8 +487,8 @@ export async function captureCount(deps: Deps, actor: Actor, raw: unknown) {
           }
           const code = parseScannedCode(req.code);
           const load = code
-            ? await tx.load.findUnique({
-                where: { code },
+            ? await tx.load.findFirst({
+                where: { code, trashedAt: null }, // BR-45: trashed = unregistered
                 select: { id: true, code: true, quantity: true, version: true },
               })
             : null;

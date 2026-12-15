@@ -217,6 +217,43 @@ export type LoadEventPayloads = {
   /** BR-23: quantity reached 0. Terminal. */
   LOAD_DEPLETED: { stepId: string | null; processCode: string | null; reason: string };
   WAREHOUSE_ENTERED: { from: "Pre-almacén"; to: "Almacén" };
+  /**
+   * BR-46: at the machining step, pieces of the base part became their -M# variants. Each output
+   * is a NEW load; the base keeps the rest (`to`) and is CLOSED when nothing is left.
+   */
+  LOAD_CONVERTED: {
+    stepId: string;
+    processCode: string;
+    outputs: { childLoadId: string; childCode: string; partNumber: string; quantity: number }[];
+    from: number;
+    to: number;
+  };
+  /** BR-46: first event of a variant load born from a conversion. */
+  LOAD_CONVERSION_CREATED: {
+    parentLoadId: string;
+    parentCode: string;
+    parentPartNumber: string;
+    code: string;
+    partNumber: string;
+    shopOrderNumber: string;
+    quantity: number;
+    routeVersionId: string;
+    /** The variant's machining step, where it starts (already validated by the conversion). */
+    atProcessCode: string;
+    route: {
+      stepId: string;
+      position: number;
+      processCode: string;
+      processName: string;
+      requiresQualitySeal: boolean;
+      routingSeq: number | null;
+      status: "SKIPPED" | "IN_PROCESS" | "PENDING";
+    }[];
+  };
+  /** BR-45: load without activity sent to the trash; purged for good on `purgeAt`. */
+  LOAD_TRASHED: { reason: string; purgeAt: string };
+  /** BR-45: load brought back from the trash before its purge. */
+  LOAD_RESTORED: { trashedAt: string; comment: string | null };
 };
 
 export type NewStep = {
@@ -236,6 +273,19 @@ export type LoadEventType = keyof LoadEventPayloads;
 export type LoadEvent = {
   [K in LoadEventType]: { type: K; payload: LoadEventPayloads[K] };
 }[LoadEventType];
+
+/**
+ * BR-45: events that are NOT activity. A load whose history has only these can go to the trash
+ * (and be purged); any other event means the load was worked on. Mirrored by the database guard
+ * load_purge_guard() (migration 20261214120000_load_trash).
+ */
+export const NON_ACTIVITY_EVENTS: ReadonlySet<LoadEventType> = new Set<LoadEventType>([
+  "LOAD_CREATED",
+  "SHOP_ORDER_PN_DIFFERS",
+  "TICKET_PRINTED",
+  "LOAD_TRASHED",
+  "LOAD_RESTORED",
+]);
 
 export const EVENT_LABELS: Record<LoadEventType, string> = {
   LOAD_CREATED: "Carga creada",
@@ -267,4 +317,8 @@ export const EVENT_LABELS: Record<LoadEventType, string> = {
   RETURN_LOAD_CREATED: "Carga de devolución creada",
   RETURN_DISPOSITIONED: "Disposición de devolución",
   WAREHOUSE_ENTERED: "Entrada a almacén",
+  LOAD_CONVERTED: "Convertida a variante M",
+  LOAD_CONVERSION_CREATED: "Carga creada por conversión",
+  LOAD_TRASHED: "Enviada al basurero",
+  LOAD_RESTORED: "Reactivada del basurero",
 };

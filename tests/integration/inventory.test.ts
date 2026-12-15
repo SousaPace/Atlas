@@ -18,7 +18,7 @@ import { executeLoadCommand } from "@/application/load-commands";
 import { DomainError } from "@/domain/errors";
 import type { LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
-import { id, resetDb, seedBasics, testDb, type Fixture } from "./helpers";
+import { id, resetDb, seedBasics, testDb, type Fixture, enterWarehouse } from "./helpers";
 
 const db = testDb();
 const deps = { db };
@@ -56,7 +56,7 @@ async function toWarehouse(code: string) {
   await exec(cc, code, { type: "CONFIRM_CYCLE" });
   await exec(qa, code, { type: "SEAL_QUALITY" });
   await exec(fork, code, { type: "MOVE" });
-  await exec(wh, code, { type: "ENTER_WAREHOUSE" });
+  await enterWarehouse(db, wh, code);
 }
 const create = async (qty: number) =>
   (

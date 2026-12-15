@@ -5,11 +5,22 @@ import type { Actor } from "@/domain/load/snapshot";
 import { withIdempotency } from "@/infrastructure/db/idempotency";
 import { insertNewLoad } from "@/infrastructure/db/load-repository";
 import { TX_OPTIONS, makeCtx, type Deps } from "./deps";
+import { cleanScannedText } from "@/domain/ids";
 
 export const createLoadRequestSchema = z.object({
   clientActionId: z.uuid(),
-  partNumber: z.string().trim().min(1).max(60),
-  shopOrderNumber: z.string().trim().min(1).max(60),
+  partNumber: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .transform((v) => cleanScannedText(v)),
+  shopOrderNumber: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .transform((v) => cleanScannedText(v)),
   quantity: z.number().int().min(1).max(1_000_000),
 });
 
@@ -71,7 +82,7 @@ export async function createLoadUseCase(
             where: { number: req.shopOrderNumber },
           });
           const otherPns = await tx.load.findMany({
-            where: { shopOrderId: shopOrder.id, productId: { not: product.id } },
+            where: { shopOrderId: shopOrder.id, productId: { not: product.id }, trashedAt: null },
             distinct: ["productId"],
             select: { product: { select: { partNumber: true } } },
           });

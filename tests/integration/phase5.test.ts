@@ -17,7 +17,7 @@ import {
 import { DomainError } from "@/domain/errors";
 import type { LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
-import { id, resetDb, seedBasics, testDb, type Fixture } from "./helpers";
+import { id, resetDb, seedBasics, testDb, type Fixture, enterWarehouse } from "./helpers";
 
 const db = testDb();
 const deps = { db };
@@ -67,7 +67,7 @@ async function toWarehouse(code: string) {
   await exec(cc, code, { type: "CONFIRM_CYCLE" });
   await exec(qa, code, { type: "SEAL_QUALITY" });
   await exec(fork, code, { type: "MOVE" });
-  await exec(wh, code, { type: "ENTER_WAREHOUSE" });
+  await enterWarehouse(db, wh, code);
 }
 
 describe("link (FORKLIFT)", () => {
@@ -178,7 +178,7 @@ describe("rework", () => {
     await exec(fx.users.qa, code, { type: "SEAL_QUALITY" });
     expect((await db.rework.findFirstOrThrow()).status).toBe("COMPLETED");
     await exec(fx.users.fork, code, { type: "MOVE" });
-    await exec(fx.users.wh, code, { type: "ENTER_WAREHOUSE" });
+    await enterWarehouse(db, fx.users.wh, code);
     expect((await db.load.findUniqueOrThrow({ where: { code } })).inventoryState).toBe("WAREHOUSE");
   });
 
@@ -508,7 +508,7 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
       resolution: "RESTOCK",
       note: "OK",
     });
-    await exec(fx.users.wh, r2.returnLoadCode, { type: "ENTER_WAREHOUSE" }); // no digital RCV
+    await enterWarehouse(db, fx.users.wh, r2.returnLoadCode); // no digital RCV
     const returns = await db.customerReturn.findMany({ orderBy: { createdAt: "asc" } });
     expect(returns.map((x) => x.resolution)).toEqual(["SCRAP", "RESTOCK"]);
   });

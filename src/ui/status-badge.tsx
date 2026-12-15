@@ -7,6 +7,7 @@ import {
   CircleX,
   OctagonMinus,
   RotateCcw,
+  Trash2,
   Warehouse,
 } from "lucide-react";
 import type { DisplayStatus } from "@/domain/load/status";
@@ -22,6 +23,7 @@ const STYLES: Record<DisplayStatus, { label: string; icon: LucideIcon; cls: stri
   COMPLETED: { label: L.COMPLETED, icon: Warehouse, cls: "bg-done-bg text-done border-done/25" },
   CLOSED: { label: L.CLOSED, icon: CircleX, cls: "bg-done-bg text-done border-done/25" },
   DEPLETED: { label: L.DEPLETED, icon: CircleSlash, cls: "bg-done-bg text-done border-done/25" },
+  TRASHED: { label: L.TRASHED, icon: Trash2, cls: "bg-hold-bg text-hold border-hold/30" },
 };
 
 /** Status is never conveyed by color alone: icon + text, on a soft tone with a hairline border. */

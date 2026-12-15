@@ -3,11 +3,12 @@ import Link from "next/link";
 import { getTicketInfo } from "@/application/tickets";
 import { requirePermission, toActor } from "@/app/lib/session";
 import { isDomainError } from "@/domain/errors";
-import { getConfig } from "@/infrastructure/config/system-config";
+import { directZebraLabel, getConfig } from "@/infrastructure/config/system-config";
 import { prisma } from "@/infrastructure/db/prisma";
+import { ticketCodeSvgs } from "@/infrastructure/printing/svg";
 import { AppHeader } from "@/ui/app-header";
+import { TicketLabel } from "@/ui/ticket-label";
 import { PrintControls } from "./print-controls";
-import { TicketLabel } from "./ticket-label";
 
 export const metadata: Metadata = { title: "Ticket" };
 
@@ -38,44 +39,46 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
             No existe la carga “{decodeURIComponent(code)}”.
           </p>
         ) : (
-          <div className="flex flex-col gap-6 md:flex-row md:items-start print:block">
-            <TicketLabel t={info} />
-            <div className="flex flex-1 flex-col gap-3 print:hidden">
-              {nueva && (
-                <p className="rounded-control border border-ok/30 bg-ok-bg p-3 text-lg font-semibold text-ok">
-                  ✓ Carga {info.loadCode} creada. Imprime su ticket.
+          <PrintControls
+            loadCode={info.loadCode}
+            version={info.version}
+            networkPrinter={directZebraLabel(printing)}
+            alreadyPrinted={info.alreadyPrinted}
+            label={<TicketLabel t={info} codes={ticketCodeSvgs(info.loadCode)} />}
+            aside={
+              <>
+                {nueva && (
+                  <p className="rounded-control border border-ok/30 bg-ok-bg p-3 text-lg font-semibold text-ok">
+                    ✓ Carga {info.loadCode} creada. Imprime su ticket.
+                  </p>
+                )}
+                <h1 className="font-mono text-2xl font-semibold">{info.loadCode}</h1>
+                {info.alreadyPrinted && (
+                  <p className="rounded-control border border-warn/30 bg-warn-bg p-2 text-sm font-semibold text-warn">
+                    Este ticket ya se imprimió: la nueva impresión es una REIMPRESIÓN (mismo Load
+                    ID, no crea otra carga) y requiere motivo.
+                  </p>
+                )}
+              </>
+            }
+            footer={
+              <>
+                <a
+                  href={`/api/tickets/${info.loadCode}/zpl`}
+                  className="text-sm font-semibold text-wait underline"
+                >
+                  Descargar ZPL ({printing.dpi} dpi)
+                </a>
+                <Link href="/tickets/nuevo" className="text-sm font-semibold text-wait underline">
+                  Crear otro ticket
+                </Link>
+                <p className="text-xs text-ink-3">
+                  Formato 100 × 150 mm vertical (la Zebra 105SLPlus imprime máximo 104 mm de ancho).
+                  En el diálogo de impresión elige la Zebra, escala 100 % y sin márgenes.
                 </p>
-              )}
-              <h1 className="font-mono text-2xl font-semibold">{info.loadCode}</h1>
-              {info.alreadyPrinted && (
-                <p className="rounded-control border border-warn/30 bg-warn-bg p-2 text-sm font-semibold text-warn">
-                  Este ticket ya se imprimió: la nueva impresión es una REIMPRESIÓN (mismo Load ID,
-                  no crea otra carga) y requiere motivo.
-                </p>
-              )}
-              <PrintControls
-                loadCode={info.loadCode}
-                version={info.version}
-                networkPrinter={
-                  printing.mode === "NETWORK_ZPL" && printing.host ? printing.host : null
-                }
-                alreadyPrinted={info.alreadyPrinted}
-              />
-              <a
-                href={`/api/tickets/${info.loadCode}/zpl`}
-                className="text-sm font-semibold text-wait underline"
-              >
-                Descargar ZPL ({printing.dpi} dpi)
-              </a>
-              <Link href="/tickets/nuevo" className="text-sm font-semibold text-wait underline">
-                Crear otro ticket
-              </Link>
-              <p className="text-xs text-ink-3">
-                Formato 100 × 150 mm vertical (la Zebra 105SLPlus imprime máximo 104 mm de ancho).
-                En el diálogo de impresión elige la Zebra, escala 100 % y sin márgenes.
-              </p>
-            </div>
-          </div>
+              </>
+            }
+          />
         )}
       </main>
     </>

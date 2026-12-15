@@ -52,7 +52,7 @@ const info = (title: string, body: string): StatNote => ({ kind: "INFO", title, 
 export const HISTORY_NOTES = {
   price: info(
     "Valores (BR-36)",
-    'Cada evento se valúa con el precio vigente en su fecha (historial de precios de Configuración): pérdidas y scrap a la fecha del evento, producción a la entrada a almacén, evolución de inventario al cierre de cada periodo; inventario actual al precio de hoy. Embarques, devoluciones e inventario físico conservan su precio congelado. Un PN sin precio es valor DESCONOCIDO, nunca $0: esas piezas se excluyen del monto y se indica cuántas faltan ("incompleto").',
+    'Cada evento se valúa con el precio vigente en su fecha (historial de precios, administrado en OLYMPUS): pérdidas y scrap a la fecha del evento, producción a la entrada a almacén, evolución de inventario al cierre de cada periodo; inventario actual al precio de hoy. Embarques, devoluciones e inventario físico conservan su precio congelado. Un PN sin precio es valor DESCONOCIDO, nunca $0: esas piezas se excluyen del monto y se indica cuántas faltan ("incompleto").',
   ),
   role: info(
     "Rol (BR-37)",

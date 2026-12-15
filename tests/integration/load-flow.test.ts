@@ -5,7 +5,7 @@ import { publishProductRoute } from "@/application/product-routes";
 import { DomainError } from "@/domain/errors";
 import type { LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
-import { id, resetDb, seedBasics, testDb, type Fixture } from "./helpers";
+import { id, resetDb, seedBasics, testDb, type Fixture, enterWarehouse } from "./helpers";
 
 const db = testDb();
 const deps = { db };
@@ -68,7 +68,7 @@ describe("main flow end-to-end", () => {
     await expectDomainError(exec(fork, code, { type: "MOVE" }), "SEAL_MISSING");
     await exec(qa, code, { type: "SEAL_QUALITY" });
     await exec(fork, code, { type: "MOVE" });
-    await exec(wh, code, { type: "ENTER_WAREHOUSE" }); // BR-44: no digital RCV
+    await enterWarehouse(db, wh, code); // BR-44: no digital RCV
 
     const load = await db.load.findUniqueOrThrow({
       where: { code },
@@ -392,7 +392,7 @@ describe("business rules decided 2026-09-25", () => {
     await exec(cc, code, { type: "CONFIRM_CYCLE" });
     await exec(qa, code, { type: "SEAL_QUALITY" });
     await exec(fork, code, { type: "MOVE" });
-    await expectDomainError(exec(rcv, code, { type: "ENTER_WAREHOUSE" }), "FORBIDDEN");
+    await expectDomainError(enterWarehouse(db, rcv, code), "FORBIDDEN");
     await expectDomainError(
       executeLoadCommand({ db }, rcv, {
         clientActionId: id(),
@@ -403,7 +403,7 @@ describe("business rules decided 2026-09-25", () => {
       "INVALID_INPUT",
     );
     await exec(qa, code, { type: "PLACE_HOLD", reason: "Etiqueta ilegible" });
-    await expectDomainError(exec(wh, code, { type: "ENTER_WAREHOUSE" }), "LOAD_ON_HOLD");
+    await expectDomainError(enterWarehouse(db, wh, code), "LOAD_ON_HOLD");
     expect(await db.rcvReview.count()).toBe(0);
   });
 

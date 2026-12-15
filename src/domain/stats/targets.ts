@@ -2,7 +2,7 @@ import { isWorkingDay, scheduleOn, type ScheduleSource } from "../shifts";
 import type { Bucket, Grain } from "./filters";
 
 /**
- * Production targets per bucket (ProductionTarget, maintained in Configuración).
+ * Production targets per bucket (ProductionTarget, maintained in OLYMPUS).
  *
  * A target SERIES is (period, PN?, shift?, process?). A row applies from its effectiveFrom until a
  * newer row of the same series; quantity null retires the series from that date (BR-40).

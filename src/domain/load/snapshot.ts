@@ -80,6 +80,13 @@ export type LoadSnapshot = {
   printCount: number;
   /** Customer-return loads only: the original load's frozen NORMAL route, used as rework reference. */
   referenceRoute: StepSnapshot[] | null;
+  /** BR-45: in the trash (null = active). */
+  trash: { at: Date; byId: string; reason: string } | null;
+  /**
+   * BR-45: anything beyond creation and ticket printing (seal, move, quantity change, HOLD, scrap,
+   * rework, link, shipment, return, inventory count…). Only loads without activity go to the trash.
+   */
+  hasActivity: boolean;
 };
 
 export function currentStep(s: LoadSnapshot): StepSnapshot | null {

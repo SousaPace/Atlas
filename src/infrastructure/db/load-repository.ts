@@ -1,5 +1,5 @@
 import { DomainError } from "@/domain/errors";
-import type { LoadEvent } from "@/domain/events";
+import { NON_ACTIVITY_EVENTS, type LoadEvent } from "@/domain/events";
 import type { FrozenStep } from "@/domain/load/create";
 import type { Actor, LoadSnapshot, StepSnapshot } from "@/domain/load/snapshot";
 import type { Prisma } from "@/generated/prisma/client";
@@ -45,6 +45,31 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
         },
       },
       _count: { select: { events: { where: { type: "TICKET_PRINTED" } } } },
+    },
+  });
+  // BR-45: any row beyond creation and ticket printing is activity (blocks the trash).
+  const activity = await tx.load.findUniqueOrThrow({
+    where: { id: loadId },
+    select: {
+      _count: {
+        select: {
+          events: { where: { type: { notIn: [...NON_ACTIVITY_EVENTS] } } },
+          seals: true,
+          holds: true,
+          discrepancies: true,
+          rcvReviews: true,
+          reworks: true,
+          reworkChildren: true,
+          scraps: true,
+          parentLinks: true,
+          childLinks: true,
+          shipmentItems: true,
+          returnsOf: true,
+          inventoryCounts: true,
+          inventorySnapshots: true,
+        },
+      },
+      returnedAs: { select: { id: true } },
     },
   });
 
@@ -128,6 +153,11 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
           seals: {},
         }))
       : null,
+    trash:
+      load.trashedAt && load.trashedById
+        ? { at: load.trashedAt, byId: load.trashedById, reason: load.trashReason ?? "" }
+        : null,
+    hasActivity: activity.returnedAs !== null || Object.values(activity._count).some((n) => n > 0),
   };
 }
 
@@ -151,6 +181,7 @@ function stateSummary(s: LoadSnapshot) {
     inventoryState: s.inventoryState,
     shipmentState: s.shipmentState,
     currentStepId: s.currentStepId,
+    trashedAt: s.trash?.at ?? null,
   };
 }
 
@@ -409,6 +440,10 @@ async function project(
     case "VALIDATION_CANCELLED":
     case "PRE_WAREHOUSE_ENTERED":
     case "WAREHOUSE_ENTERED":
+    case "LOAD_CONVERTED": // variant loads + lineage written by the use case
+    case "LOAD_CONVERSION_CREATED": // steps written with the new load
+    case "LOAD_TRASHED": // trash columns written with the load row
+    case "LOAD_RESTORED":
       return;
   }
 }
@@ -450,6 +485,9 @@ export async function persistDecision(
       revision: after.revision,
       productId: after.productId,
       version: after.version,
+      trashedAt: after.trash?.at ?? null,
+      trashedById: after.trash?.byId ?? null,
+      trashReason: after.trash?.reason ?? null,
     },
   });
   if (updated.count !== 1) {
@@ -494,8 +532,11 @@ export async function insertNewLoad(
     actor: Actor;
     clientActionId: string;
     now: Date;
+    /** Audit action (default CREATE_LOAD) and extra audit metadata. */
+    action?: string;
+    metadata?: Record<string, unknown>;
   },
-) {
+): Promise<bigint[]> {
   const { state, actor, now } = input;
   await tx.load.create({
     data: {
@@ -532,7 +573,7 @@ export async function insertNewLoad(
     })),
   });
   await tx.load.update({ where: { id: state.id }, data: { currentStepId: state.currentStepId } });
-  await appendAndProject(
+  const eventIds = await appendAndProject(
     tx,
     state.id,
     state.version,
@@ -544,7 +585,7 @@ export async function insertNewLoad(
   await tx.auditLog.create({
     data: {
       actorId: actor.userId,
-      action: "CREATE_LOAD",
+      action: input.action ?? "CREATE_LOAD",
       entityType: "load",
       entityId: state.id,
       after: json(stateSummary(state)),
@@ -553,11 +594,13 @@ export async function insertNewLoad(
         partNumber: state.partNumber,
         shopOrder: state.shopOrderNumber,
         role: actor.role,
+        ...input.metadata,
       }),
       clientActionId: input.clientActionId,
       createdAt: now,
     },
   });
+  return eventIds;
 }
 
 /**
@@ -669,7 +712,7 @@ export async function insertLineage(
     parentLoadId: string;
     childLoadId: string;
     quantity: number;
-    kind: "MERGE" | "SPLIT" | "RETURN";
+    kind: "MERGE" | "SPLIT" | "RETURN" | "CONVERSION";
     childRevision: number;
   },
   eventId: bigint,

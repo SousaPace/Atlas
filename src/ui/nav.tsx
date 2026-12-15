@@ -8,7 +8,8 @@ import {
   LayoutDashboard,
   Link2,
   Menu,
-  Settings,
+  Trash2,
+  Warehouse,
   Ticket,
   Truck,
   Undo2,
@@ -26,11 +27,12 @@ const ICONS = {
   enlace: Link2,
   embarques: Truck,
   devoluciones: Undo2,
+  almacen: Warehouse,
   dashboard: LayoutDashboard,
   inventario: Boxes,
   fisico: ClipboardList,
   estadisticas: ChartNoAxesCombined,
-  configuracion: Settings,
+  basurero: Trash2,
 } satisfies Record<string, LucideIcon>;
 
 export type NavTab = {

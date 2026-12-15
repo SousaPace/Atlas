@@ -193,7 +193,7 @@ describe("catalog importer", () => {
     expect(await db.productRouteStep.count()).toBe(6);
   });
 
-  it("imported (unclassified) routes cannot run; classification and source changes are new versions", async () => {
+  it("imported (unclassified) routes still create loads; classification and source changes are new versions", async () => {
     await runCatalogImport(db, await workbook(source(BASE)), opts({ apply: true }));
     const admin = await db.user.create({
       data: { username: "adm", displayName: "adm", passwordHash: "x", role: "ADMIN" },
@@ -209,10 +209,10 @@ describe("catalog importer", () => {
         shopOrderNumber: "SO-1",
         quantity: 10,
       });
-    // BR-48: every imported step is REVIEW_REQUIRED → no load until someone classifies it.
-    await expect(newLoad()).rejects.toThrow(/BR-48/);
+    // OLY-013 (user decision 2026-12-09): REVIEW_REQUIRED steps no longer block creating a load.
+    await expect(newLoad()).resolves.toMatchObject({ code: expect.stringMatching(/^LOAD-/) });
 
-    // Explicit, versioned classification (what Configuración does): v2 OPERATIONAL.
+    // Explicit, versioned classification (what OLYMPUS sends through the admin API): v2 OPERATIONAL.
     await publishProductRoute(
       { db },
       { userId: admin.id, role: "ADMIN", displayName: "adm" },

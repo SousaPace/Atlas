@@ -89,8 +89,8 @@ export async function updateProduct(deps: Deps, actor: Actor, raw: unknown) {
 }
 
 /**
- * Logical (de)activation, never deletion (BR-38). An inactive product cannot get NEW loads;
- * existing loads continue with their frozen route. Reactivation keeps the same entity.
+ * Logical (de)activation, never deletion (BR-38). An inactive product still gets new loads
+ * (user decision 2026-12-09, OLY-013); existing loads continue with their frozen route. Reactivation keeps the same entity.
  */
 export async function setProductActive(deps: Deps, actor: Actor, raw: unknown) {
   const schema = z.object({

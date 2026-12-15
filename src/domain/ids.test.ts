@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   displayLoadCode,
+  cleanScannedText,
+  fixScannedText,
   formatLoadCode,
   isLoadCode,
   nextDerivedCode,
@@ -65,5 +67,21 @@ describe("load ids", () => {
     "RETURN-000001",
   ])("rejects %j", (raw) => {
     expect(parseScannedCode(raw)).toBeNull();
+  });
+});
+
+describe("scanned part numbers / shop orders (US-layout scanner on a Latin-American Windows)", () => {
+  it("fixScannedText works key by key: every apostrophe becomes a dash", () => {
+    let typed = "";
+    for (const ch of "201'00724'001'M1") typed = fixScannedText(typed + ch);
+    expect(typed).toBe("201-00724-001-M1");
+    expect(fixScannedText("AB^1~\u0007")).toBe("AB1");
+  });
+  it("cleanScannedText gives the final value without the trailing dash", () => {
+    expect(cleanScannedText("201'00724'001'")).toBe("201-00724-001");
+    expect(cleanScannedText(" 201'00724'001'M1 ")).toBe("201-00724-001-M1");
+    expect(cleanScannedText("RB93103'M2")).toBe("RB93103-M2");
+    expect(cleanScannedText("201-00724-001-M1")).toBe("201-00724-001-M1");
+    expect(cleanScannedText("456")).toBe("456");
   });
 });

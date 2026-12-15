@@ -187,7 +187,7 @@ describe("prices with effective dates (BR-36)", () => {
 });
 
 describe("products and processes (BR-38)", () => {
-  it("an inactive product gets no new loads; existing loads continue; reactivation keeps it", async () => {
+  it("an inactive product still gets new loads (OLY-013); existing loads continue; reactivation keeps it", async () => {
     const p = await pnId("PN-2002");
     const a = await create("PN-2002", 10);
     await setProductActive(deps, fx.users.admin, {
@@ -196,7 +196,7 @@ describe("products and processes (BR-38)", () => {
       active: false,
       reason: "Descontinuado por cliente",
     });
-    await expect(create("PN-2002", 5)).rejects.toThrow(/inactivo/i);
+    expect(await create("PN-2002", 5)).toMatch(/^LOAD-/); // user decision 2026-12-09 (OLY-013)
     await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" }); // existing load keeps working
     await setProductActive(deps, fx.users.admin, {
       clientActionId: id(),

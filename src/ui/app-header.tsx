@@ -31,6 +31,13 @@ export function AppHeader({ user }: { user: SessionUser }) {
       label: "Embarques",
       icon: "embarques",
     },
+    // FG/WIP warehouse: on once the cut-over from Argos happened (src/app/almacen/enabled.ts)
+    process.env.ALMACEN_CAPTURA === "1" &&
+      can(user.role, "warehouse.boxes.view") && {
+        href: "/almacen",
+        label: "Almacén",
+        icon: "almacen",
+      },
     can(user.role, "return.register") && {
       href: "/devoluciones",
       label: "Devoluciones",

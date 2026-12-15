@@ -10,4 +10,5 @@ export const DISPLAY_STATUS_LABELS: Record<DisplayStatus, string> = {
   COMPLETED: "EN ALMACÉN",
   CLOSED: "CERRADA",
   DEPLETED: "VACÍA (0)",
+  TRASHED: "EN BASURERO",
 };

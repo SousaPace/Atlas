@@ -7,7 +7,10 @@ import {
   locationOf,
   missingSealMessage,
   planReworkSteps,
+  requireStepAwaitingCycle,
 } from "./commands";
+import { formatLoadCode } from "../ids";
+import { freezeRoute, type FrozenStep, type RouteTemplateStep } from "./create";
 import { evolve } from "./evolve";
 import {
   currentStep,
@@ -27,7 +30,7 @@ export type Lineage = {
   parentLoadId: string;
   childLoadId: string;
   quantity: number;
-  kind: "MERGE" | "SPLIT" | "RETURN";
+  kind: "MERGE" | "SPLIT" | "RETURN" | "CONVERSION";
   childRevision: number;
 };
 
@@ -275,6 +278,8 @@ export function splitForRework(
     pendingReturn: null,
     printCount: 0,
     referenceRoute: null,
+    trash: null,
+    hasActivity: true, // born from a rework split: it has lineage
   };
   const childEvents: LoadEvent[] = [
     {
@@ -328,6 +333,233 @@ export function splitForRework(
       childRevision: 0,
     },
   };
+}
+
+// ───────────────────────── Conversion to -M# variants (BR-46) ─────────────────────────
+
+/** "201-00724-001-M1" is a variant of "201-00724-001" (same piece after a machining change). */
+export function isVariantOf(partNumber: string, basePartNumber: string): boolean {
+  const base = basePartNumber.toUpperCase();
+  const pn = partNumber.toUpperCase();
+  return pn.startsWith(`${base}-M`) && /^\d+$/.test(pn.slice(base.length + 2));
+}
+
+/**
+ * Where a load can be converted: Cycle Counter validation pending at a MACHINING step
+ * (`isMachining`, CNC department) of a load in production, free to advance and not in rework.
+ */
+export function assertConvertible(s: LoadSnapshot, isMachining: (processId: string) => boolean) {
+  assertOperable(s);
+  if (s.activeRework || s.qualityState !== "OK") {
+    throw new DomainError(
+      "INVALID_STATE",
+      `La carga ${s.code} está en retrabajo; la conversión a variante M se hace con piezas OK.`,
+    );
+  }
+  const st = requireStepAwaitingCycle(s);
+  if (!isMachining(st.processId)) {
+    throw new DomainError(
+      "INVALID_STATE",
+      `La conversión a variante M se hace en el paso de maquinado (CNC); ${s.code} está en ${stepLabel(st)}.`,
+    );
+  }
+  return st;
+}
+
+export type ConversionOutput = {
+  sequence: number; // next load number (LOAD-000123)
+  product: { id: string; partNumber: string; active: boolean };
+  quantity: number;
+  route: { versionId: string; steps: RouteTemplateStep[] };
+};
+
+export type ConvertedChild = {
+  state: LoadSnapshot;
+  frozenSteps: FrozenStep[];
+  events: LoadEvent[];
+  productId: string;
+  routeVersionId: string;
+  lineage: Lineage;
+};
+
+/**
+ * BR-46. At the machining step the Cycle Counter splits a base load into its -M# variants
+ * (e.g. 300 pcs of 201-00724-001 → 100 M1, 100 M2, 100 M3). The conversion IS the validation:
+ *  - each variant becomes a NEW load (new Load ID and ticket) with its own frozen ERP route; the
+ *    steps before its machining step are SKIPPED (the base load already went through them), its
+ *    machining step gets the CC seal with the converted quantity and, unless it needs Quality,
+ *    is completed: next is whatever its own route says (SHIP, SAND/FILE…);
+ *  - the base load keeps the pieces not converted, which are validated at its machining step and
+ *    follow its own route; if nothing is left it is CLOSED (never deleted, linked to its variants).
+ */
+export function convertToVariants(
+  base: LoadSnapshot,
+  outputs: ConversionOutput[],
+  isMachining: (processId: string) => boolean,
+  actor: Actor,
+  ctx: Ctx,
+): { base: Applied; children: ConvertedChild[] } {
+  assertCan(actor.role, "load.convert");
+  const st = assertConvertible(base, isMachining);
+  if (outputs.length === 0) {
+    throw new DomainError("INVALID_INPUT", "Captura cuántas piezas pasan a cada variante.");
+  }
+  const seen = new Set<string>();
+  for (const o of outputs) {
+    if (!isVariantOf(o.product.partNumber, base.partNumber)) {
+      throw new DomainError(
+        "INVALID_INPUT",
+        `${o.product.partNumber} no es una variante M de ${base.partNumber}.`,
+      );
+    }
+    if (seen.has(o.product.id)) {
+      throw new DomainError("INVALID_INPUT", `${o.product.partNumber} está repetida.`);
+    }
+    seen.add(o.product.id);
+    if (!Number.isInteger(o.quantity) || o.quantity < 1) {
+      throw new DomainError(
+        "INVALID_INPUT",
+        `La cantidad de ${o.product.partNumber} debe ser un entero mayor a cero.`,
+      );
+    }
+  }
+  const total = outputs.reduce((a, o) => a + o.quantity, 0);
+  if (total > base.quantity) {
+    throw new DomainError(
+      "INVALID_INPUT",
+      `Las variantes suman ${total} piezas y la carga ${base.code} tiene ${base.quantity}.`,
+    );
+  }
+
+  const children: ConvertedChild[] = outputs.map((o) => {
+    const frozen = freezeRoute(o.route.steps, ctx);
+    const k = frozen.findIndex((f) => isMachining(f.processId));
+    if (k < 0) {
+      throw new DomainError(
+        "INVALID_STATE",
+        `La ruta de ${o.product.partNumber} no tiene paso de maquinado (CNC); revísala en OLYMPUS.`,
+      );
+    }
+    const steps: FrozenStep[] = frozen.map((f, i) => ({
+      ...f,
+      status: i < k ? "SKIPPED" : i === k ? "IN_PROCESS" : "PENDING",
+      arrivedAt: i === k ? ctx.now : null,
+    }));
+    const at = steps[k];
+    const id = ctx.newId();
+    const code = formatLoadCode(o.sequence);
+    const initial: LoadSnapshot = {
+      id,
+      code,
+      revision: 0,
+      version: 1,
+      productId: o.product.id,
+      partNumber: o.product.partNumber,
+      shopOrderNumber: base.shopOrderNumber,
+      quantity: o.quantity,
+      workflowState: "IN_PROCESS",
+      qualityState: "OK",
+      inventoryState: "PRODUCTION",
+      shipmentState: "NOT_SHIPPED",
+      currentStepId: at.id,
+      steps,
+      openHolds: [],
+      pendingDiscrepancy: null,
+      activeRework: null,
+      pendingReturn: null,
+      printCount: 0,
+      referenceRoute: null,
+      trash: null,
+      hasActivity: true, // born from a conversion: it has lineage
+    };
+    const events: LoadEvent[] = [
+      {
+        type: "LOAD_CONVERSION_CREATED",
+        payload: {
+          parentLoadId: base.id,
+          parentCode: base.code,
+          parentPartNumber: base.partNumber,
+          code,
+          partNumber: o.product.partNumber,
+          shopOrderNumber: base.shopOrderNumber,
+          quantity: o.quantity,
+          routeVersionId: o.route.versionId,
+          atProcessCode: at.processCode,
+          route: steps.map((f) => ({
+            stepId: f.id,
+            position: f.position,
+            processCode: f.processCode,
+            processName: f.processName,
+            requiresQualitySeal: f.requiresQualitySeal,
+            routingSeq: f.routingSeq ?? null,
+            status: f.status as "SKIPPED" | "IN_PROCESS" | "PENDING",
+          })),
+        },
+      },
+      {
+        type: "CYCLE_SEALED",
+        payload: { stepId: at.id, processCode: at.processCode, quantity: o.quantity },
+      },
+    ];
+    if (!at.requiresQualitySeal) {
+      events.push({
+        type: "PROCESS_COMPLETED",
+        payload: { stepId: at.id, processCode: at.processCode },
+      });
+    }
+    const state = events.reduce(
+      (acc, e) => evolve(acc, e, { at: ctx.now, actorId: actor.userId }),
+      initial,
+    );
+    return {
+      state: { ...state, version: 1 },
+      frozenSteps: steps,
+      events,
+      productId: o.product.id,
+      routeVersionId: o.route.versionId,
+      lineage: {
+        parentLoadId: base.id,
+        childLoadId: id,
+        quantity: o.quantity,
+        kind: "CONVERSION",
+        childRevision: 0,
+      },
+    };
+  });
+
+  // Base: the converted pieces leave first, so the validation and completion below are of the
+  // pieces that stay (process statistics then never count the same piece twice).
+  const rest = base.quantity - total;
+  const baseEvents: LoadEvent[] = [
+    {
+      type: "LOAD_CONVERTED",
+      payload: {
+        stepId: st.id,
+        processCode: st.processCode,
+        outputs: children.map((c) => ({
+          childLoadId: c.state.id,
+          childCode: c.state.code,
+          partNumber: c.state.partNumber,
+          quantity: c.state.quantity,
+        })),
+        from: base.quantity,
+        to: rest,
+      },
+    },
+  ];
+  if (rest > 0) {
+    baseEvents.push({
+      type: "CYCLE_SEALED",
+      payload: { stepId: st.id, processCode: st.processCode, quantity: rest },
+    });
+    if (!st.requiresQualitySeal) {
+      baseEvents.push({
+        type: "PROCESS_COMPLETED",
+        payload: { stepId: st.id, processCode: st.processCode },
+      });
+    }
+  }
+  return { base: apply(base, baseEvents, actor, ctx), children };
 }
 
 // ───────────────────────── Customer return (BR-14, BR-26) ─────────────────────────
@@ -420,6 +652,8 @@ export function receiveReturn(
     printCount: 0,
     // The returned pieces went through the original's frozen route: rework reference (BR-28).
     referenceRoute: original.steps.filter((st) => st.kind === "NORMAL"),
+    trash: null,
+    hasActivity: true,
   };
   const created = apply(
     initialState,

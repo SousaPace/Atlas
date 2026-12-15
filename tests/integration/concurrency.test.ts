@@ -23,7 +23,7 @@ import {
 import { DomainError } from "@/domain/errors";
 import type { LoadCommand } from "@/domain/load/commands";
 import type { Actor } from "@/domain/load/snapshot";
-import { id, resetDb, seedBasics, testDb, type Fixture } from "./helpers";
+import { id, resetDb, seedBasics, testDb, type Fixture, enterWarehouse } from "./helpers";
 
 /**
  * Phase 9 (docs/DESIGN.md §13): every critical operation under double taps, network retries,
@@ -78,7 +78,7 @@ async function toPreWarehouse(code: string) {
 }
 async function toWarehouse(code: string) {
   await toPreWarehouse(code);
-  await exec(fx.users.wh, code, { type: "ENTER_WAREHOUSE" });
+  await enterWarehouse(db, fx.users.wh, code);
 }
 
 /** Fires the SAME request N times at once: all must answer, exactly one effect. */
@@ -195,17 +195,6 @@ const LOAD_CASES: LoadCase[] = [
     once: async (code) => {
       expect((await load(code)).quantity).toBe(140);
       expect(await db.scrapRecord.count({ where: { load: { code } } })).toBe(1);
-    },
-  },
-  {
-    name: "ENTER_WAREHOUSE",
-    who: () => fx.users.wh,
-    rival: () => fx.users.wh,
-    prepare: toPreWarehouse,
-    command: () => ({ type: "ENTER_WAREHOUSE" }),
-    once: async (code) => {
-      expect((await load(code)).inventoryState).toBe("WAREHOUSE");
-      expect(await eventCount(code, "WAREHOUSE_ENTERED")).toBe(1);
     },
   },
 ];

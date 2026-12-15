@@ -9,6 +9,7 @@ import { priceAt } from "@/infrastructure/db/prices";
 import type { Tx } from "@/infrastructure/db/types";
 import { TX_OPTIONS, makeCtx, type Deps } from "./deps";
 import { runLoadCommandInTx } from "./load-commands";
+import { removeBoxesOfEmptiedLoad } from "./warehouse-entry";
 
 /**
  * Shipments (BR-13, BR-24). WAREHOUSE builds a DRAFT, adds loads (partial quantities allowed),
@@ -294,7 +295,7 @@ export async function confirmShipmentUseCase(deps: Deps, actor: Actor, raw: unkn
           const shipment = await lockDraft(tx, req.shipmentId);
           const items = await tx.shipmentItem.findMany({
             where: { shipmentId: shipment.id },
-            include: { load: { select: { code: true, productId: true } } },
+            include: { load: { select: { id: true, code: true, productId: true } } },
             orderBy: { loadCodeSnapshot: "asc" }, // fixed lock order
           });
           const seen = new Map(req.expectedItems.map((i) => [i.itemId, i.quantity]));
@@ -318,6 +319,14 @@ export async function confirmShipmentUseCase(deps: Deps, actor: Actor, raw: unkn
               },
               clientActionId: req.clientActionId,
             });
+            // BR-47: a load that left completely takes its warehouse boxes with it.
+            await removeBoxesOfEmptiedLoad(
+              tx,
+              actor,
+              ctx.now,
+              item.load.id,
+              `Embarcada en ${shipment.number}`,
+            );
             // BR-13/BR-36: the price in force at confirmation is frozen on the item.
             // No price configured → the snapshot stays NULL (unknown), never $0 (D9).
             const price = await priceAt(tx, item.load.productId, ctx.now);

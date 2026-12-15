@@ -6,7 +6,7 @@ import { readLoadSnapshot } from "@/infrastructure/db/load-repository";
 import { inPeriod, pct, pnCond, pnUnknown, processCond, userCond, type StatsScope } from "./scope";
 
 /** Which permission clears each pending requirement (roles come from the permission matrix). */
-const REQUIREMENT_ACTION: Record<Exclude<Requirement["kind"], "NONE">, Action> = {
+const REQUIREMENT_ACTION: Record<Exclude<Requirement["kind"], "NONE" | "TRASHED">, Action> = {
   CYCLE_SEAL: "cycle.confirm",
   QUALITY_SEAL: "quality.seal",
   MOVE: "load.move",
@@ -15,7 +15,10 @@ const REQUIREMENT_ACTION: Record<Exclude<Requirement["kind"], "NONE">, Action> =
   RESOLVE_DISCREPANCY: "quantity.resolveIncrease",
 };
 
-export const REQUIREMENT_LABELS: Record<Exclude<Requirement["kind"], "NONE">, string> = {
+export const REQUIREMENT_LABELS: Record<
+  Exclude<Requirement["kind"], "NONE" | "TRASHED">,
+  string
+> = {
   CYCLE_SEAL: "Validación Cycle Counter",
   QUALITY_SEAL: "Sello de Calidad",
   MOVE: "Mover (montacargas)",
@@ -184,6 +187,7 @@ export async function pendingByRole(db: PrismaClient, s: StatsScope) {
   if (pnUnknown(s)) return [];
   const live = await db.load.findMany({
     where: {
+      trashedAt: null, // BR-45
       workflowState: { notIn: ["DEPLETED", "CLOSED"] },
       inventoryState: { not: "OUT" },
       ...(s.productId ? { productId: s.productId } : {}),
@@ -191,12 +195,13 @@ export async function pendingByRole(db: PrismaClient, s: StatsScope) {
     },
     select: { id: true },
   });
-  const kinds = new Map<Exclude<Requirement["kind"], "NONE">, number>();
+  const kinds = new Map<Exclude<Requirement["kind"], "NONE" | "TRASHED">, number>();
   for (let i = 0; i < live.length; i += 20) {
     const snaps = await Promise.all(live.slice(i, i + 20).map((l) => readLoadSnapshot(db, l.id)));
     for (const snap of snaps) {
       const r = nextRequirement(snap);
-      if (r.kind !== "NONE") kinds.set(r.kind, (kinds.get(r.kind) ?? 0) + 1);
+      if (r.kind !== "NONE" && r.kind !== "TRASHED")
+        kinds.set(r.kind, (kinds.get(r.kind) ?? 0) + 1);
     }
   }
   return [...kinds.entries()].map(([kind, loads]) => ({

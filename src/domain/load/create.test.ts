@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DomainError } from "../errors";
-import { createLoad } from "./create";
+import { MAX_ROUTE_STEPS, createLoad } from "./create";
 import { CC, QA, ROUTE_WITH_900, step, testCtx } from "../testing/fixtures";
 
 const base = {
@@ -36,22 +36,42 @@ describe("createLoad", () => {
   });
 
   it.each(["SYSTEM", "REVIEW_REQUIRED"] as const)(
-    "BR-48: no load on a route with %s steps (behavior not defined yet; nothing assumed)",
+    "a route with %s steps still creates the load, class frozen as is (OLY-013, former BR-48 lock)",
     (stepClass) => {
       const route = [
         step(1, "42CM000", ""),
         { ...step(2, "42OT999", "System Generated Inventory"), stepClass },
       ];
-      let err: unknown = null;
-      try {
-        createLoad({ ...base, route: { versionId: "rv", steps: route } }, CC, testCtx());
-      } catch (e) {
-        err = e;
-      }
-      expect(err).toBeInstanceOf(DomainError);
-      expect((err as DomainError).message).toMatch(new RegExp(`42OT999 ${stepClass}.*BR-48`));
+      const { state, frozenSteps } = createLoad(
+        { ...base, route: { versionId: "rv", steps: route } },
+        CC,
+        testCtx(),
+      );
+      expect(state.code).toBe("LOAD-000042");
+      expect(frozenSteps.map((s) => s.stepClass)).toEqual(["OPERATIONAL", stepClass]);
     },
   );
+
+  it("an inactive process or a route over the route-publishing limit does not block the load (OLY-013)", () => {
+    const inactive = [step(1, "100", "A"), { ...step(2, "200", "B"), processActive: false }];
+    expect(
+      createLoad({ ...base, route: { versionId: "rv", steps: inactive } }, CC, testCtx())
+        .frozenSteps,
+    ).toHaveLength(2);
+    const long = Array.from({ length: MAX_ROUTE_STEPS + 1 }, (_, i) => step(i + 1, `P${i}`, ""));
+    expect(
+      createLoad({ ...base, route: { versionId: "rv", steps: long } }, CC, testCtx()).frozenSteps,
+    ).toHaveLength(MAX_ROUTE_STEPS + 1);
+  });
+
+  it("an inactive product does not block the load (OLY-013, former BR-38 lock)", () => {
+    const { state } = createLoad(
+      { ...base, product: { ...base.product, active: false } },
+      CC,
+      testCtx(),
+    );
+    expect(state.code).toBe("LOAD-000042");
+  });
 
   it("orders by sequence regardless of input order", () => {
     const route = [step(30, "300", "C"), step(10, "100", "A"), step(20, "200", "B")];
@@ -93,7 +113,6 @@ describe("createLoad", () => {
     [{ quantity: 0 }, "INVALID_INPUT"],
     [{ quantity: 1.5 }, "INVALID_INPUT"],
     [{ shopOrderNumber: "  " }, "INVALID_INPUT"],
-    [{ product: { id: "p", partNumber: "PN", active: false } }, "INVALID_STATE"],
     [{ route: { versionId: "rv", steps: [] } }, "INVALID_STATE"],
   ])("rejects invalid input %o", (patch, code) => {
     try {

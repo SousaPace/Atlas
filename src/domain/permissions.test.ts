@@ -31,7 +31,12 @@ describe("permission matrix", () => {
     const allowed = Object.entries(PERMISSIONS)
       .filter(([, roles]) => (roles as readonly string[]).includes("ADMIN_READONLY"))
       .map(([a]) => a);
-    expect(allowed.sort()).toEqual(["admin.view", "load.view", "stats.view"]);
+    expect(allowed.sort()).toEqual([
+      "admin.view",
+      "load.view",
+      "stats.view",
+      "warehouse.boxes.view",
+    ]);
     expect(isReadOnlyRole("ADMIN_READONLY")).toBe(true);
     expect(isReadOnlyRole("ADMIN")).toBe(false);
   });

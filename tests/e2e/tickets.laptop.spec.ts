@@ -14,23 +14,25 @@ test("CC creates a load and prints its 100×150 ticket", async ({ page }) => {
   await page.keyboard.press("Enter"); // jumps to quantity, does not submit
   await expect(page.getByLabel(/Cantidad inicial/)).toBeFocused();
   await page.getByLabel(/Cantidad inicial/).fill("175");
-  await page.getByRole("button", { name: "CREAR CARGA Y TICKET" }).click();
-  await page.waitForURL(/\/tickets\/LOAD-\d{6}\?nueva=1/);
-  const code = /LOAD-\d{6}/.exec(page.url())![0];
+  // Created AND printed on this same screen (user, 2026-12-09): no navigation.
+  await page.evaluate(() => (window.print = () => {}));
+  await page.getByRole("button", { name: "CREAR CARGA E IMPRIMIR TICKET" }).click();
+  const done = page.getByText(/✓ Carga LOAD-\d{6} creada e impresión registrada\./);
+  await expect(done).toBeVisible();
+  await expect(page).toHaveURL(/\/tickets\/nuevo$/);
+  const code = /LOAD-\d{6}/.exec((await done.textContent())!)![0];
 
   const label = page.getByLabel(`Ticket ${code}`);
   await expect(label).toContainText("SO-777");
   await expect(label).not.toContainText("SO SO-777");
   await expect(label).toContainText("PN AL-4471-A");
-  await expect(label).toContainText("Impreso por Carlos Ruiz");
+  await expect(label).toContainText(code);
+  await expect(label).not.toContainText("Impreso por"); // only SO, PN, barcode and load id
   await expect(label).not.toContainText("175"); // quantity is never printed
-  await expect(label.locator("svg")).toHaveCount(2); // QR + Code 128
+  await expect(label.locator("svg")).toHaveCount(1); // Code 128 only, no QR
   const box = await label.boundingBox();
-  expect(Math.round((box!.width / box!.height) * 100) / 100).toBe(0.67); // 100 × 150 mm portrait
+  expect(Math.round((box!.width / box!.height) * 100) / 100).toBe(1.5); // read landscape: 150 × 100 mm
 
-  await page.evaluate(() => (window.print = () => {}));
-  await page.getByRole("button", { name: "IMPRIMIR" }).click();
-  await expect(page.getByText("Impresión registrada.")).toBeVisible();
   const ev = await sql(
     "SELECT payload FROM load_event e JOIN load l ON l.id = e.load_id WHERE l.code = $1 AND type = 'TICKET_PRINTED'",
     [code],

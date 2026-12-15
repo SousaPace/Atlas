@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { SESSION_COOKIE, login, logout } from "@/infrastructure/auth/sessions";
 import { prisma } from "@/infrastructure/db/prisma";
+import { homeFor } from "@/app/lib/session";
 
 export type LoginState = { error?: string; username?: string };
 
@@ -41,7 +42,9 @@ export async function loginAction(_prev: LoginState, form: FormData): Promise<Lo
     path: "/",
     expires: result.user.expiresAt, // dies with the shift
   });
-  redirect("/");
+  // Straight to the role home: going through "/" renders Home inside the action
+  // response, which trips React's dev perf tracks (negative timestamp).
+  redirect(homeFor(result.user));
 }
 
 export async function logoutAction() {

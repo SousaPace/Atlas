@@ -7,6 +7,8 @@ export type Deps = {
   db: PrismaClient;
   clock?: () => Date;
   newId?: () => string;
+  /** Extra keys for every audit_log.metadata the call writes (e.g. `olympus` for the admin API). */
+  auditMetadata?: Record<string, unknown>;
 };
 
 export function makeCtx(deps: Deps): Ctx {

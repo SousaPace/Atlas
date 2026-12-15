@@ -41,6 +41,20 @@ export const PERMISSIONS = {
   "return.register": ["QUALITY", "SUPERADMIN"], // BR-14
   "return.disposition": ["QUALITY", "SUPERADMIN"], // BR-14
   "pn.correct": ["ADMIN", "SUPERADMIN"], // BR-11
+  "load.convert": ["CYCLE_COUNTER", "SUPERADMIN"], // BR-46: base part → -M# variants at machining
+  "load.trash": ["ADMIN", "SUPERADMIN"], // BR-45: send to trash, restore, purge (password required)
+  // FG/WIP warehouse boxes (taken over from Argos 2026-12-11, same roles that captured there)
+  "warehouse.boxes.view": [
+    "ADMIN",
+    "ADMIN_READONLY",
+    "CYCLE_COUNTER",
+    "QUALITY",
+    "FORKLIFT",
+    "WAREHOUSE",
+    "RCV",
+    "SUPERADMIN",
+  ],
+  "warehouse.boxes.manage": ["WAREHOUSE", "ADMIN", "SUPERADMIN"],
   // ADMIN_READONLY sees every admin screen and download, and can change nothing: it is in no
   // other list of this matrix.
   "admin.view": ["ADMIN", "ADMIN_READONLY", "SUPERADMIN"],
@@ -71,6 +85,10 @@ export const ACTION_LABELS: Record<Action, string> = {
   "return.register": "registrar devoluciones",
   "return.disposition": "decidir la disposición de devoluciones",
   "pn.correct": "corregir número de parte",
+  "load.convert": "convertir piezas a su variante M (M1, M2…) en maquinado",
+  "load.trash": "mandar cargas al basurero, reactivarlas o eliminarlas",
+  "warehouse.boxes.view": "consultar el almacén FG/WIP",
+  "warehouse.boxes.manage": "capturar, editar, reubicar o dar de baja cajas del almacén",
   "admin.view": "ver administración",
   "stats.view": "ver estadísticas",
   "config.manage": "cambiar configuración",

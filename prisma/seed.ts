@@ -128,8 +128,8 @@ async function main() {
   });
 
   // MOCK part numbers with routes built from the plant's sequences; routing_seq = the numeric
-  // part of the code (may repeat inside a route). 299 (SYSTEM) is left out: routes with SYSTEM
-  // steps cannot create loads until BR-48 is decided.
+  // part of the code (may repeat inside a route). 299 (SYSTEM) is left out: what a SYSTEM step
+  // does on the floor is still undecided (BR-48).
   const products: [string, string, string, string[]][] = [
     ["AL-4471-A", "Carcasa transmisión", "38.50", ["100", "200", "300A", "325C", "381", "900"]],
     ["AL-5520-B", "Tapa de válvulas", "12.75", ["100", "200", "300A", "900"]],

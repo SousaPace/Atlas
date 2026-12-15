@@ -20,6 +20,7 @@
     "db:seed": "prisma db seed",
     "db:reset": "prisma migrate reset --force && prisma db seed",
     "catalog:import": "tsx scripts/catalog-import.ts",
+    "warehouse:import": "tsx scripts/warehouse-import.ts",
     "user:create": "tsx scripts/create-user.ts",
     "postinstall": "prisma generate",
     "check": "pnpm lint && pnpm typecheck && pnpm test",

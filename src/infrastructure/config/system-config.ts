@@ -16,18 +16,32 @@ export const shiftScheduleSchema = z.object({
 });
 
 export const printingConfigSchema = z.object({
-  /** BROWSER: print dialog on the laptop (Zebra Windows driver). NETWORK_ZPL: raw ZPL to port 9100. */
-  mode: z.enum(["BROWSER", "NETWORK_ZPL"]),
+  /**
+   * BROWSER: print dialog on the laptop (Zebra Windows driver). NETWORK_ZPL: raw ZPL to port 9100.
+   * WINDOWS_ZPL: raw ZPL to a Windows print queue of the PC that runs the Atlas server (a Zebra
+   * plugged in by USB, e.g. "ZDesigner ZT410-203dpi ZPL").
+   */
+  mode: z.enum(["BROWSER", "NETWORK_ZPL", "WINDOWS_ZPL"]),
   host: z.string().nullable(),
+  /** WINDOWS_ZPL only: exact Windows queue name. Absent in values saved before 2026-12-14. */
+  queue: z.string().trim().min(1).max(200).nullable().default(null),
   port: z.number().int().min(1).max(65535),
   dpi: z.union([z.literal(203), z.literal(300)]),
   darkness: z.number().int().min(-30).max(30),
 });
 export type PrintingConfig = z.infer<typeof printingConfigSchema>;
 
+/** The Zebra the server can send to directly (network or USB queue), as shown to the operator. */
+export function directZebraLabel(cfg: PrintingConfig): string | null {
+  if (cfg.mode === "NETWORK_ZPL" && cfg.host) return cfg.host;
+  if (cfg.mode === "WINDOWS_ZPL" && cfg.queue) return `${cfg.queue} (USB)`;
+  return null;
+}
+
 export const DEFAULT_PRINTING: PrintingConfig = {
   mode: "BROWSER",
   host: null,
+  queue: null,
   port: 9100,
   dpi: 203,
   darkness: 0,

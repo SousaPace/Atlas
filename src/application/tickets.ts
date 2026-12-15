@@ -6,7 +6,11 @@ import type { Actor } from "@/domain/load/snapshot";
 import { assertCan } from "@/domain/permissions";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getPlantTimeZone } from "@/infrastructure/config/shift-schedule";
-import { getConfig } from "@/infrastructure/config/system-config";
+import {
+  directZebraLabel,
+  getConfig,
+  type PrintingConfig,
+} from "@/infrastructure/config/system-config";
 import type { TicketData } from "@/infrastructure/printing/ticket-layout";
 import { buildTicketZpl } from "@/infrastructure/printing/zpl";
 import { formatDateTime } from "@/ui/format";
@@ -32,12 +36,19 @@ export async function getTicketInfo(
       code: true,
       version: true,
       inventoryState: true,
+      trashedAt: true,
       product: { select: { partNumber: true } },
       shopOrder: { select: { number: true } },
       _count: { select: { events: { where: { type: "TICKET_PRINTED" } } } },
     },
   });
   if (!load) return null;
+  if (load.trashedAt) {
+    throw new DomainError(
+      "LOAD_TRASHED",
+      `La carga ${load.code} está en el basurero; no se imprime su ticket. Un administrador puede reactivarla.`,
+    );
+  }
   // BR-27 scope: e.g. WAREHOUSE prints returns and material under its operation only.
   if (!canPrintTicket(actor.role, load)) {
     throw new DomainError(
@@ -86,20 +97,20 @@ export async function recordBrowserPrint(deps: Deps, actor: Actor, raw: unknown)
 }
 
 /**
- * Sends ZPL to the configured network Zebra, then records the print. If the printer is
- * unreachable nothing is recorded and the operator gets a clear message.
+ * Sends ZPL to the configured Zebra (network, or USB through a Windows queue), then records the
+ * print. If the printer is unreachable nothing is recorded and the operator gets a clear message.
  */
-export async function printOnNetworkZebra(
-  deps: Deps & { printerFactory: (host: string, port: number) => LabelPrinter },
+export async function printOnZebra(
+  deps: Deps & { printerFactory: (cfg: PrintingConfig) => LabelPrinter },
   actor: Actor,
   raw: unknown,
 ) {
   const req = printRequestSchema.parse(raw);
   const cfg = await getConfig(deps.db, "printing");
-  if (cfg.mode !== "NETWORK_ZPL" || !cfg.host) {
+  if (!directZebraLabel(cfg)) {
     throw new DomainError(
       "INVALID_STATE",
-      "No hay impresora Zebra de red configurada. Usa Imprimir (navegador).",
+      "No hay impresora Zebra directa configurada. Usa Imprimir (navegador).",
     );
   }
   const info = await getTicketInfo(deps.db, req.loadCode, actor);
@@ -108,11 +119,25 @@ export async function printOnNetworkZebra(
     // Validate before touching the printer: a reprint needs its reason (BR-27).
     throw new DomainError("INVALID_INPUT", "Falta capturar el motivo de la reimpresión.");
   }
-  const printer = deps.printerFactory(cfg.host, cfg.port);
+  const printer = deps.printerFactory(cfg);
   try {
     await printer.send(buildTicketZpl(info, { dpi: cfg.dpi, darkness: cfg.darkness }));
   } catch (e) {
     console.error("[print] zebra send failed", e);
+    const msg = e instanceof Error ? e.message : "";
+    const stuck = /QUEUE_STUCK (\S+ \S+)/.exec(msg);
+    if (stuck) {
+      throw new DomainError(
+        "INVALID_STATE",
+        `La cola de impresión de Windows de ${printer.name} está detenida: hay un trabajo esperando desde ${stuck[1]}. No se registró la impresión. Revisa que la Zebra no esté en pausa; si sigue igual, hay que reiniciar el servicio de impresión de Windows o la PC.`,
+      );
+    }
+    if (/STATUS_(\w+)/.test(msg)) {
+      throw new DomainError(
+        "INVALID_STATE",
+        `La impresora ${printer.name} no está lista (${/STATUS_(\w+)/.exec(msg)![1]}). Revisa pausa, etiquetas y cinta.`,
+      );
+    }
     throw new DomainError(
       "INVALID_STATE",
       `No se pudo enviar a la impresora ${printer.name}. Revisa que esté encendida y conectada.`,

@@ -48,10 +48,6 @@ test("read-only administrator: sees everything, downloads, changes nothing", asy
     await download(page, () => page.getByRole("link", { name: "Descargar Excel" }).click()),
   ).toBe("historial-LOAD-000004.xlsx");
 
-  await page.goto("/admin/configuracion");
-  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-  await expect(page.getByRole("button", { name: /^(Crear|Guardar|Programar)/ })).toHaveCount(0);
-
   await page.goto("/admin/estadisticas");
   await expect(page.getByRole("heading", { name: "Resumen ejecutivo" })).toBeVisible();
 

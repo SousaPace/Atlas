@@ -2,6 +2,7 @@ import { DomainError } from "../errors";
 import type { LoadEvent } from "../events";
 import { assertCan, can, hasAdminAuthority, type Action } from "../permissions";
 import { evolve } from "./evolve";
+import { purgeDateOf } from "./trash";
 import type { NewStep } from "../events";
 import {
   currentStep,
@@ -78,7 +79,10 @@ export type LoadCommand =
       note: string;
       /** REWORK only: process of the ORIGINAL load's frozen route to return to (BR-28). */
       returnToPosition?: number | null;
-    };
+    }
+  // BR-45: built by the trash use cases after checking the user's password.
+  | { type: "TRASH_LOAD"; reason: string }
+  | { type: "RESTORE_LOAD"; comment?: string | null };
 
 export type LoadCommandType = LoadCommand["type"];
 
@@ -102,6 +106,8 @@ const COMMAND_ACTION: Record<LoadCommandType, Action> = {
   SHIP_QUANTITY: "shipment.manage",
   RECORD_RETURN_RECEIVED: "return.register",
   DISPOSITION_RETURN: "return.disposition",
+  TRASH_LOAD: "load.trash",
+  RESTORE_LOAD: "load.trash",
 };
 
 /** Commands the floor/admin UI never offers directly (they are steps of larger use cases). */
@@ -109,7 +115,17 @@ const INTERNAL: ReadonlySet<LoadCommandType> = new Set(["SHIP_QUANTITY", "RECORD
 
 // ───────────────────────── Shared guards ─────────────────────────
 
+/** BR-45: a load in the trash admits nothing but its restore. */
+function assertNotTrashed(s: LoadSnapshot) {
+  if (!s.trash) return;
+  throw new DomainError(
+    "LOAD_TRASHED",
+    `La carga ${s.code} está en el basurero. Un administrador debe reactivarla antes de operarla.`,
+  );
+}
+
 function assertNotClosed(s: LoadSnapshot) {
+  assertNotTrashed(s); // multi-load operations (link, rework split) reach here without guard()
   if (s.workflowState === "DEPLETED") {
     throw new DomainError(
       "LOAD_CLOSED",
@@ -153,7 +169,7 @@ export function assertOperable(s: LoadSnapshot) {
 }
 
 /** Load is at a route step in production, waiting for Cycle Counter validation. */
-function requireStepAwaitingCycle(s: LoadSnapshot): StepSnapshot {
+export function requireStepAwaitingCycle(s: LoadSnapshot): StepSnapshot {
   const st = currentStep(s);
   if (s.inventoryState !== "PRODUCTION" || !st) {
     throw new DomainError(
@@ -922,7 +938,47 @@ const handlers: Handlers = {
       ];
     },
   },
+
+  TRASH_LOAD: {
+    guard: (s) => {
+      if (s.hasActivity) {
+        throw new DomainError(
+          "INVALID_STATE",
+          `La carga ${s.code} ya tiene actividad (sellos, movimientos, cambios de cantidad, HOLD, scrap, retrabajo, enlaces, conteos o embarques). Solo se pueden mandar al basurero cargas recién creadas.`,
+        );
+      }
+    },
+    run: (_s, cmd, _actor, ctx) => [
+      {
+        type: "LOAD_TRASHED",
+        payload: {
+          reason: nonBlank(cmd.reason, "el motivo"),
+          purgeAt: purgeDateOf(ctx.now).toISOString(),
+        },
+      },
+    ],
+  },
+
+  RESTORE_LOAD: {
+    guard: (s) => {
+      if (!s.trash) {
+        throw new DomainError("INVALID_STATE", `La carga ${s.code} no está en el basurero.`);
+      }
+    },
+    run: (s, cmd) => [
+      {
+        type: "LOAD_RESTORED",
+        payload: { trashedAt: s.trash!.at.toISOString(), comment: optional(cmd.comment) },
+      },
+    ],
+  },
 };
+
+/** State preconditions of a command, with the trash rule (BR-45) applied to all of them. */
+function guard(s: LoadSnapshot, type: LoadCommandType, actor: Pick<Actor, "role">) {
+  if (type !== "RESTORE_LOAD") assertNotTrashed(s);
+  handlers[type].guard(s, actor);
+}
 
 /**
  * Decides a command against the current snapshot. Throws DomainError on any violation.
@@ -936,7 +992,7 @@ export function handleLoadCommand(
 ): Decision {
   assertCan(actor.role, COMMAND_ACTION[cmd.type]);
   const handler = handlers[cmd.type] as Handler<LoadCommand>;
-  handler.guard(s, actor);
+  guard(s, cmd.type, actor);
   const events = handler.run(s, cmd, actor, ctx);
   const state = events.reduce(
     (acc, e) => evolve(acc, e, { at: ctx.now, actorId: actor.userId }),
@@ -950,7 +1006,7 @@ export function availableCommands(s: LoadSnapshot, actor: Pick<Actor, "role">): 
   return (Object.keys(handlers) as LoadCommandType[]).filter((type) => {
     if (INTERNAL.has(type) || !can(actor.role, COMMAND_ACTION[type])) return false;
     try {
-      handlers[type].guard(s, actor);
+      guard(s, type, actor);
       return true;
     } catch {
       return false;
@@ -966,7 +1022,7 @@ export function blockedReason(
 ): string | null {
   try {
     assertCan(actor.role, COMMAND_ACTION[type]);
-    handlers[type].guard(s, actor);
+    guard(s, type, actor);
     return null;
   } catch (e) {
     return e instanceof DomainError ? e.message : "Operación no disponible.";
