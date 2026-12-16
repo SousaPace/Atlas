@@ -43,7 +43,7 @@ test("read-only administrator: sees everything, downloads, changes nothing", asy
   await page.goto("/admin/cargas/LOAD-000004");
   await expect(page.getByRole("heading", { name: "Historial (inmutable)" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Acciones de administrador" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /LIBERAR HOLD/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /LIBERAR HOLD/i })).toHaveCount(0);
   expect(
     await download(page, () => page.getByRole("link", { name: "Descargar Excel" }).click()),
   ).toBe("historial-LOAD-000004.xlsx");

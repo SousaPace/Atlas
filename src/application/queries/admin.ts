@@ -177,8 +177,8 @@ export async function getDashboard(
        WHERE l.workflow_state NOT IN ('DEPLETED','CLOSED') AND l.inventory_state = 'PRODUCTION'
          AND l.trashed_at IS NULL
          AND NOT EXISTS (SELECT 1 FROM load_route_step s WHERE s.load_id = l.id AND s.position > cs.position AND s.status = 'PENDING'
-                           AND s.process_code_snapshot <> '42SH000')`.then(
-      (ids) => list({ id: { in: ids.map((x) => x.id) } }),
+                           AND s.process_code_snapshot <> '42SH000')`.then((ids) =>
+      list({ id: { in: ids.map((x) => x.id) } }),
     ),
   ]);
 
@@ -466,8 +466,13 @@ export async function getLoadDetail(db: PrismaClient, rawCode: string) {
     createdBy: name(load.createdById),
     stages,
     steps: load.steps.map((s) => ({
+      id: s.id,
       position: s.position,
       label: `${s.processCodeSnapshot} ${s.processNameSnapshot}`,
+      processCode: s.processCodeSnapshot,
+      processName: s.processNameSnapshot,
+      /** BR-55: someone confirmed the load was physically at this step. */
+      locationConfirmedAt: iso(s.locationConfirmedAt),
       kind: s.kind,
       isShip: isShipStep({ processCode: s.processCodeSnapshot }),
       status: s.status,

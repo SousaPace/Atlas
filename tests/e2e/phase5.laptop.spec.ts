@@ -47,11 +47,12 @@ test("admin corrects a PN; the frozen route is untouched and genealogy is visibl
     .locator("..")
     .locator("..")
     .innerText();
-  await page.getByRole("button", { name: "CORREGIR NÚMERO DE PARTE" }).click();
+  await page.getByRole("button", { name: "Más acciones" }).click();
+  await page.getByRole("menuitem", { name: "Corregir número de parte" }).click();
   await page.getByLabel("Número de parte correcto").selectOption("AL-9902-E");
   await page.getByLabel("Motivo de la corrección").fill("Etiqueta equivocada");
   await expect(page.getByText(/La ruta congelada NO cambia/)).toBeVisible();
-  await page.getByRole("button", { name: "CONFIRMAR", exact: true }).click();
+  await page.getByRole("button", { name: "Confirmar: Corregir número de parte" }).click();
   await expect(page.getByText(/— registrado\./)).toBeVisible();
   await expect(page.getByText("Número de parte corregido", { exact: true })).toBeVisible();
   const routeAfter = await page

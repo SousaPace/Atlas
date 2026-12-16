@@ -37,7 +37,7 @@ test("load detail shows route, seals, holds and the immutable timeline", async (
   await expect(
     page.getByText("900 fg (producto terminado) → Almacén (por confirmar entrada)"),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: /LIBERAR HOLD/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Liberar HOLD/ })).toBeVisible();
   // the timeline offers no edit/delete controls
   await expect(page.getByRole("button", { name: /editar|eliminar|borrar/i })).toHaveCount(0);
 });
