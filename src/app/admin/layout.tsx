@@ -1,6 +1,8 @@
 import { Eye } from "lucide-react";
 import { requirePermission } from "@/app/lib/session";
-import { isReadOnlyRole } from "@/domain/permissions";
+import { unreadNewsCount } from "@/application/queries/news";
+import { can, isReadOnlyRole } from "@/domain/permissions";
+import { prisma } from "@/infrastructure/db/prisma";
 import { AppHeader } from "@/ui/app-header";
 import { Banner } from "@/ui/kit";
 import { ContextNav } from "@/ui/nav";
@@ -10,6 +12,10 @@ import { AdminSearch } from "./admin-search";
 export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
   const user = await requirePermission("admin.view");
   const readOnly = isReadOnlyRole(user.role);
+  // BR-57: news for ADMIN/SUPERADMIN, with the unread count on the tab.
+  const news = can(user.role, "news.view")
+    ? await unreadNewsCount(prisma, user.userId, new Date())
+    : null;
   return (
     <>
       <AppHeader user={user} />
@@ -24,6 +30,16 @@ export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
               { href: "/admin/inventario-fisico", label: "Inventario físico", icon: "fisico" },
               { href: "/admin/estadisticas", label: "Estadísticas", icon: "estadisticas" },
               { href: "/admin/basurero", label: "Basurero", icon: "basurero" },
+              ...(news !== null
+                ? [
+                    {
+                      href: "/admin/noticias",
+                      label: "Noticias",
+                      icon: "noticias" as const,
+                      badge: news,
+                    },
+                  ]
+                : []),
             ]}
           />
         </div>

@@ -1,0 +1,212 @@
+import type { PrismaClient } from "@/generated/prisma/client";
+
+/**
+ * BR-57 (2026-12-16, owner's decision): "Noticias" for ADMIN/SUPERADMIN — every error,
+ * discrepancy and alert, as notifications. Read-only view over what Atlas already records (load
+ * events and audit log); the only state of its own is up to when each user has read them.
+ */
+
+export type NewsCategory = "ERROR" | "DISCREPANCY" | "NOTICE";
+
+export type NewsItem = {
+  id: string;
+  category: NewsCategory;
+  title: string;
+  detail: string;
+  /** Load it is about (links to its detail), when there is one. */
+  loadCode: string | null;
+  by: string | null;
+  at: string;
+};
+
+type Payload = Record<string, unknown>;
+const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+const n = (v: unknown) => Number(v ?? 0).toLocaleString("es-MX");
+
+/** Load events that are news, with how they read. null = this one is not news. */
+const EVENT_NEWS: Record<
+  string,
+  (p: Payload) => { category: NewsCategory; title: string; detail: string } | null
+> = {
+  LOAD_MISPLACED_REPORTED: (p) => ({
+    category: "ERROR",
+    title: "Carga fuera de lugar",
+    detail: `Debía estar en ${str(p.expectedLabel)}; el Cycle Counter la encontró en ${str(p.reportedLabel)}${p.note ? ` · ${str(p.note)}` : ""}`,
+  }),
+  HOLD_CREATED: (p) => ({
+    category: "ERROR",
+    title: "Carga retenida (HOLD)",
+    detail: `${str(p.reason)} · en ${str(p.location)}${p.comment ? ` · ${str(p.comment)}` : ""}`,
+  }),
+  LOAD_DEPLETED: (p) => ({
+    category: "ERROR",
+    title: "Carga quedó en 0 piezas",
+    detail: str(p.reason),
+  }),
+  QUANTITY_INCREASE_REQUESTED: (p) => ({
+    category: "DISCREPANCY",
+    title: "Aumento de cantidad por aprobar",
+    detail: `${n(p.from)} → ${n(p.proposed)} pzs (+${n(p.delta)})${p.processCode ? ` en ${str(p.processCode)}` : ""} · ${str(p.reason)}`,
+  }),
+  QUANTITY_ADJUSTED: (p) =>
+    p.cause === "DECREASE_BY_CC"
+      ? {
+          category: "DISCREPANCY",
+          title: "Faltan piezas en el conteo",
+          detail: `${n(p.from)} → ${n(p.to)} pzs (${n(p.delta)})${p.processCode ? ` en ${str(p.processCode)}` : ""}${p.reason ? ` · ${str(p.reason)}` : ""}`,
+        }
+      : null,
+  SCRAP_RECORDED: (p) => ({
+    category: "DISCREPANCY",
+    title: "Scrap registrado",
+    detail: `${n(p.quantity)} pzs en ${str(p.location)} · ${str(p.reason)}`,
+  }),
+  VALIDATION_CANCELLED: (p) => ({
+    category: "NOTICE",
+    title: "No se pudo validar",
+    detail: str(p.reason),
+  }),
+  SHOP_ORDER_PN_DIFFERS: (p) => ({
+    category: "NOTICE",
+    title: "Shop Order con otro número de parte",
+    detail: `SO ${str(p.shopOrderNumber)} ya tenía ${(p.otherPartNumbers as string[] | undefined)?.join(", ") ?? ""}; esta carga es ${str(p.partNumber)}`,
+  }),
+  SHIP_STEP_REOPENED: (p) => ({
+    category: "NOTICE",
+    title: "Caja bajada del camión",
+    detail: `${str(p.shipmentNumber)} · ${str(p.reason)}`,
+  }),
+  RETURN_RECEIVED: (p) => ({
+    category: "NOTICE",
+    title: "Devolución de cliente",
+    detail: `${n(p.quantity)} pzs de ${str(p.shipmentNumber)} · ${str(p.reason)} · nueva carga ${str(p.returnLoadCode)}`,
+  }),
+  TICKET_PRINTED: (p) =>
+    p.reprint
+      ? { category: "NOTICE", title: "Ticket reimpreso", detail: str(p.reason) || "Sin motivo" }
+      : null,
+};
+
+/** Audit-log actions that are news. */
+const AUDIT_NEWS: Record<
+  string,
+  (m: Payload) => { category: NewsCategory; title: string; detail: string; loadCode: string | null }
+> = {
+  DOCK_WRONG_TRUCK: (m) => ({
+    category: "ERROR",
+    title: "Caja en el camión equivocado",
+    detail: `${str(m.loadCode)} no va en ${str(m.shipmentNumber)}${m.dock ? ` (andén ${str(m.dock)})` : ""}: se rechazó el escaneo`,
+    loadCode: m.loadCode ? str(m.loadCode) : null,
+  }),
+  TICKET_PRINT_FAILED: (m) => ({
+    category: "ERROR",
+    title: "Falló la impresión del ticket",
+    detail: `${str(m.printer)}${m.error ? ` · ${str(m.error)}` : ""}`,
+    loadCode: m.loadCode ? str(m.loadCode) : null,
+  }),
+  SYSTEM_JOB_FAILED: (m) => ({
+    category: "ERROR",
+    title: "Falló un proceso automático",
+    detail: `Reprogramación de embarques tarde · ${str(m.error)}`,
+    loadCode: null,
+  }),
+  TRASH_PASSWORD_FAILED: () => ({
+    category: "ERROR",
+    title: "Contraseña incorrecta en una acción protegida",
+    detail: "Basurero o acomodar carga",
+    loadCode: null,
+  }),
+  SHIPMENT_RESCHEDULED: (m) => ({
+    category: "NOTICE",
+    title: "Embarque reprogramado por tarde",
+    detail: `${str(m.number)} · andén ${str(m.dock)}`,
+    loadCode: null,
+  }),
+};
+
+export const NEWS_DAYS = 30;
+const LIMIT = 300;
+
+export async function getNews(db: PrismaClient, now: Date): Promise<NewsItem[]> {
+  const since = new Date(now.getTime() - NEWS_DAYS * 24 * 3600_000);
+  const [events, audits] = await Promise.all([
+    db.loadEvent.findMany({
+      where: { type: { in: Object.keys(EVENT_NEWS) }, occurredAt: { gte: since } },
+      orderBy: { id: "desc" },
+      take: LIMIT * 2,
+      select: {
+        id: true,
+        type: true,
+        occurredAt: true,
+        actorId: true,
+        payload: true,
+        load: { select: { code: true } },
+      },
+    }),
+    db.auditLog.findMany({
+      where: { action: { in: Object.keys(AUDIT_NEWS) }, createdAt: { gte: since } },
+      orderBy: { id: "desc" },
+      take: LIMIT,
+      select: { id: true, action: true, createdAt: true, actorId: true, metadata: true },
+    }),
+  ]);
+  const ids = [
+    ...new Set([...events, ...audits].map((x) => x.actorId).filter((x): x is string => !!x)),
+  ];
+  const users = await db.user.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, displayName: true },
+  });
+  const name = (id: string | null) =>
+    id ? (users.find((u) => u.id === id)?.displayName ?? "—") : null;
+
+  const items: NewsItem[] = [];
+  for (const e of events) {
+    const m = EVENT_NEWS[e.type]?.((e.payload ?? {}) as Payload);
+    if (!m) continue;
+    items.push({
+      id: `e${e.id}`,
+      ...m,
+      loadCode: e.load.code,
+      by: name(e.actorId),
+      at: e.occurredAt.toISOString(),
+    });
+  }
+  for (const a of audits) {
+    const m = AUDIT_NEWS[a.action]((a.metadata ?? {}) as Payload);
+    items.push({
+      id: `a${a.id}`,
+      ...m,
+      by: name(a.actorId) ?? "Sistema",
+      at: a.createdAt.toISOString(),
+    });
+  }
+  return items.sort((x, y) => y.at.localeCompare(x.at)).slice(0, LIMIT);
+}
+
+/** Up to when the user has read the news (null = never: everything in the window is unread). */
+export async function newsSeenUntil(db: PrismaClient, userId: string): Promise<Date | null> {
+  const row = await db.newsSeen.findUnique({ where: { userId } });
+  return row?.seenUntil ?? null;
+}
+
+/** Unread news for the badge (same rules as getNews, counted after the user's mark). */
+export async function unreadNewsCount(
+  db: PrismaClient,
+  userId: string,
+  now: Date,
+): Promise<number> {
+  const seen = await newsSeenUntil(db, userId);
+  const since = new Date(now.getTime() - NEWS_DAYS * 24 * 3600_000);
+  const from = seen && seen > since ? seen : since;
+  const items = await getNews(db, now);
+  return items.filter((i) => new Date(i.at) > from).length;
+}
+
+export async function markNewsRead(db: PrismaClient, userId: string, until: Date) {
+  await db.newsSeen.upsert({
+    where: { userId },
+    create: { userId, seenUntil: until },
+    update: { seenUntil: until },
+  });
+}

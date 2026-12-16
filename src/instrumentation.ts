@@ -26,7 +26,20 @@ export async function register() {
             `[andenes] ${m.number} tarde → andén ${m.dock} ${m.windowStart.toISOString()}`,
           );
       })
-      .catch((e) => console.error("[andenes] reprogramación de embarques tarde falló", e));
+      .catch((e) => {
+        console.error("[andenes] reprogramación de embarques tarde falló", e);
+        // BR-57: a failing background job shows up in the admins' news.
+        void prisma.auditLog
+          .create({
+            data: {
+              action: "SYSTEM_JOB_FAILED",
+              entityType: "system",
+              entityId: "reprogramar-embarques-tarde",
+              metadata: { error: (e instanceof Error ? e.message : String(e)).slice(0, 500) },
+            },
+          })
+          .catch(() => undefined);
+      });
   setTimeout(reschedule, 30_000).unref();
   setInterval(reschedule, 60_000).unref();
 }

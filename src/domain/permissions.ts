@@ -67,6 +67,8 @@ export const PERMISSIONS = {
   // ADMIN_READONLY sees every admin screen and download, and can change nothing: it is in no
   // other list of this matrix.
   "admin.view": ["ADMIN", "ADMIN_READONLY", "SUPERADMIN"],
+  // BR-57 (2026-12-16): news — every error, discrepancy and alert, as notifications.
+  "news.view": ["ADMIN", "SUPERADMIN"],
   "stats.view": ["ADMIN", "ADMIN_READONLY", "SUPERADMIN"],
   "config.manage": ["ADMIN", "SUPERADMIN"],
 } as const satisfies Record<string, readonly Role[]>;
@@ -103,6 +105,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   "warehouse.boxes.view": "consultar el almacén FG/WIP",
   "warehouse.boxes.manage": "capturar, editar, reubicar o dar de baja cajas del almacén",
   "admin.view": "ver administración",
+  "news.view": "ver las noticias (errores, discrepancias y avisos)",
   "stats.view": "ver estadísticas",
   "config.manage": "cambiar configuración",
 };

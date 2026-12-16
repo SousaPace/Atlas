@@ -161,7 +161,41 @@ export const loadAtDockSchema = z.object({
  * Scans a load onto the truck at a dock: ticks it off in the dock's current shipment. A load
  * that is not planned for that truck is refused (it must not go). Scanning it again is a no-op.
  */
+/**
+ * BR-57: a box scanned onto the wrong truck is refused (and nothing changes); the attempt is
+ * recorded apart so administration sees it in the news.
+ */
 export async function loadAtDockUseCase(deps: Deps, actor: Actor, raw: unknown) {
+  try {
+    return await loadAtDock(deps, actor, raw);
+  } catch (e) {
+    const display =
+      e instanceof DomainError
+        ? (e.details?.display as
+            { kind?: string; loadCode?: string; shipmentNumber?: string } | undefined)
+        : undefined;
+    if (display?.kind === "WRONG_TRUCK") {
+      await deps.db.auditLog
+        .create({
+          data: {
+            actorId: actor.userId,
+            action: "DOCK_WRONG_TRUCK",
+            entityType: "shipment",
+            entityId: display.shipmentNumber ?? "—",
+            metadata: {
+              loadCode: display.loadCode ?? null,
+              shipmentNumber: display.shipmentNumber ?? null,
+              dock: (raw as { dock?: unknown })?.dock ?? null,
+            },
+          },
+        })
+        .catch(() => undefined);
+    }
+    throw e;
+  }
+}
+
+async function loadAtDock(deps: Deps, actor: Actor, raw: unknown) {
   assertCan(actor.role, "shipment.load");
   const parsed = loadAtDockSchema.safeParse(raw);
   if (!parsed.success) {

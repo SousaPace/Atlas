@@ -125,6 +125,18 @@ export async function printOnZebra(
   } catch (e) {
     console.error("[print] zebra send failed", e);
     const msg = e instanceof Error ? e.message : "";
+    // BR-57: administration sees every failed print in the news.
+    await deps.db.auditLog
+      .create({
+        data: {
+          actorId: actor.userId,
+          action: "TICKET_PRINT_FAILED",
+          entityType: "load",
+          entityId: req.loadCode,
+          metadata: { loadCode: req.loadCode, printer: printer.name, error: msg.slice(0, 500) },
+        },
+      })
+      .catch(() => undefined);
     const stuck = /QUEUE_STUCK (\S+ \S+)/.exec(msg);
     if (stuck) {
       throw new DomainError(

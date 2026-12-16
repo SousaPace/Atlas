@@ -990,6 +990,14 @@ model LoadEvent {
 }
 
 /// Append-only audit log for every critical operation (including configuration).
+/// BR-57: up to when each admin has read the news (Noticias). Everything after is unread.
+model NewsSeen {
+  userId    String   @id @map("user_id") @db.Uuid
+  seenUntil DateTime @map("seen_until") @db.Timestamptz(6)
+
+  @@map("news_seen")
+}
+
 model AuditLog {
   id             BigInt   @id @default(autoincrement())
   actorId        String?  @map("actor_id") @db.Uuid

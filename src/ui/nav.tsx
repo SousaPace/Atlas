@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Bell,
   ChartNoAxesCombined,
   ClipboardList,
   Boxes,
@@ -33,6 +34,7 @@ const ICONS = {
   fisico: ClipboardList,
   estadisticas: ChartNoAxesCombined,
   basurero: Trash2,
+  noticias: Bell,
 } satisfies Record<string, LucideIcon>;
 
 export type NavTab = {
@@ -43,6 +45,8 @@ export type NavTab = {
   match?: string[];
   /** Exact match only (the dashboard is /admin, not every /admin/…). */
   exact?: boolean;
+  /** Count shown next to the label (e.g. unread news); 0/absent = nothing. */
+  badge?: number;
 };
 
 function isActive(tab: NavTab, pathname: string, all: NavTab[]): boolean {
@@ -175,6 +179,14 @@ export function ContextNav({ tabs, label }: { tabs: NavTab[]; label: string }) {
                 {t.label}
               </span>
             </span>
+            {!!t.badge && (
+              <span
+                className="tabular rounded-full bg-hold px-1.5 text-xs leading-5 font-semibold text-white"
+                aria-label={`${t.badge} sin leer`}
+              >
+                {t.badge > 99 ? "99+" : t.badge}
+              </span>
+            )}
           </Link>
         );
       })}
