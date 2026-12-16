@@ -240,9 +240,8 @@ describe("products and processes (BR-38)", () => {
       });
     await setProcessActive(deps, fx.users.admin, { ...deact, clientActionId: id() });
     await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, a, { type: "MOVE" }); // into 200 (inactive now) — allowed
-    await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, a, { type: "MOVE" });
+    await exec(fx.users.cc, a, { type: "CONFIRM_LOCATION" }); // into 200 (inactive now) — allowed
+    await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" }); // last count → warehouse entry (BR-55)
     expect((await db.load.findUniqueOrThrow({ where: { code: a } })).inventoryState).toBe(
       "PRE_WAREHOUSE",
     );
@@ -355,13 +354,13 @@ describe("users (BR-37)", () => {
     await changeUserRole(deps, fx.users.admin, {
       clientActionId: id(),
       userId,
-      role: "QUALITY",
+      role: "ADMIN",
       reason: "Cambio de área",
     });
     const sessions = await db.session.findMany({ where: { userId } });
     expect(sessions.every((s) => s.revokedAt)).toBe(true);
-    const qa: Actor = { ...cc, role: "QUALITY" };
-    await exec(qa, code, { type: "PLACE_HOLD", reason: "Porosidad" });
+    const asAdmin: Actor = { ...cc, role: "ADMIN" };
+    await exec(asAdmin, code, { type: "PLACE_HOLD", reason: "Porosidad" });
     const roles = await db.loadEvent.findMany({
       where: { actorId: userId },
       select: { type: true, actorRole: true },
@@ -370,14 +369,24 @@ describe("users (BR-37)", () => {
     expect(roles.map((r) => [r.type, r.actorRole])).toEqual([
       ["CYCLE_SEALED", "CYCLE_COUNTER"],
       ["PROCESS_COMPLETED", "CYCLE_COUNTER"],
-      ["HOLD_CREATED", "QUALITY"],
+      ["HOLD_CREATED", "ADMIN"],
     ]);
+    // BR-55: Quality can no longer be assigned.
+    await rejects(
+      changeUserRole(deps, fx.users.admin, {
+        clientActionId: id(),
+        userId,
+        role: "QUALITY",
+        reason: "prueba",
+      }),
+      "INVALID_INPUT",
+    );
 
     await rejects(
       changeUserRole(deps, fx.users.admin, {
         clientActionId: id(),
         userId: fx.users.admin.userId,
-        role: "QUALITY",
+        role: "CYCLE_COUNTER",
         reason: "prueba",
       }),
       "FORBIDDEN",
@@ -412,7 +421,7 @@ describe("reason catalog (BR-39)", () => {
   it("requires a catalog reason once configured, keeps id + label, allows a comment", async () => {
     const code = await create("PN-2002", 50);
     // No HOLD reasons configured yet: free text still works (transition, BR-42).
-    await exec(fx.users.qa, code, { type: "PLACE_HOLD", reason: "Texto libre" });
+    await exec(fx.users.admin, code, { type: "PLACE_HOLD", reason: "Texto libre" });
     const { reasonId } = await createReason(deps, fx.users.admin, {
       clientActionId: id(),
       category: "HOLD",
@@ -426,16 +435,16 @@ describe("reason catalog (BR-39)", () => {
       label: "Poro",
     });
     await rejects(
-      exec(fx.users.qa, code, { type: "PLACE_HOLD", reason: "Otro texto" }),
+      exec(fx.users.admin, code, { type: "PLACE_HOLD", reason: "Otro texto" }),
       "INVALID_INPUT",
       /Elige un motivo/,
     );
     await rejects(
-      exec(fx.users.qa, code, { type: "PLACE_HOLD", reason: "", reasonId: scrapReason }),
+      exec(fx.users.admin, code, { type: "PLACE_HOLD", reason: "", reasonId: scrapReason }),
       "INVALID_INPUT",
       /no corresponde/,
     );
-    await exec(fx.users.qa, code, {
+    await exec(fx.users.admin, code, {
       type: "PLACE_HOLD",
       reason: "",
       reasonId,
@@ -459,7 +468,7 @@ describe("reason catalog (BR-39)", () => {
       reason: "Se unifica",
     });
     await rejects(
-      exec(fx.users.qa, code, { type: "PLACE_HOLD", reason: "", reasonId }),
+      exec(fx.users.admin, code, { type: "PLACE_HOLD", reason: "", reasonId }),
       "INVALID_INPUT",
       /desactivado/,
     );
@@ -487,7 +496,7 @@ describe("reason catalog (BR-39)", () => {
       comment: "caja 3",
     });
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, code, { type: "MOVE" }); // at 200: 100 is completed
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" }); // at 200: 100 is completed
     const ev = await db.loadEvent.findFirstOrThrow({ where: { type: "QUANTITY_ADJUSTED" } });
     expect(ev.payload).toMatchObject({
       reason: "Piezas golpeadas",
@@ -495,7 +504,7 @@ describe("reason catalog (BR-39)", () => {
       comment: "caja 3",
     });
     tick();
-    const r = await reworkUseCase(deps, fx.users.qa, {
+    const r = await reworkUseCase(deps, fx.users.admin, {
       clientActionId: id(),
       loadCode: code,
       expectedVersion: (await db.load.findUniqueOrThrow({ where: { code } })).version,
@@ -574,7 +583,7 @@ describe("shift schedule versions (BR-41) and parameters", () => {
 
   it("only ADMIN changes configuration", async () => {
     await rejects(
-      createProduct(deps, fx.users.qa, {
+      createProduct(deps, fx.users.cc, {
         clientActionId: id(),
         partNumber: "X-1",
         description: "x",
@@ -590,14 +599,14 @@ describe("statistics with the catalog (DG-04 closed)", () => {
     const { getQualityStats } = await import("@/application/queries/stats/quality");
     const a = await create("PN-2002", 10);
     const b = await create("PN-2002", 10);
-    await exec(fx.users.qa, a, { type: "PLACE_HOLD", reason: "porosidad " }); // legacy text
+    await exec(fx.users.admin, a, { type: "PLACE_HOLD", reason: "porosidad " }); // legacy text
     const { reasonId } = await createReason(deps, fx.users.admin, {
       clientActionId: id(),
       category: "HOLD",
       code: "POR",
       label: "Poros",
     });
-    await exec(fx.users.qa, b, { type: "PLACE_HOLD", reason: "", reasonId });
+    await exec(fx.users.admin, b, { type: "PLACE_HOLD", reason: "", reasonId });
     await updateReason(deps, fx.users.admin, {
       clientActionId: id(),
       reasonId,

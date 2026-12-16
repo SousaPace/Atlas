@@ -59,7 +59,7 @@ describe("append-only history", () => {
   });
 
   it("hold cannot be deleted, edited, or released twice", async () => {
-    await executeLoadCommand({ db }, fx.users.qa, {
+    await executeLoadCommand({ db }, fx.users.admin, {
       clientActionId: id(),
       loadCode: code,
       expectedVersion: 1,
@@ -70,7 +70,7 @@ describe("append-only history", () => {
       /IMMUTABLE_ROW/,
     );
     await db.$executeRawUnsafe(
-      `UPDATE hold SET released_at = now(), released_by_id = '${fx.users.qa.userId}', release_comment = 'ok'`,
+      `UPDATE hold SET released_at = now(), released_by_id = '${fx.users.admin.userId}', release_comment = 'ok'`,
     );
     await expect(db.$executeRawUnsafe(`UPDATE hold SET release_comment = 'again'`)).rejects.toThrow(
       /already released/,
@@ -114,11 +114,14 @@ describe("seal rules in the database", () => {
     await expect(insertSeal("QUALITY", st.id)).rejects.toThrow(/does not require a QUALITY seal/);
   });
 
-  it("QUALITY before CYCLE on step 900 is rejected", async () => {
+  it("BR-55: no new step requires Quality, so a QUALITY seal is rejected even at 900", async () => {
     const st900 = await db.loadRouteStep.findFirstOrThrow({
       where: { loadId, processCodeSnapshot: "900" },
     });
-    await expect(insertSeal("QUALITY", st900.id)).rejects.toThrow(/requires CYCLE seal first/);
+    expect(st900.requiresQualitySeal).toBe(false);
+    await expect(insertSeal("QUALITY", st900.id)).rejects.toThrow(
+      /does not require a QUALITY seal/,
+    );
   });
 
   it("a step cannot be completed without its seals", async () => {
@@ -129,11 +132,12 @@ describe("seal rules in the database", () => {
       where: { loadId, processCodeSnapshot: "900" },
     });
     await insertSeal("CYCLE", st900.id);
+    // BR-55: the CC seal alone completes it (Quality left the process).
     await expect(
       db.$executeRawUnsafe(
         `UPDATE load_route_step SET status = 'COMPLETED' WHERE id = '${st900.id}'`,
       ),
-    ).rejects.toThrow(/without QUALITY seal/);
+    ).resolves.toBe(1);
   });
 
   it("seals themselves are immutable", async () => {

@@ -4,7 +4,7 @@ import { login } from "./helpers";
 test("admin lands on the dashboard with the key sections", async ({ page }) => {
   await login(page, "admin");
   await expect(page).toHaveURL(/\/admin$/);
-  for (const t of ["En producción", "Pre-almacén", "Almacén", "Pérdidas hoy"]) {
+  for (const t of ["En producción", "Por entrar a almacén", "Almacén", "Pérdidas hoy"]) {
     await expect(page.getByText(t, { exact: true }).first()).toBeVisible();
   }
   for (const t of [
@@ -34,7 +34,9 @@ test("load detail shows route, seals, holds and the immutable timeline", async (
   await expect(page.getByRole("heading", { name: "Ruta congelada y sellos" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Historial (inmutable)" })).toBeVisible();
   await expect(page.getByText("HOLD colocado", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("900 fg (producto terminado) → Pre-almacén")).toBeVisible();
+  await expect(
+    page.getByText("900 fg (producto terminado) → Almacén (por confirmar entrada)"),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: /LIBERAR HOLD/ })).toBeVisible();
   // the timeline offers no edit/delete controls
   await expect(page.getByRole("button", { name: /editar|eliminar|borrar/i })).toHaveCount(0);

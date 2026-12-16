@@ -75,10 +75,8 @@ async function inWarehouse() {
     quantity: 3250,
   });
   await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-  await exec(fx.users.fork, code, { type: "MOVE" });
+  await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
   await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-  await exec(fx.users.qa, code, { type: "SEAL_QUALITY" }); // Quality at the CNC (BR-54)
-  await exec(fx.users.fork, code, { type: "MOVE" });
   return code;
 }
 
@@ -112,11 +110,11 @@ const scan = (code: string) =>
   loadAtDockUseCase(deps, fx.users.fork, { clientActionId: id(), dock: 2, loadCode: code });
 
 describe("BR-54 CNC → warehouse (FG) → SHIP at the dock", () => {
-  it("Quality seals the CNC; after it the load waits for its warehouse entry, SHIP pending", async () => {
+  it("counting the CNC sends the load to its warehouse entry, SHIP pending (no Quality, BR-55)", async () => {
     const code = await inWarehouse();
     const load = await db.load.findUniqueOrThrow({ where: { code }, include: { steps: true } });
     const byCode = Object.fromEntries(load.steps.map((s) => [s.processCodeSnapshot, s]));
-    expect(byCode["42MC136"].requiresQualitySeal).toBe(true);
+    expect(byCode["42MC136"].requiresQualitySeal).toBe(false);
     expect(byCode["42SH000"]).toMatchObject({ requiresQualitySeal: false, status: "PENDING" });
     expect(load.inventoryState).toBe("PRE_WAREHOUSE");
 
@@ -137,7 +135,7 @@ describe("BR-54 CNC → warehouse (FG) → SHIP at the dock", () => {
       quantity: 10,
     });
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, code, { type: "MOVE" });
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
     const board = await getWarehouseBoard(db, new Date());
     expect(board.incoming.atLastStep).toEqual({ loads: 1, pieces: 10 });
   });

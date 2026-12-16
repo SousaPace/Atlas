@@ -25,8 +25,8 @@ test("warehouse ships part of a load; price is frozen and the rest stays in stoc
   expect(load).toEqual({ quantity: 50, shipment_state: "PARTIALLY_SHIPPED" });
 });
 
-test("Quality registers a partial customer return as a new RETURN load", async ({ page }) => {
-  await login(page, "calidad1");
+test("Warehouse registers a partial customer return as a new RETURN load", async ({ page }) => {
+  await login(page, "almacen1"); // BR-55
   await page.goto("/devoluciones");
   await page.fill("#scan", "LOAD-000001");
   await page.keyboard.press("Enter");

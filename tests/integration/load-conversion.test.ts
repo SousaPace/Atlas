@@ -82,7 +82,7 @@ async function baseAtMachining(quantity = 300) {
   });
   for (let i = 0; i < 2; i++) {
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, code, { type: "MOVE" });
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
   }
   return code;
 }
@@ -114,7 +114,7 @@ describe("BR-46 conversion to -M# variants at machining", () => {
     expect((await getLoadView(db, code, fx.users.cc))!.conversionOptions).toEqual([]);
     for (let i = 0; i < 2; i++) {
       await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-      await exec(fx.users.fork, code, { type: "MOVE" });
+      await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
     }
     const view = (await getLoadView(db, code, fx.users.cc))!;
     expect(view.conversionOptions.map((o) => o.partNumber)).toEqual([
@@ -124,7 +124,7 @@ describe("BR-46 conversion to -M# variants at machining", () => {
     ]);
     expect(view.conversionOptions[1].next).toBe("42MC140 CNC OKUMA500 HMC#140 → 42SF000 SAND/FILE");
     expect((await getLoadView(db, code, fx.users.fork))!.conversionOptions).toEqual([]);
-    expect((await errorOf(convert(code, [[`${BASE}-M1`, 10]], fx.users.qa))).code).toBe(
+    expect((await errorOf(convert(code, [[`${BASE}-M1`, 10]], fx.users.admin))).code).toBe(
       "FORBIDDEN",
     );
   });
@@ -165,15 +165,15 @@ describe("BR-46 conversion to -M# variants at machining", () => {
     expect(m2.parentLinks).toMatchObject([
       { parentLoadId: base.id, quantity: 100, kind: "CONVERSION" },
     ]);
-    await exec(fx.users.fork, r.children[1].code, { type: "MOVE" });
+    await exec(fx.users.cc, r.children[1].code, { type: "CONFIRM_LOCATION" });
     const moved = (await getLoadView(db, r.children[1].code, fx.users.cc))!;
     expect(moved.currentStep?.label).toBe("42SF000 SAND/FILE");
 
-    // M1: its machining is its last production step → Quality seals it there, then the
-    // warehouse (BR-54: SHIP is fulfilled at the dock, never moved to).
+    // M1: its machining is its last production step → the conversion (its count) sends it to
+    // the warehouse entry (BR-55: no Quality; BR-54: SHIP is fulfilled at the dock).
     const m1 = (await getLoadView(db, r.children[0].code, fx.users.cc))!;
-    expect(m1.requirement).toMatchObject({ kind: "QUALITY_SEAL" });
-    expect(m1.nextStepLabel).toBe("Almacén");
+    expect(m1.requirement).toEqual({ kind: "WAREHOUSE_ENTRY" });
+    expect(m1.inventoryState).toBe("PRE_WAREHOUSE");
 
     // Genealogy on the load screen: what the base became, and where each variant came from.
     const baseView = (await getLoadView(db, code, fx.users.cc))!;
@@ -218,18 +218,20 @@ describe("BR-46 conversion to -M# variants at machining", () => {
       where: { code },
       include: { currentStep: { include: { seals: true } } },
     });
-    // BR-54: 42MC136 is the base's last production step → Quality seals the 100 left there.
-    expect(base).toMatchObject({ quantity: 100, workflowState: "IN_PROCESS" });
-    expect(base.currentStep).toMatchObject({
-      processCodeSnapshot: "42MC136",
-      status: "IN_PROCESS",
+    // 42MC136 is the base's last production step → the 100 left are counted there and the base
+    // waits for its warehouse entry (BR-55).
+    expect(base).toMatchObject({
+      quantity: 100,
+      workflowState: "ROUTE_COMPLETED",
+      inventoryState: "PRE_WAREHOUSE",
+      currentStepId: null,
     });
-    expect(base.currentStep!.seals).toMatchObject([{ type: "CYCLE", quantity: 100 }]);
-    await exec(fx.users.qa, code, { type: "SEAL_QUALITY" });
-    await exec(fx.users.fork, code, { type: "MOVE" }); // base goes to the warehouse entry
-    expect((await db.load.findUniqueOrThrow({ where: { code } })).inventoryState).toBe(
-      "PRE_WAREHOUSE",
-    );
+    const machining = await db.loadRouteStep.findFirstOrThrow({
+      where: { load: { code }, processCodeSnapshot: "42MC136" },
+      include: { seals: true },
+    });
+    expect(machining.status).toBe("COMPLETED");
+    expect(machining.seals).toMatchObject([{ type: "CYCLE", quantity: 100 }]);
   });
 
   it("refuses: more than the load, not a variant, outside machining, already validated", async () => {
@@ -246,7 +248,8 @@ describe("BR-46 conversion to -M# variants at machining", () => {
     ).toMatch(/suman 301/i);
     expect((await errorOf(convert(code, [["PN-2002", 10]]))).message).toMatch(/no es una variante/);
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    expect((await errorOf(convert(code, [[`${BASE}-M1`, 10]]))).code).toBe("SEAL_DUPLICATE");
+    // Counted at its last step it already left production (BR-55).
+    expect((await errorOf(convert(code, [[`${BASE}-M1`, 10]]))).code).toBe("INVALID_STATE");
 
     const early = await createLoadUseCase(deps, fx.users.cc, {
       clientActionId: id(),

@@ -129,11 +129,9 @@ describe("Excel exports mirror the screens", () => {
     const toWarehouse = async (code: string) => {
       for (let i = 0; i < 3; i++) {
         await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-        await exec(fx.users.fork, code, { type: "MOVE" });
+        await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
       }
       await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-      await exec(fx.users.qa, code, { type: "SEAL_QUALITY" });
-      await exec(fx.users.fork, code, { type: "MOVE" });
       await enterWarehouse(db, fx.users.wh, code);
     };
     await toWarehouse(counted);
@@ -153,7 +151,7 @@ describe("Excel exports mirror the screens", () => {
     });
     for (const [u, f] of [
       [fx.users.wh, "COUNTER"],
-      [fx.users.qa, "AUDITOR"],
+      [fx.users.admin, "AUDITOR"],
       [fx.users.rcv, "VALIDATOR"],
     ] as const) {
       await assignUser(deps, fx.users.admin, { campaignLocationId, userId: u.userId, function: f });
@@ -200,7 +198,7 @@ describe("Excel exports mirror the screens", () => {
   it("inventory: every filtered load plus totals by PN and location", async () => {
     const a = await create(100);
     await create(40);
-    await exec(fx.users.qa, a, { type: "PLACE_HOLD", reason: "revisión" });
+    await exec(fx.users.admin, a, { type: "PLACE_HOLD", reason: "revisión" });
     const inv = await getInventory(db, {}, 100_000);
     const [loads, totals] = await readBook(inventoryExport(inv, [], "Admin"));
     expect(loads.name).toBe("Cargas");

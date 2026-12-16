@@ -82,12 +82,11 @@ async function exec(who: Actor, code: string, command: LoadCommand) {
     command,
   });
 }
-/** PN-2002 route is 100 → 200: validate + move twice, warehouse (no digital RCV). */
+/** PN-2002 route is 100 → 200: count, confirm at 200, count (BR-55), warehouse (no digital RCV). */
 async function toWarehouse(code: string) {
-  for (let i = 0; i < 2; i++) {
-    await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, code, { type: "MOVE" });
-  }
+  await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
+  await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
+  await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
   await enterWarehouse(deps, fx.users.wh, code);
 }
 async function rework(who: Actor, code: string, quantity: number, returnToPosition: number) {
@@ -185,16 +184,16 @@ describe("production statistics", () => {
     at(28, 8);
     const a = await create("PN-2002", 50);
     await toWarehouse(a);
-    await rework(fx.users.qa, a, 50, 2); // whole load back to 200, then warehouse again
+    await rework(fx.users.admin, a, 50, 2); // whole load back to 200, then warehouse again
+    await exec(fx.users.cc, a, { type: "CONFIRM_LOCATION" });
     await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, a, { type: "MOVE" });
     await enterWarehouse(deps, fx.users.wh, a);
     const b = await create("PN-2002", 30);
     await toWarehouse(b);
-    const r = await rework(fx.users.qa, b, 10, 2); // child b-R1 with 10 pieces
+    const r = await rework(fx.users.admin, b, 10, 2); // child b-R1 with 10 pieces
     const child = r.childCode!;
+    await exec(fx.users.cc, child, { type: "CONFIRM_LOCATION" });
     await exec(fx.users.cc, child, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, child, { type: "MOVE" });
     await enterWarehouse(deps, fx.users.wh, child);
     const p = await getProductionStats(db, await scope({ r: "mes" }), S);
     expect(p.totals).toMatchObject({ pieces: 50 + 30, loads: 2 });
@@ -208,7 +207,7 @@ describe("operation statistics over one plant day", () => {
    * Monday 2026-09-28, PN-2002 (100 → 200, $4) unless noted:
    *  A 100 → loss 5 at 100 → warehouse (95) → 45 shipped → 5 returned (return load, HOLD)
    *  B 60  → at 200, HOLD, resolved to scrap 10 (50 left, still at 200, not validated)
-   *  C 40  → pre-warehouse, HOLD by Quality (open)
+   *  C 40  → warehouse entry pending, HOLD by Admin (open)
    *  D PN-1001 30 → just created at 100
    */
   let codes: Record<"A" | "B" | "C" | "D", string>;
@@ -219,21 +218,20 @@ describe("operation statistics over one plant day", () => {
     await toWarehouse(A);
     const B = await create("PN-2002", 60);
     await exec(fx.users.cc, B, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, B, { type: "MOVE" });
-    await exec(fx.users.qa, B, { type: "PLACE_HOLD", reason: "Porosidad" });
+    await exec(fx.users.cc, B, { type: "CONFIRM_LOCATION" });
+    await exec(fx.users.admin, B, { type: "PLACE_HOLD", reason: "Porosidad" });
     const hold = await db.hold.findFirstOrThrow({ where: { load: { code: B } } });
-    await exec(fx.users.qa, B, {
+    await exec(fx.users.admin, B, {
       type: "RESOLVE_HOLD_TO_SCRAP",
       holdId: hold.id,
       quantity: 10,
       reason: "Poro",
     });
     const C = await create("PN-2002", 40);
-    for (let i = 0; i < 2; i++) {
-      await exec(fx.users.cc, C, { type: "CONFIRM_CYCLE" });
-      await exec(fx.users.fork, C, { type: "MOVE" });
-    }
-    await exec(fx.users.qa, C, { type: "PLACE_HOLD", reason: "Etiqueta dañada" });
+    await exec(fx.users.cc, C, { type: "CONFIRM_CYCLE" });
+    await exec(fx.users.cc, C, { type: "CONFIRM_LOCATION" });
+    await exec(fx.users.cc, C, { type: "CONFIRM_CYCLE" });
+    await exec(fx.users.admin, C, { type: "PLACE_HOLD", reason: "Etiqueta dañada" });
     const D = await create("PN-1001", 30);
 
     tick();
@@ -254,7 +252,7 @@ describe("operation statistics over one plant day", () => {
       expectedItems: [{ itemId: item.itemId, quantity: 45 }],
     });
     tick();
-    await registerReturnUseCase(deps, fx.users.qa, {
+    await registerReturnUseCase(deps, fx.users.admin, {
       clientActionId: id(),
       shipmentItemId: item.itemId,
       quantity: 5,
@@ -305,7 +303,7 @@ describe("operation statistics over one plant day", () => {
     expect(l.countReasons).toEqual([{ label: "Golpe", count: 1, pieces: 5, catalog: false }]);
     const onlyScrapUser = await getLossStats(
       db,
-      await scope({ r: "hoy", usr: "qa" }, "2026-09-28"),
+      await scope({ r: "hoy", usr: "admin" }, "2026-09-28"), // BR-55: scrap is Admin's
     );
     expect(onlyScrapUser.totals).toMatchObject({ countPieces: 0, scrapPieces: 10 });
   });
@@ -351,13 +349,14 @@ describe("operation statistics over one plant day", () => {
         {
           kind: "RELEASE_HOLD",
           label: "Liberar HOLD",
-          roles: ["QUALITY", "ADMIN", "SUPERADMIN"],
+          roles: ["CYCLE_COUNTER", "ADMIN", "SUPERADMIN"], // BR-55
           loads: 2,
         },
       ]),
     );
     expect(u.byRole.find((r) => r.role === "CYCLE_COUNTER")).toMatchObject({ cycleSeals: 5 });
-    expect(u.users.find((x) => x.username === "fork")).toMatchObject({ moves: 5 });
+    // BR-55: moves are the Cycle Counter's location confirmations.
+    expect(u.users.find((x) => x.username === "cc")).toMatchObject({ moves: 5 });
 
     const sum = await getStatsSummary(db, s, S);
     expect(sum).toMatchObject({
@@ -392,7 +391,7 @@ describe("physical inventory statistics", () => {
     });
     for (const [u, f] of [
       [fx.users.wh, "COUNTER"],
-      [fx.users.qa, "AUDITOR"],
+      [fx.users.admin, "AUDITOR"],
       [fx.users.rcv, "VALIDATOR"],
     ] as const)
       await assignUser(deps, adm, { campaignLocationId: FG, userId: u.userId, function: f });
@@ -412,7 +411,7 @@ describe("physical inventory statistics", () => {
     const short = await count(b, 25);
     await advance("RECONCILING");
     const line = await db.inventorySnapshotLine.findFirstOrThrow({ where: { loadCode: b } });
-    await resolveLine(deps, fx.users.qa, {
+    await resolveLine(deps, fx.users.admin, {
       clientActionId: id(),
       campaignLocationId: FG,
       lineKey: `load:${line.loadId}`,

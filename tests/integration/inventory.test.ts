@@ -48,14 +48,12 @@ async function rejects(p: Promise<unknown>, code: string, msg?: RegExp) {
   if (msg) expect((e as DomainError).message).toMatch(msg);
 }
 async function toWarehouse(code: string) {
-  const { cc, qa, fork, wh } = fx.users;
+  const { cc, wh } = fx.users;
   for (let i = 0; i < 3; i++) {
     await exec(cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fork, code, { type: "MOVE" });
+    await exec(cc, code, { type: "CONFIRM_LOCATION" });
   }
   await exec(cc, code, { type: "CONFIRM_CYCLE" });
-  await exec(qa, code, { type: "SEAL_QUALITY" });
-  await exec(fork, code, { type: "MOVE" });
   await enterWarehouse(db, wh, code);
 }
 const create = async (qty: number) =>

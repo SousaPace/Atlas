@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { act, expectRegistered, login, operator, scan, sql } from "./helpers";
 
 // Seed: LOAD-000011 AL-5520-B at 100 · LOAD-000012 AL-3308-C at 100 · LOAD-000010 waiting move
-// LOAD-000005 at 900 waiting Quality · LOAD-000003 pre-warehouse awaiting entry ·
+// LOAD-000005 at its last step awaiting the CC count · LOAD-000003 pre-warehouse awaiting entry ·
 // LOAD-000004 pre-warehouse on HOLD · LOAD-000008 blocked
 
 test("unauthenticated users are sent to login", async ({ page }) => {
@@ -25,34 +25,32 @@ test("scanner without Enter auto-submits a complete code", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "LOAD-000011" })).toBeVisible();
 });
 
-test("scan → CC confirm → forklift move: each role sees only its actions", async ({
+test("BR-55: CC counts, then confirms the load at the next step before counting it", async ({
   page,
   browser,
 }) => {
   await login(page, "cc1");
   await scan(page, "LOAD-000011");
-  await expect(page.getByRole("button", { name: /^MOVER/ })).toHaveCount(0);
   await act(page, "CONFIRMAR 300 PIEZAS");
   await expectRegistered(page);
-  await expect(page.getByText("Lista para mover a 200 trim (troquel).")).toBeVisible();
+  await expect(page.getByText(/Siguiente proceso: 200 trim \(troquel\)/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^CONFIRMAR 300/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "SÍ, LA CARGA ESTÁ AQUÍ" }).click();
+  await expect(
+    page.getByText(
+      /Estás escaneando LOAD-000011 en 200 trim \(troquel\)\. ¿Confirmas que la carga se encuentra aquí\?/,
+    ),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "CONFIRMAR", exact: true }).click();
+  await expectRegistered(page);
+  await expect(
+    page.getByText("Falta validación de Cycle Counter en 200 trim (troquel)."),
+  ).toBeVisible();
 
+  // The forklift no longer records moves in production (it loads trucks at the dock).
   const fork = await operator(browser, "monta1", { ...test.info().project.use });
   await scan(fork, "LOAD-000011");
-  await expect(fork.getByRole("button", { name: /CONFIRMAR/ })).toHaveCount(0);
-  await act(fork, "MOVER A 200 TRIM (TROQUEL)");
-  await expectRegistered(fork);
-  await expect(
-    fork.getByText("Falta validación de Cycle Counter en 200 trim (troquel)."),
-  ).toBeVisible();
-});
-
-test("forklift cannot move before the Cycle Counter seal", async ({ page }) => {
-  await login(page, "monta1");
-  await scan(page, "LOAD-000012");
-  await expect(page.getByRole("button", { name: /^MOVER/ })).toHaveCount(0);
-  await expect(
-    page.getByText("Falta validación de Cycle Counter en 100 DC mach (máquina)."),
-  ).toBeVisible();
+  await expect(fork.getByRole("button", { name: /CONFIRMAR|ESTÁ AQUÍ|MOVER/ })).toHaveCount(0);
 });
 
 test("stale screen: second operator's late confirmation is rejected, not applied", async ({
@@ -68,7 +66,7 @@ test("stale screen: second operator's late confirmation is rejected, not applied
   await act(b, "CONFIRMAR 140 PIEZAS");
   await expect(b.getByText(/cambió mientras la veías/)).toBeVisible();
   await b.getByRole("button", { name: "ACTUALIZAR INFORMACIÓN" }).click();
-  await expect(b.getByText("Lista para mover a 200 trim (troquel).")).toBeVisible();
+  await expect(b.getByText(/Siguiente proceso: 200 trim \(troquel\)/)).toBeVisible();
   const seals = await sql(
     "SELECT count(*)::int AS n FROM seal s JOIN load l ON l.id = s.load_id WHERE l.code = $1",
     ["LOAD-000012"],
@@ -77,8 +75,8 @@ test("stale screen: second operator's late confirmation is rejected, not applied
 });
 
 test("lost response + retry does not duplicate (idempotency end to end)", async ({ page }) => {
-  await login(page, "calidad1");
-  await scan(page, "LOAD-000005");
+  await login(page, "cc1");
+  await scan(page, "LOAD-000005"); // seed: at its last step, awaiting the count
   // Let the first server-action POST reach the server, then drop its response.
   let dropped = false;
   await page.route("**/piso/carga/**", async (route) => {
@@ -89,18 +87,21 @@ test("lost response + retry does not duplicate (idempotency end to end)", async 
     }
     return route.continue();
   });
-  await act(page, "DAR SELLO DE CALIDAD");
+  await act(page, "CONFIRMAR 150 PIEZAS");
   await expect(page.getByText("No sabemos si se registró")).toBeVisible();
   await page.getByRole("button", { name: "REINTENTAR" }).click();
   await expectRegistered(page);
   const seals = await sql(
-    "SELECT count(*)::int AS n FROM seal s JOIN load l ON l.id = s.load_id WHERE l.code = $1 AND s.type = 'QUALITY'",
+    "SELECT count(*)::int AS n FROM seal s JOIN load l ON l.id = s.load_id JOIN load_route_step st ON st.id = s.route_step_id WHERE l.code = $1 AND st.position = (SELECT max(position) FROM load_route_step x WHERE x.load_id = l.id)",
     ["LOAD-000005"],
   );
   expect(seals[0].n).toBe(1);
 });
 
-test("HOLD by Cycle Counter blocks; only Quality/Admin can release", async ({ page, browser }) => {
+test("HOLD by Cycle Counter blocks; Cycle Counter/Admin release it (BR-55)", async ({
+  page,
+  browser,
+}) => {
   await login(page, "cc1");
   await scan(page, "LOAD-000010");
   await act(page, "PONER EN HOLD", {
@@ -109,9 +110,7 @@ test("HOLD by Cycle Counter blocks; only Quality/Admin can release", async ({ pa
   });
   await expectRegistered(page);
   await expect(page.getByText("HOLD: Fuera de dimensión")).toBeVisible();
-  await expect(page.getByRole("button", { name: /LIBERAR/ })).toHaveCount(0);
-
-  const qa = await operator(browser, "calidad1", test.info().project.use);
+  const qa = await operator(browser, "admin", test.info().project.use);
   await scan(qa, "LOAD-000010");
   await act(qa, "LIBERAR HOLD: Fuera de dimensión", { Comentario: "Revisado con muestra" });
   await expectRegistered(qa);
@@ -141,7 +140,9 @@ test("pre-warehouse goes straight to the warehouse (no digital RCV); a HOLD bloc
   await scan(page, "LOAD-000004"); // HOLD by Quality in pre-warehouse
   await expect(page.getByRole("button", { name: /ALMACÉN/ })).toHaveCount(0);
   await scan(page, "LOAD-000003");
-  await expect(page.getByText("En pre-almacén: lista para entrada a almacén.")).toBeVisible();
+  await expect(
+    page.getByText("Ruta terminada: falta confirmar su entrada a almacén."),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: /RCV/ })).toHaveCount(0);
   await act(page, "DAR ENTRADA A ALMACÉN");
   await expectRegistered(page);
@@ -163,4 +164,19 @@ test("roles without permission cannot open ticket creation", async ({ page }) =>
   await page.goto("/tickets/nuevo");
   await expect(page).toHaveURL(/\/piso\?denied=1/);
   await expect(page.getByText("Tu rol no tiene acceso a esa pantalla.")).toBeVisible();
+});
+
+test("BR-55: 'no está aquí' blocks the count and alerts administration", async ({ page }) => {
+  await login(page, "cc1");
+  await scan(page, "LOAD-000010"); // seed: step done, the CC confirms the next one (after the HOLD test released it)
+  await act(page, "NO ESTÁ AQUÍ", {
+    "¿Dónde se encuentra la carga?": "Otro lugar (escribirlo)",
+    Lugar: "Patio",
+  });
+  await expectRegistered(page);
+  await expect(page.getByText(/Reportada fuera de lugar/)).toBeVisible();
+  const rows = await sql<{ n: number }>(
+    "SELECT count(*)::int AS n FROM misplacement_report r JOIN load l ON l.id = r.load_id WHERE l.code = 'LOAD-000010' AND r.resolved_at IS NULL",
+  );
+  expect(rows[0].n).toBe(1);
 });

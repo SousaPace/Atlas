@@ -119,9 +119,7 @@ describe("Zebra by USB (Windows queue)", () => {
       loadCode: code,
       expectedVersion: version,
     }).catch((e) => e);
-    expect((err as DomainError).message).toMatch(
-      /cola de impresión .* detenida.*2026-12-14 12:54/,
-    );
+    expect((err as DomainError).message).toMatch(/cola de impresión .* detenida.*2026-12-14 12:54/);
     expect(await db.loadEvent.count({ where: { load: { code }, type: "TICKET_PRINTED" } })).toBe(0);
   });
 });

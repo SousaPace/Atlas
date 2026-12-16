@@ -9,7 +9,7 @@ test("CC creates a load and prints its 100×150 ticket", async ({ page }) => {
   await expect(page.getByLabel(/Número de parte/)).toBeFocused();
   await page.getByLabel(/Número de parte/).fill("al-4471-a"); // scanner may send lowercase
   await expect(
-    page.getByText("Ruta vigente: 100 → 200 → 300A → 325C → 381 → 900 → Pre-almacén → Almacén"),
+    page.getByText("Ruta vigente: 100 → 200 → 300A → 325C → 381 → 900 → Entrada a almacén"),
   ).toBeVisible();
   await page.keyboard.press("Enter"); // jumps to quantity, does not submit
   await expect(page.getByLabel(/Cantidad inicial/)).toBeFocused();

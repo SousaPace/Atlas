@@ -67,14 +67,12 @@ async function rejects(p: Promise<unknown>, code: string) {
 }
 /** 100 → 200 → 300 → 900 → pre-warehouse → RCV → warehouse */
 async function toWarehouse(code: string) {
-  const { cc, qa, fork, wh } = fx.users;
+  const { cc, wh } = fx.users;
   for (let i = 0; i < 3; i++) {
     await exec(cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fork, code, { type: "MOVE" });
+    await exec(cc, code, { type: "CONFIRM_LOCATION" });
   }
   await exec(cc, code, { type: "CONFIRM_CYCLE" });
-  await exec(qa, code, { type: "SEAL_QUALITY" });
-  await exec(fork, code, { type: "MOVE" });
   await enterWarehouse(db, wh, code);
 }
 
@@ -147,7 +145,7 @@ describe("rework", () => {
       }),
       "FORBIDDEN",
     );
-    const r = await reworkUseCase(deps, fx.users.qa, {
+    const r = await reworkUseCase(deps, fx.users.admin, {
       clientActionId: id(),
       loadCode: code,
       expectedVersion: await version(code),
@@ -176,16 +174,19 @@ describe("rework", () => {
     expect(load.reworks[0]).toMatchObject({
       status: "IN_PROGRESS",
       reason: "Rayas",
-      requestedById: fx.users.qa.userId,
-      administrative: false,
+      requestedById: fx.users.admin.userId,
+      administrative: true, // BR-55: only administration starts reworks
     });
-    // finish the rework route → rework completed → pre-warehouse → warehouse (no digital RCV)
+    // finish the rework route (BR-55: the CC confirms where the rework starts) → rework
+    // completed → warehouse entry → warehouse (no digital RCV)
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, code, { type: "MOVE" });
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.qa, code, { type: "SEAL_QUALITY" });
     expect((await db.rework.findFirstOrThrow()).status).toBe("COMPLETED");
-    await exec(fx.users.fork, code, { type: "MOVE" });
+    expect((await db.load.findUniqueOrThrow({ where: { code } })).inventoryState).toBe(
+      "PRE_WAREHOUSE",
+    );
     await enterWarehouse(db, fx.users.wh, code);
     expect((await db.load.findUniqueOrThrow({ where: { code } })).inventoryState).toBe("WAREHOUSE");
   });
@@ -193,10 +194,10 @@ describe("rework", () => {
   it("partial rework creates LOAD-…-R1 (then -R2) with its own route and genealogy", async () => {
     const code = await create(200);
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, code, { type: "MOVE" });
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, code, { type: "MOVE" }); // at 300
-    const r1 = await reworkUseCase(deps, fx.users.qa, {
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" }); // at 300
+    const r1 = await reworkUseCase(deps, fx.users.admin, {
       clientActionId: id(),
       loadCode: code,
       expectedVersion: await version(code),
@@ -237,7 +238,7 @@ describe("rework", () => {
     expect(child.reworks[0]).toMatchObject({
       quantity: 50,
       reason: "Rebaba",
-      administrative: false,
+      administrative: true, // BR-55
     });
     expect(child.events.map((e) => e.type)).toEqual(["LOAD_SPLIT_CREATED", "REWORK_STARTED"]);
     const admRework = await db.rework.findFirstOrThrow({ where: { load: { code: `${code}-R2` } } });
@@ -252,7 +253,8 @@ describe("rework", () => {
     expect(childDetail.lineage.parents).toEqual([
       expect.objectContaining({ code, quantity: 50, kind: "SPLIT" }),
     ]);
-    // the child is scannable and operable like any load
+    // the child is scannable and operable like any load (BR-55: confirm where it is, then count)
+    await exec(fx.users.cc, `${code}-R1`, { type: "CONFIRM_LOCATION" });
     await exec(fx.users.cc, `${code}-R1`, { type: "CONFIRM_CYCLE" });
   });
 });
@@ -260,14 +262,14 @@ describe("rework", () => {
 describe("scrap", () => {
   it("records scrap rows linked to their event; hold resolution to scrap is explicit", async () => {
     const code = await create(100);
-    await exec(fx.users.qa, code, { type: "RECORD_SCRAP", quantity: 10, reason: "Rechupe" });
+    await exec(fx.users.admin, code, { type: "RECORD_SCRAP", quantity: 10, reason: "Rechupe" });
     await exec(fx.users.cc, code, { type: "PLACE_HOLD", reason: "Porosidad" });
     await rejects(
-      exec(fx.users.qa, code, { type: "RECORD_SCRAP", quantity: 5, reason: "x" }),
+      exec(fx.users.admin, code, { type: "RECORD_SCRAP", quantity: 5, reason: "x" }),
       "LOAD_ON_HOLD",
     );
     const hold = await db.hold.findFirstOrThrow();
-    await exec(fx.users.qa, code, {
+    await exec(fx.users.admin, code, {
       type: "RESOLVE_HOLD_TO_SCRAP",
       holdId: hold.id,
       quantity: 90,
@@ -280,7 +282,7 @@ describe("scrap", () => {
     ]);
     expect(await db.hold.findFirstOrThrow()).toMatchObject({
       releaseResolution: "SCRAP",
-      releasedById: fx.users.qa.userId,
+      releasedById: fx.users.admin.userId,
     });
     expect(await db.load.findUniqueOrThrow({ where: { code } })).toMatchObject({
       quantity: 0,
@@ -298,7 +300,7 @@ describe("PN correction (BR-11)", () => {
       orderBy: { position: "asc" },
     });
     await rejects(
-      correctPartNumberUseCase(deps, fx.users.qa, {
+      correctPartNumberUseCase(deps, fx.users.cc, {
         clientActionId: id(),
         loadCode: code,
         expectedVersion: 1,
@@ -444,7 +446,8 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
     });
 
     await rejects(
-      registerReturnUseCase(deps, fx.users.wh, {
+      registerReturnUseCase(deps, fx.users.cc, {
+        // BR-55: Warehouse and Admin register returns
         clientActionId: id(),
         shipmentItemId: itemId,
         quantity: 80,
@@ -452,7 +455,7 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
       }),
       "FORBIDDEN",
     );
-    const r1 = await registerReturnUseCase(deps, fx.users.qa, {
+    const r1 = await registerReturnUseCase(deps, fx.users.admin, {
       clientActionId: id(),
       shipmentItemId: itemId,
       quantity: 80,
@@ -460,7 +463,7 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
       notes: "poros",
     });
     expect(r1.returnLoadCode).toBe(`RETURN-${code}-R1`);
-    const r2 = await registerReturnUseCase(deps, fx.users.qa, {
+    const r2 = await registerReturnUseCase(deps, fx.users.admin, {
       clientActionId: id(),
       shipmentItemId: itemId,
       quantity: 420,
@@ -468,7 +471,7 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
     });
     expect(r2.returnLoadCode).toBe(`RETURN-${code}-R2`);
     await rejects(
-      registerReturnUseCase(deps, fx.users.qa, {
+      registerReturnUseCase(deps, fx.users.admin, {
         clientActionId: id(),
         shipmentItemId: itemId,
         quantity: 1,
@@ -502,7 +505,7 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
     });
 
     // RMA → SCRAP (explicit) and PHYSICAL_EXCHANGE → RESTOCK → RCV → warehouse
-    await exec(fx.users.qa, r1.returnLoadCode, {
+    await exec(fx.users.admin, r1.returnLoadCode, {
       type: "DISPOSITION_RETURN",
       resolution: "SCRAP",
       note: "RMA chatarra",
@@ -512,7 +515,7 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
       workflowState: "DEPLETED",
       qualityState: "SCRAP",
     });
-    await exec(fx.users.qa, r2.returnLoadCode, {
+    await exec(fx.users.admin, r2.returnLoadCode, {
       type: "DISPOSITION_RETURN",
       resolution: "RESTOCK",
       note: "OK",
@@ -524,7 +527,7 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
 
   it("the database itself refuses returns above the shipped quantity", async () => {
     const { itemId } = await shipped(100, 100);
-    await registerReturnUseCase(deps, fx.users.qa, {
+    await registerReturnUseCase(deps, fx.users.admin, {
       clientActionId: id(),
       shipmentItemId: itemId,
       quantity: 100,
@@ -534,7 +537,7 @@ describe("shipments (BR-13, BR-24) and returns (BR-14)", () => {
     await expect(
       db.$executeRawUnsafe(
         `INSERT INTO customer_return (id, shipment_item_id, original_load_id, resulting_load_id, quantity, reason, created_by_id)
-         VALUES (gen_random_uuid(), '${itemId}', '${anyLoad.id}', '${anyLoad.id}', 1, 'OTHER', '${fx.users.qa.userId}')`,
+         VALUES (gen_random_uuid(), '${itemId}', '${anyLoad.id}', '${anyLoad.id}', 1, 'OTHER', '${fx.users.admin.userId}')`,
       ),
     ).rejects.toThrow(/RETURN_RULE/);
   });

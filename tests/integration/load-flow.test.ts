@@ -55,19 +55,17 @@ async function expectDomainError(p: Promise<unknown>, code: string) {
 }
 
 describe("main flow end-to-end", () => {
-  it("create → CC/move ×3 → routing_seq 900 CC+Quality → pre-warehouse → warehouse", async () => {
+  it("create → CC count + location ×3 → last count → warehouse entry → warehouse (BR-55)", async () => {
     const { code } = await create();
     expect(code).toBe("LOAD-000001");
-    const { cc, qa, fork, wh } = fx.users;
+    const { cc, wh } = fx.users;
 
     for (let i = 0; i < 3; i++) {
       await exec(cc, code, { type: "CONFIRM_CYCLE" });
-      await exec(fork, code, { type: "MOVE" });
+      await exec(cc, code, { type: "CONFIRM_LOCATION" });
     }
-    await exec(cc, code, { type: "CONFIRM_CYCLE" });
-    await expectDomainError(exec(fork, code, { type: "MOVE" }), "SEAL_MISSING");
-    await exec(qa, code, { type: "SEAL_QUALITY" });
-    await exec(fork, code, { type: "MOVE" });
+    await exec(cc, code, { type: "CONFIRM_CYCLE" }); // last step → waits for its warehouse entry
+    await expectDomainError(exec(cc, code, { type: "CONFIRM_LOCATION" }), "INVALID_STATE");
     await enterWarehouse(db, wh, code); // BR-44: no digital RCV
 
     const load = await db.load.findUniqueOrThrow({
@@ -78,7 +76,7 @@ describe("main flow end-to-end", () => {
     expect(load.workflowState).toBe("ROUTE_COMPLETED");
     expect(load.steps.every((s) => s.status === "COMPLETED")).toBe(true);
     expect(load.seals.filter((s) => s.type === "CYCLE")).toHaveLength(4);
-    expect(load.seals.filter((s) => s.type === "QUALITY")).toHaveLength(1);
+    expect(load.seals.filter((s) => s.type === "QUALITY")).toHaveLength(0);
 
     const events = await db.loadEvent.findMany({
       where: { loadId: load.id },
@@ -96,17 +94,16 @@ describe("main flow end-to-end", () => {
       "PROCESS_COMPLETED",
       "PROCESS_MOVED",
       "CYCLE_SEALED",
-      "QUALITY_SEALED",
       "PROCESS_COMPLETED",
       "PRE_WAREHOUSE_ENTERED",
       "WAREHOUSE_ENTERED",
     ]);
-    // version increments exactly once per successful command (1 create + 10 commands)
-    expect(load.version).toBe(11);
-    expect(await db.auditLog.count({ where: { entityId: load.id } })).toBe(11);
-    // The role at the moment of each action is kept (BR-37).
+    // version increments exactly once per successful command (1 create + 8 commands)
+    expect(load.version).toBe(9);
+    expect(await db.auditLog.count({ where: { entityId: load.id } })).toBe(9);
+    // The role at the moment of each action is kept (BR-37); moves are the Cycle Counter's (BR-55).
     expect(new Set(events.map((e) => e.actorRole))).toEqual(
-      new Set(["CYCLE_COUNTER", "FORKLIFT", "QUALITY", "WAREHOUSE"]),
+      new Set(["CYCLE_COUNTER", "WAREHOUSE"]),
     );
   });
 
@@ -147,13 +144,13 @@ describe("main flow end-to-end", () => {
       locationSnapshot: "100 Inyección",
       createdById: fx.users.cc.userId,
     });
-    await exec(fx.users.qa, code, {
+    await exec(fx.users.admin, code, {
       type: "RELEASE_HOLD",
       holdId: hold.id,
       comment: "OK tras revisión",
     });
     const released = await db.hold.findFirstOrThrow();
-    expect(released.releasedById).toBe(fx.users.qa.userId);
+    expect(released.releasedById).toBe(fx.users.admin.userId);
     expect((await db.load.findUniqueOrThrow({ where: { code } })).qualityState).toBe("OK");
   });
 
@@ -228,12 +225,12 @@ describe("idempotency (client_action_id)", () => {
     const { code } = await create();
     const clientActionId = id();
     await expectDomainError(
-      exec(fx.users.fork, code, { type: "MOVE" }, { clientActionId }),
-      "SEAL_MISSING",
+      exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" }, { clientActionId }),
+      "INVALID_STATE", // BR-55: nothing to confirm before the count
     );
     expect(await db.clientAction.count({ where: { id: clientActionId } })).toBe(0);
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    const retry = await exec(fx.users.fork, code, { type: "MOVE" }, { clientActionId });
+    const retry = await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" }, { clientActionId });
     expect(retry.replayed).toBe(false);
   });
 });
@@ -254,19 +251,19 @@ describe("concurrency", () => {
 
   it("operators acting on the same screen: exactly one wins, the rest must refresh", async () => {
     const { code } = await create();
-    const { cc, cc2, qa, fork } = fx.users;
+    const { cc, cc2 } = fx.users;
     const v1 = { expectedVersion: 1 };
     const results = await Promise.allSettled([
       exec(cc, code, { type: "CONFIRM_CYCLE" }, v1),
       exec(cc2, code, { type: "CONFIRM_CYCLE" }, v1),
-      exec(fork, code, { type: "MOVE" }, v1),
-      exec(qa, code, { type: "PLACE_HOLD", reason: "revisión" }, v1),
+      exec(cc, code, { type: "CONFIRM_LOCATION" }, v1),
+      exec(fx.users.admin, code, { type: "PLACE_HOLD", reason: "revisión" }, v1),
     ]);
     const ok = results.filter((r) => r.status === "fulfilled");
-    expect(ok.length).toBeLessThanOrEqual(1); // MOVE can never succeed at v1 (no seal yet)
+    expect(ok.length).toBeLessThanOrEqual(1); // CONFIRM_LOCATION never succeeds at v1 (no count yet)
     for (const r of results) {
       if (r.status === "rejected") {
-        expect(["STALE_STATE", "SEAL_MISSING"]).toContain((r.reason as DomainError).code);
+        expect(["STALE_STATE", "INVALID_STATE"]).toContain((r.reason as DomainError).code);
       }
     }
     const load = await db.load.findUniqueOrThrow({ where: { code } });
@@ -280,7 +277,7 @@ describe("concurrency", () => {
   it("without a stale check, a late confirmation would seal the next step: required version prevents it", async () => {
     const { code } = await create();
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" }, { expectedVersion: 1 });
-    await exec(fx.users.fork, code, { type: "MOVE" }, { expectedVersion: 2 });
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" }, { expectedVersion: 2 });
     // cc2 still has the version-1 screen of step 100 open
     await expectDomainError(
       exec(fx.users.cc2, code, { type: "CONFIRM_CYCLE" }, { expectedVersion: 1 }),
@@ -303,7 +300,7 @@ describe("concurrency", () => {
 
   it("acting on a stale screen (expectedVersion) is rejected", async () => {
     const { code } = await create();
-    await exec(fx.users.qa, code, { type: "PLACE_HOLD", reason: "x" }); // version 1 → 2
+    await exec(fx.users.admin, code, { type: "PLACE_HOLD", reason: "x" }); // version 1 → 2
     await expectDomainError(
       exec(fx.users.cc, code, { type: "CANCEL_VALIDATION", reason: "y" }, { expectedVersion: 1 }),
       "STALE_STATE",
@@ -360,7 +357,7 @@ describe("business rules decided 2026-09-25", () => {
     });
     const d = await db.quantityDiscrepancy.findFirstOrThrow();
     await expectDomainError(
-      exec(fx.users.qa, code, {
+      exec(fx.users.cc, code, {
         type: "RESOLVE_INCREASE",
         discrepancyId: d.id,
         approve: true,
@@ -384,14 +381,12 @@ describe("business rules decided 2026-09-25", () => {
 
   it("BR-44: the legacy RCV role cannot act; a Quality HOLD in pre-warehouse blocks entry", async () => {
     const { code } = await create();
-    const { cc, qa, fork, rcv, wh } = fx.users;
+    const { cc, rcv, wh } = fx.users;
     for (let i = 0; i < 3; i++) {
       await exec(cc, code, { type: "CONFIRM_CYCLE" });
-      await exec(fork, code, { type: "MOVE" });
+      await exec(cc, code, { type: "CONFIRM_LOCATION" });
     }
     await exec(cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(qa, code, { type: "SEAL_QUALITY" });
-    await exec(fork, code, { type: "MOVE" });
     await expectDomainError(enterWarehouse(db, rcv, code), "FORBIDDEN");
     await expectDomainError(
       executeLoadCommand({ db }, rcv, {
@@ -402,7 +397,7 @@ describe("business rules decided 2026-09-25", () => {
       }),
       "INVALID_INPUT",
     );
-    await exec(qa, code, { type: "PLACE_HOLD", reason: "Etiqueta ilegible" });
+    await exec(fx.users.admin, code, { type: "PLACE_HOLD", reason: "Etiqueta ilegible" });
     await expectDomainError(enterWarehouse(db, wh, code), "LOAD_ON_HOLD");
     expect(await db.rcvReview.count()).toBe(0);
   });
@@ -456,22 +451,23 @@ describe("business rules decided 2026-09-25", () => {
   });
 });
 
-describe("BR-22: forklift moves are fully recorded", () => {
+describe("BR-22, BR-55: moves (now the Cycle Counter's location confirmation) are fully recorded", () => {
   it("stores load, origin, destination, user and timestamp", async () => {
     const { code, loadId } = await create();
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
     const before = new Date();
-    await exec(fx.users.fork, code, { type: "MOVE" });
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
     const ev = await db.loadEvent.findFirstOrThrow({ where: { type: "PROCESS_MOVED" } });
     expect(ev.loadId).toBe(loadId);
-    expect(ev.actorId).toBe(fx.users.fork.userId);
+    expect(ev.actorId).toBe(fx.users.cc.userId);
+    expect(ev.actorRole).toBe("CYCLE_COUNTER");
     expect(ev.occurredAt.getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
     expect(ev.payload).toMatchObject({ from: "100 Inyección", to: "200 Granallado" });
   });
 });
 
-describe("frozen routes keep step order, routing_seq and step Quality (BR-05, BR-45)", () => {
-  it("a load created with V1 keeps V1; new loads use V2; Quality follows each load's own steps", async () => {
+describe("frozen routes keep step order and routing_seq (BR-45); no Quality (BR-55)", () => {
+  it("a load created with V1 keeps V1; new loads use V2; no step asks for Quality", async () => {
     const a = (await create()).code; // V1: 100 → 200 → 300 → 900 (Quality at routing_seq 900)
     await publishProductRoute(deps, fx.users.admin, {
       clientActionId: id(),
@@ -500,27 +496,23 @@ describe("frozen routes keep step order, routing_seq and step Quality (BR-05, BR
       [1, "100", 100, false],
       [2, "200", 200, false],
       [3, "300", 300, false],
-      [4, "900", 900, true],
+      [4, "900", 900, false],
     ]);
     expect(await frozen(b)).toEqual([
       [1, "100", 100, false],
-      [2, "300", 300, true],
+      [2, "300", 300, false],
       [3, "900", 900, false],
-      [4, "900", 900, true],
+      [4, "900", 900, false],
     ]);
-    // B needs Quality at its step 2 (300); A does not.
+    // The route's own Quality flags are not frozen: B's 300 completes with the CC count alone.
     await exec(fx.users.cc, b, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, b, { type: "MOVE" });
+    await exec(fx.users.cc, b, { type: "CONFIRM_LOCATION" });
     await exec(fx.users.cc, b, { type: "CONFIRM_CYCLE" });
-    await expectDomainError(exec(fx.users.fork, b, { type: "MOVE" }), "SEAL_MISSING");
-    await exec(fx.users.qa, b, { type: "SEAL_QUALITY" });
-    await exec(fx.users.fork, b, { type: "MOVE" });
-    for (let i = 0; i < 2; i++) {
-      await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" });
-      await exec(fx.users.fork, a, { type: "MOVE" });
-    }
-    await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, a, { type: "MOVE" }); // 300 needs no Quality in V1
+    await exec(fx.users.cc, b, { type: "CONFIRM_LOCATION" });
+    expect(
+      (await db.load.findUniqueOrThrow({ where: { code: b }, include: { currentStep: true } }))
+        .currentStep?.position,
+    ).toBe(3);
     const created = await db.loadEvent.findFirstOrThrow({
       where: { load: { code: a }, type: "LOAD_CREATED" },
     });

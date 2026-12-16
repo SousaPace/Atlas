@@ -51,11 +51,9 @@ async function atPreWarehouse() {
   });
   for (let i = 0; i < 3; i++) {
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, code, { type: "MOVE" });
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
   }
   await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-  await exec(fx.users.qa, code, { type: "SEAL_QUALITY" });
-  await exec(fx.users.fork, code, { type: "MOVE" });
   return code;
 }
 async function errorOf(p: Promise<unknown>) {
@@ -127,7 +125,7 @@ describe("BR-47 FG load enters the warehouse placed in its box", () => {
       (await errorOf(exec(fx.users.wh, code, { type: "ENTER_WAREHOUSE" } as never))).code,
     ).toBe("INVALID_INPUT");
     expect((await errorOf(enterWarehouse(db, fx.users.cc, code))).code).toBe("FORBIDDEN");
-    await exec(fx.users.qa, code, { type: "PLACE_HOLD", reason: "revisar" });
+    await exec(fx.users.admin, code, { type: "PLACE_HOLD", reason: "revisar" });
     expect((await errorOf(enterWarehouse(db, fx.users.wh, code))).code).toBe("LOAD_ON_HOLD");
   });
 

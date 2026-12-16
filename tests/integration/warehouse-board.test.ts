@@ -64,17 +64,15 @@ async function exec(who: Actor, code: string, command: LoadCommand) {
 }
 /** 100 → 200 → 300 → 900 (last step), sealed by Quality. */
 async function toLastStep(code: string) {
-  const { cc, fork } = fx.users;
+  const { cc } = fx.users;
   for (let i = 0; i < 3; i++) {
     await exec(cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fork, code, { type: "MOVE" });
+    await exec(cc, code, { type: "CONFIRM_LOCATION" });
   }
 }
 async function toPreWarehouse(code: string) {
   await toLastStep(code);
   await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-  await exec(fx.users.qa, code, { type: "SEAL_QUALITY" });
-  await exec(fx.users.fork, code, { type: "MOVE" });
 }
 async function rejects(p: Promise<unknown>, code: string) {
   const e = await p.then(
@@ -114,7 +112,7 @@ describe("shipment schedule (BR-50)", () => {
       scheduleShipmentUseCase(deps, fx.users.wh, {
         clientActionId: id(),
         shipmentId: s.shipmentId,
-        schedule: { ...schedule, dock: 5 },
+        schedule: { ...schedule, dock: 6 },
       }),
       "INVALID_INPUT",
     );

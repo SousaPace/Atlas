@@ -43,8 +43,10 @@ test("link rejects different part numbers with a clear message", async ({ page }
   await expect(page.getByText(/No se pueden enlazar números de parte distintos/)).toBeVisible();
 });
 
-test("Quality sends part of a load to rework: child LOAD-…-R2 is created", async ({ page }) => {
-  await login(page, "calidad1");
+test("Admin sends part of a load to rework: child LOAD-…-R2 is created (BR-55)", async ({
+  page,
+}) => {
+  await login(page, "admin");
   await scan(page, "LOAD-000015");
   await page.getByRole("button", { name: "MANDAR A RETRABAJO" }).click();
   await page.getByLabel(/Cantidad a retrabajar/).fill("20");
@@ -58,12 +60,12 @@ test("Quality sends part of a load to rework: child LOAD-…-R2 is created", asy
   await expect(page.locator("main section").first()).toContainText("RETRABAJO");
 });
 
-test("Cycle Counter cannot declare scrap; Quality can", async ({ page, browser }) => {
+test("Cycle Counter cannot declare scrap; Admin can (BR-55)", async ({ page, browser }) => {
   await login(page, "cc1");
   await scan(page, "LOAD-000011");
   await expect(page.getByRole("button", { name: "REGISTRAR SCRAP" })).toHaveCount(0);
   const qa = await (await browser.newContext(test.info().project.use)).newPage();
-  await login(qa, "calidad1");
+  await login(qa, "admin");
   await scan(qa, "LOAD-000011");
   await act(qa, "REGISTRAR SCRAP", {
     "Piezas a scrap (máx. 300)": "5",
@@ -73,12 +75,16 @@ test("Cycle Counter cannot declare scrap; Quality can", async ({ page, browser }
   await expect(qa.getByText("295", { exact: true })).toBeVisible();
 });
 
-test("return disposition RESTOCK sends the return load to pre-warehouse", async ({ page }) => {
-  await login(page, "calidad1");
+test("return disposition RESTOCK sends the return load to the warehouse entry", async ({
+  page,
+}) => {
+  await login(page, "almacen1"); // BR-55: Warehouse and Admin decide returns
   await scan(page, "RETURN-LOAD-000001-R1");
   await act(page, "DEVOLUCIÓN: REGRESAR A INVENTARIO", {
     "Nota de resolución": "Material OK tras inspección",
   });
   await expectRegistered(page);
-  await expect(page.getByText("En pre-almacén: lista para entrada a almacén.")).toBeVisible();
+  await expect(
+    page.getByText("Ruta terminada: falta confirmar su entrada a almacén."),
+  ).toBeVisible();
 });

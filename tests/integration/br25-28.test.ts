@@ -60,14 +60,12 @@ async function rejects(p: Promise<unknown>, code: string) {
   expect((e as DomainError).code).toBe(code);
 }
 async function toWarehouse(code: string) {
-  const { cc, qa, fork, wh } = fx.users;
+  const { cc, wh } = fx.users;
   for (let i = 0; i < 3; i++) {
     await exec(cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fork, code, { type: "MOVE" });
+    await exec(cc, code, { type: "CONFIRM_LOCATION" });
   }
   await exec(cc, code, { type: "CONFIRM_CYCLE" });
-  await exec(qa, code, { type: "SEAL_QUALITY" });
-  await exec(fork, code, { type: "MOVE" });
   await enterWarehouse(db, wh, code);
 }
 async function shippedReturn() {
@@ -86,7 +84,7 @@ async function shippedReturn() {
     shipmentId: s.shipmentId,
     expectedItems: [{ itemId: item.itemId, quantity: 100 }],
   });
-  const r = await registerReturnUseCase(deps, fx.users.qa, {
+  const r = await registerReturnUseCase(deps, fx.users.admin, {
     clientActionId: id(),
     shipmentItemId: item.itemId,
     quantity: 30,
@@ -152,7 +150,7 @@ describe("BR-28 return rework and BR-26 warehouse gate", () => {
       where: { code: original },
       include: { steps: true },
     });
-    await exec(fx.users.qa, ret, {
+    await exec(fx.users.admin, ret, {
       type: "DISPOSITION_RETURN",
       resolution: "REWORK",
       note: "Reprocesar desde 900",
@@ -169,7 +167,7 @@ describe("BR-28 return rework and BR-26 warehouse gate", () => {
     expect(load.holds[0]).toMatchObject({ releaseResolution: "RETURN_REWORK" });
     expect(load.returnedAs).toMatchObject({
       resolution: "REWORK",
-      resolvedById: fx.users.qa.userId,
+      resolvedById: fx.users.admin.userId,
     });
     const origAfter = await db.load.findUniqueOrThrow({
       where: { code: original },
@@ -182,9 +180,8 @@ describe("BR-28 return rework and BR-26 warehouse gate", () => {
     });
     expect(origAfter.steps).toEqual(origBefore.steps);
 
+    await exec(fx.users.cc, ret, { type: "CONFIRM_LOCATION" }); // BR-55
     await exec(fx.users.cc, ret, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.qa, ret, { type: "SEAL_QUALITY" });
-    await exec(fx.users.fork, ret, { type: "MOVE" });
     expect(await db.load.findUniqueOrThrow({ where: { code: ret } })).toMatchObject({
       qualityState: "OK",
       inventoryState: "PRE_WAREHOUSE",
@@ -200,7 +197,7 @@ describe("BR-28 return rework and BR-26 warehouse gate", () => {
     const { ret } = await shippedReturn();
     const hold = await db.hold.findFirstOrThrow({ where: { load: { code: ret } } });
     await rejects(
-      exec(fx.users.qa, ret, { type: "RELEASE_HOLD", holdId: hold.id, comment: "ok" }),
+      exec(fx.users.admin, ret, { type: "RELEASE_HOLD", holdId: hold.id, comment: "ok" }),
       "INVALID_STATE",
     );
     await rejects(

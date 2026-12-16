@@ -49,8 +49,8 @@ describe("dashboard", () => {
 
     await exec(fx.users.cc, a, { type: "CHANGE_QUANTITY", newQuantity: 90, reason: "golpe" }); // loss 10
     await exec(fx.users.cc, a, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, a, { type: "MOVE" }); // a at 200 = last step
-    await exec(fx.users.qa, b, { type: "PLACE_HOLD", reason: "Porosidad" });
+    await exec(fx.users.cc, a, { type: "CONFIRM_LOCATION" }); // a at 200 = last step
+    await exec(fx.users.admin, b, { type: "PLACE_HOLD", reason: "Porosidad" });
     await exec(fx.users.cc, c, { type: "CHANGE_QUANTITY", newQuantity: 45, reason: "sobra" });
     await exec(fx.users.cc, z, { type: "CHANGE_QUANTITY", newQuantity: 0, reason: "rotas" }); // loss 10, depleted
 
@@ -98,11 +98,11 @@ describe("inventory", () => {
 describe("load detail", () => {
   it("returns the full immutable timeline in order with actor names and all histories", async () => {
     const code = await create("PN-1001", "SO-1", 30);
-    await exec(fx.users.qa, code, { type: "PLACE_HOLD", reason: "Revisar" });
+    await exec(fx.users.admin, code, { type: "PLACE_HOLD", reason: "Revisar" });
     const hold = await db.hold.findFirstOrThrow();
     await exec(fx.users.admin, code, { type: "RELEASE_HOLD", holdId: hold.id, comment: "ok" });
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, code, { type: "MOVE" });
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
 
     const d = (await getLoadDetail(db, code))!;
     expect(d.timeline.map((e) => e.type)).toEqual([
@@ -113,16 +113,17 @@ describe("load detail", () => {
       "PROCESS_COMPLETED",
       "PROCESS_MOVED",
     ]);
-    expect(d.timeline.map((e) => e.actor)).toEqual(["cc", "qa", "admin", "cc", "cc", "fork"]);
+    // BR-55: the move is the Cycle Counter's location confirmation.
+    expect(d.timeline.map((e) => e.actor)).toEqual(["cc", "admin", "admin", "cc", "cc", "cc"]);
     expect(d.holds[0]).toMatchObject({
       reason: "Revisar",
-      by: "qa",
+      by: "admin",
       releasedBy: "admin",
       releaseComment: "ok",
     });
     expect(d.steps[0].seals[0]).toMatchObject({ type: "CYCLE", by: "cc", quantity: 30 });
     expect(d.steps[1].isCurrent).toBe(true);
-    expect(d.steps[3]).toMatchObject({ label: "900 Inspección final", requiresQualitySeal: true });
+    expect(d.steps[3]).toMatchObject({ label: "900 Inspección final", requiresQualitySeal: false });
   });
 
   it("returns null for unknown loads", async () => {

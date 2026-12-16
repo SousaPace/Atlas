@@ -74,15 +74,13 @@ async function exec(who: Actor, code: string, command: LoadCommand) {
 async function toStep(code: string, steps: number) {
   for (let i = 0; i < steps; i++) {
     await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    await exec(fx.users.fork, code, { type: "MOVE" });
+    await exec(fx.users.cc, code, { type: "CONFIRM_LOCATION" });
   }
 }
-/** 100 → 200 → 300 → 900 (CC + Quality) → pre-warehouse. */
+/** 100 → 200 → 300 → 900 → warehouse entry (BR-55: last count, no Quality, no forklift). */
 async function toPreWarehouse(code: string) {
   await toStep(code, 3);
   await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-  await exec(fx.users.qa, code, { type: "SEAL_QUALITY" });
-  await exec(fx.users.fork, code, { type: "MOVE" });
 }
 async function toWarehouse(code: string) {
   await toPreWarehouse(code);
@@ -145,23 +143,11 @@ const LOAD_CASES: LoadCase[] = [
     },
   },
   {
-    name: "SEAL_QUALITY",
-    who: () => fx.users.qa,
-    rival: () => fx.users.qa,
-    prepare: async (code) => {
-      await toStep(code, 3);
-      await exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" });
-    },
-    command: () => ({ type: "SEAL_QUALITY" }),
-    once: async (code) =>
-      expect(await db.seal.count({ where: { load: { code }, type: "QUALITY" } })).toBe(1),
-  },
-  {
-    name: "MOVE (forklift)",
-    who: () => fx.users.fork,
-    rival: () => fx.users.fork,
+    name: "CONFIRM_LOCATION (BR-55: the CC records the move)",
+    who: () => fx.users.cc,
+    rival: () => fx.users.cc2,
     prepare: (code) => exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" }),
-    command: () => ({ type: "MOVE" }),
+    command: () => ({ type: "CONFIRM_LOCATION" }),
     once: async (code) => {
       expect(await eventCount(code, "PROCESS_MOVED")).toBe(1);
       const steps = await db.loadRouteStep.findMany({
@@ -172,8 +158,17 @@ const LOAD_CASES: LoadCase[] = [
     },
   },
   {
+    name: "REPORT_MISPLACED (BR-55)",
+    who: () => fx.users.cc,
+    rival: () => fx.users.cc2,
+    prepare: (code) => exec(fx.users.cc, code, { type: "CONFIRM_CYCLE" }),
+    command: () => ({ type: "REPORT_MISPLACED", reportedPosition: 3 }),
+    once: async (code) =>
+      expect(await db.misplacementReport.count({ where: { load: { code } } })).toBe(1),
+  },
+  {
     name: "PLACE_HOLD",
-    who: () => fx.users.qa,
+    who: () => fx.users.admin,
     rival: () => fx.users.cc,
     prepare: async () => {},
     command: () => ({ type: "PLACE_HOLD", reason: "revisión" }),
@@ -181,9 +176,9 @@ const LOAD_CASES: LoadCase[] = [
   },
   {
     name: "RELEASE_HOLD",
-    who: () => fx.users.qa,
-    rival: () => fx.users.qa,
-    prepare: (code) => exec(fx.users.qa, code, { type: "PLACE_HOLD", reason: "revisión" }),
+    who: () => fx.users.admin,
+    rival: () => fx.users.admin,
+    prepare: (code) => exec(fx.users.admin, code, { type: "PLACE_HOLD", reason: "revisión" }),
     command: async (code) => ({
       type: "RELEASE_HOLD",
       holdId: await openHoldId(code),
@@ -196,8 +191,8 @@ const LOAD_CASES: LoadCase[] = [
   },
   {
     name: "RECORD_SCRAP",
-    who: () => fx.users.qa,
-    rival: () => fx.users.qa,
+    who: () => fx.users.admin,
+    rival: () => fx.users.admin,
     prepare: async () => {},
     command: () => ({ type: "RECORD_SCRAP", quantity: 10, reason: "golpe" }),
     once: async (code) => {
@@ -320,7 +315,7 @@ describe("REWORK", () => {
       reason: "Rebaba",
       returnToPosition: 2,
     };
-    await duplicates(() => reworkUseCase(deps, fx.users.qa, req));
+    await duplicates(() => reworkUseCase(deps, fx.users.admin, req));
     expect(await db.rework.count()).toBe(1);
     expect(await db.load.count()).toBe(2);
     expect((await load(code)).quantity).toBe(150);
@@ -339,7 +334,7 @@ describe("REWORK", () => {
         reason: "Rebaba",
         returnToPosition: 2,
       });
-    const r = await compete([rework(fx.users.qa), rework(fx.users.admin)]);
+    const r = await compete([rework(fx.users.admin), rework(fx.users.admin)]);
     expect(r).toEqual({ won: 1, codes: ["STALE_STATE"] });
     const total = (await db.load.findMany()).reduce((s, l) => s + l.quantity, 0);
     expect(total).toBe(200);
@@ -449,11 +444,11 @@ describe("shipments and returns", () => {
     await readyToShip(deps, d.shipmentId);
     await confirm(d, 60, fx.users.wh);
     const req = { clientActionId: id(), shipmentItemId: d.itemId, quantity: 20, reason: "RMA" };
-    await duplicates(() => registerReturnUseCase(deps, fx.users.qa, req));
+    await duplicates(() => registerReturnUseCase(deps, fx.users.admin, req));
     expect(await db.customerReturn.count()).toBe(1);
 
     const ret = (quantity: number) => () =>
-      registerReturnUseCase(deps, fx.users.qa, {
+      registerReturnUseCase(deps, fx.users.admin, {
         clientActionId: id(),
         shipmentItemId: d.itemId,
         quantity,

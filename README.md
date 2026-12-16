@@ -96,7 +96,7 @@ tiene eventos, sellos y auditoría reales.
 | `admin` | ADMIN | `planta123` |
 | `consulta1` | ADMIN_READONLY (solo lectura) | `planta123` |
 | `cc1`, `cc2` | CYCLE_COUNTER | `planta123` |
-| `calidad1` | QUALITY | `planta123` |
+| `calidad1` | QUALITY (retirado, BR-55: solo auditor del inventario físico demo) | `planta123` |
 | `monta1` | FORKLIFT | `planta123` |
 | `almacen1` | WAREHOUSE | `planta123` |
 
@@ -228,9 +228,10 @@ El QR y el Code 128 contienen **solo** el Load ID (`LOAD-000001`).
 | Pantalla | Rol | Qué hace |
 | -------- | --- | -------- |
 | `/piso/enlace` | FORKLIFT | Enlazar cargas: origen → cantidad → destino → confirmar. El destino conserva su ID (`-m1`). |
-| Ficha de carga (piso/admin) | QUALITY, ADMIN | Retrabajo total o parcial (carga hija `LOAD-…-R1`), scrap, resolver HOLD a scrap. |
+| Ficha de carga (piso) | CYCLE_COUNTER | Antes de contar: "¿confirmas que la carga se encuentra aquí?" (mueve la carga al proceso) o "No está aquí" (avisa a Admin, BR-55). |
+| Ficha de carga (piso/admin) | ADMIN | Retrabajo total o parcial (carga hija `LOAD-…-R1`), scrap, resolver HOLD a scrap; acomodar una carga con contraseña y descartar avisos de fuera de lugar (BR-55). |
 | `/embarques` | WAREHOUSE (ADMIN) | Borrador → agregar cargas (parciales) → cerrar embarque (FOB, precio congelado). |
-| `/devoluciones` | QUALITY | Devolución parcial como carga nueva `RETURN-LOAD-…-R1`, en HOLD hasta su disposición. |
+| `/devoluciones` | WAREHOUSE, ADMIN | Devolución parcial como carga nueva `RETURN-LOAD-…-R1`, en HOLD hasta su disposición. |
 | Ficha admin | ADMIN | Corregir número de parte (la ruta congelada no cambia). |
 
 Formatos de Load ID: `LOAD-000001`, hija de retrabajo `LOAD-000001-R1`, devolución
