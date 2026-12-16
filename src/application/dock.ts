@@ -19,6 +19,7 @@ import { getShiftHistory } from "@/infrastructure/config/shift-schedule";
 import { withIdempotency } from "@/infrastructure/db/idempotency";
 import type { Tx } from "@/infrastructure/db/types";
 import { TX_OPTIONS, makeCtx, type Deps } from "./deps";
+import { completeShipStep } from "./ship-step";
 
 /**
  * BR-52: the dock. Each dock (andén) has a TV with the checklist of the shipment it is loading:
@@ -221,6 +222,13 @@ export async function loadAtDockUseCase(deps: Deps, actor: Actor, raw: unknown) 
           await tx.shipmentItem.update({
             where: { id: item.id },
             data: { loadedAt: ctx.now, loadedById: actor.userId },
+          });
+          // BR-54: on the truck = its SHIP (FINISH) step is done.
+          await completeShipStep(tx, actor, ctx, {
+            loadCode: code,
+            shipmentNumber: current.number,
+            dock,
+            clientActionId: req.clientActionId,
           });
           await tx.auditLog.create({
             data: {

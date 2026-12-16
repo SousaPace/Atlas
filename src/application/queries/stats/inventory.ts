@@ -6,7 +6,7 @@ export const STAGES = ["PRODUCTION", "PRE_WAREHOUSE", "WAREHOUSE"] as const;
 export type Stage = (typeof STAGES)[number];
 export const STAGE_LABELS: Record<Stage, string> = {
   PRODUCTION: "Producción",
-  PRE_WAREHOUSE: "Pre-almacén",
+  PRE_WAREHOUSE: "Por entrar a almacén",
   WAREHOUSE: "Almacén",
 };
 

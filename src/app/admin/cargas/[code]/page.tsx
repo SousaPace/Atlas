@@ -34,7 +34,7 @@ const AXIS_LABELS: Record<string, Record<string, string>> = {
   quality: { OK: "OK", HOLD: "HOLD", REWORK: "Retrabajo", SCRAP: "Scrap" },
   inventory: {
     PRODUCTION: "Producción",
-    PRE_WAREHOUSE: "Pre-almacén",
+    PRE_WAREHOUSE: "Por entrar a almacén",
     WAREHOUSE: "Almacén",
     OUT: "Fuera de planta",
   },
@@ -127,7 +127,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
 
       <div className="grid gap-3 xl:grid-cols-[1fr_24rem]">
         <div className="flex flex-col gap-3">
-          <Section title="Ruta congelada y sellos" count={d.steps.length}>
+          <Section title="Ruta congelada y sellos" count={d.steps.length + 1}>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-line">
@@ -141,12 +141,53 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                 </tr>
               </thead>
               <tbody>
-                {d.steps.map((s) => {
+                {d.steps.flatMap((s, i) => {
+                  // BR-54: "Entrada a almacén" goes right before SHIP (or last, without SHIP).
+                  const entryHere =
+                    s.isShip && !d.steps.slice(0, i).some((x) => x.isShip) ? (
+                      <WarehouseEntryRow key="entrada" stage={d.stages.warehouseEntry} />
+                    ) : null;
                   const mins = minutesBetween(s.arrivedAt, s.completedAt);
                   const over = mins !== null && s.targetMinutes !== null && mins > s.targetMinutes;
                   const cycle = s.seals.find((x) => x.type === "CYCLE");
                   const quality = s.seals.find((x) => x.type === "QUALITY");
-                  return (
+                  if (s.isShip) {
+                    const scan = s.status === "COMPLETED" ? d.stages.shipScan : null;
+                    return [
+                      entryHere,
+                      <tr key={s.position} className="border-b border-line">
+                        <td className={td}>{s.position}</td>
+                        <td className={`${td} font-semibold`}>
+                          {s.label}
+                          <div className="text-xs font-normal text-ink-2">
+                            Se cumple al escanear la caja en el andén
+                          </div>
+                        </td>
+                        <td className={td}>
+                          {s.status === "COMPLETED" ? "✓ Subida al camión" : STEP_STATUS[s.status]}
+                        </td>
+                        <td className={`${td} whitespace-nowrap`}>
+                          {scan ? formatDateTime(scan.at) : "—"}
+                        </td>
+                        <td className={td}>—</td>
+                        <td className={td}>
+                          {scan ? (
+                            <>
+                              ✓ {scan.by} · {scan.shipmentNumber}
+                              {scan.dock ? ` · andén ${scan.dock}` : ""}
+                            </>
+                          ) : (
+                            <span className="text-ink-3">Escaneo en el andén</span>
+                          )}
+                        </td>
+                        <td className={td}>
+                          <span className="text-ink-3">No aplica</span>
+                        </td>
+                      </tr>,
+                    ];
+                  }
+                  return [
+                    entryHere,
                     <tr
                       key={s.position}
                       className={`border-b border-line ${s.isCurrent ? "bg-wait-bg" : ""}`}
@@ -193,9 +234,12 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                           <span className="font-semibold text-hold">Pendiente</span>
                         )}
                       </td>
-                    </tr>
-                  );
+                    </tr>,
+                  ];
                 })}
+                {!d.steps.some((x) => x.isShip) && (
+                  <WarehouseEntryRow stage={d.stages.warehouseEntry} />
+                )}
               </tbody>
             </table>
           </Section>
@@ -385,7 +429,7 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                     {
                       {
                         PENDING: "PENDIENTE",
-                        RESTOCK: "Regresa a inventario (vía pre-almacén)",
+                        RESTOCK: "Regresa a inventario (vía entrada a almacén)",
                         SCRAP: "Scrap",
                         REWORK: "Retrabajo",
                       }[d.returnInfo.resolution]
@@ -530,5 +574,44 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
         </div>
       </div>
     </>
+  );
+}
+
+/** BR-54: the warehouse entry step (Warehouse confirms the load arrived), in the route table. */
+function WarehouseEntryRow({
+  stage,
+}: {
+  stage: NonNullable<Awaited<ReturnType<typeof getLoadDetail>>>["stages"]["warehouseEntry"];
+}) {
+  const td = "px-2 py-1 align-top";
+  const mins = minutesBetween(stage.arrivedAt, stage.at);
+  return (
+    <tr className={`border-b border-line ${stage.status === "IN_PROCESS" ? "bg-wait-bg" : ""}`}>
+      <td className={td}>—</td>
+      <td className={`${td} font-semibold`}>
+        Entrada a almacén
+        <div className="text-xs font-normal text-ink-2">Almacén confirma que llegó (FG)</div>
+      </td>
+      <td className={td}>{STEP_STATUS[stage.status]}</td>
+      <td className={`${td} whitespace-nowrap`}>
+        {stage.arrivedAt ? formatDateTime(stage.arrivedAt) : "—"}
+      </td>
+      <td className={td}>{mins !== null ? formatMinutes(mins) : "—"}</td>
+      <td className={td}>
+        {stage.by && stage.at ? (
+          <>
+            ✓ {stage.by} (Almacén)
+            <div className="text-xs text-ink-2">{formatDateTime(stage.at)}</div>
+          </>
+        ) : stage.status === "IN_PROCESS" ? (
+          <span className="font-semibold text-hold">Pendiente</span>
+        ) : (
+          "—"
+        )}
+      </td>
+      <td className={td}>
+        <span className="text-ink-3">No aplica</span>
+      </td>
+    </tr>
   );
 }

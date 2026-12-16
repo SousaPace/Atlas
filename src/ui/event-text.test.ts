@@ -19,9 +19,15 @@ describe("describeEvent", () => {
 
   it("pre-BR-22 warehouse events show the implied destination", () => {
     expect(describeEvent("PRE_WAREHOUSE_ENTERED", { fromProcessCode: "900" }).detail).toBe(
-      "900 → Pre-almacén",
+      "900 → Almacén (por confirmar entrada)",
     );
-    expect(describeEvent("WAREHOUSE_ENTERED", {}).detail).toBe("Pre-almacén → Almacén");
+    expect(describeEvent("WAREHOUSE_ENTERED", {}).detail).toBe("Almacén confirmó que llegó");
+  });
+
+  it("BR-54: recorded 'Pre-almacén' payloads read as the warehouse entry step", () => {
+    expect(
+      describeEvent("PRE_WAREHOUSE_ENTERED", { from: "42MC136 CNC", to: "Pre-almacén" }).detail,
+    ).toBe("42MC136 CNC → Almacén (por confirmar entrada)");
   });
 
   it("quantity adjustments show before → after and delta", () => {

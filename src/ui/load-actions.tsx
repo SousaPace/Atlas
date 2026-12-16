@@ -349,7 +349,7 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
         check: (v) => (v.note.trim() ? null : "Escribe la nota de disposición."),
         build: (v) => ({ type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: v.note }),
         confirmText: () =>
-          "Se libera el HOLD de devolución; la carga vuelve a pre-almacén y de ahí a almacén.",
+          "Se libera el HOLD de devolución; la carga queda por entrar a almacén y Almacén confirma su entrada.",
       },
       {
         key: "ret-rework",
@@ -371,7 +371,7 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
         }),
         confirmText: (v) => {
           const to = view.reworkTargets.find((t) => String(t.position) === v.returnTo)?.label ?? "";
-          return `Esta carga de devolución (no la original) regresa a ${to} y repite los procesos siguientes; después pre-almacén → almacén.`;
+          return `Esta carga de devolución (no la original) regresa a ${to} y repite los procesos siguientes; después entrada a almacén.`;
         },
       },
       {

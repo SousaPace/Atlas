@@ -169,9 +169,11 @@ describe("BR-46 conversion to -M# variants at machining", () => {
     const moved = (await getLoadView(db, r.children[1].code, fx.users.cc))!;
     expect(moved.currentStep?.label).toBe("42SF000 SAND/FILE");
 
-    // M1 goes straight to ship after its machining.
+    // M1: its machining is its last production step → Quality seals it there, then the
+    // warehouse (BR-54: SHIP is fulfilled at the dock, never moved to).
     const m1 = (await getLoadView(db, r.children[0].code, fx.users.cc))!;
-    expect(m1.nextStepLabel).toBe("42SH000 SHIP (FINISH)");
+    expect(m1.requirement).toMatchObject({ kind: "QUALITY_SEAL" });
+    expect(m1.nextStepLabel).toBe("Almacén");
 
     // Genealogy on the load screen: what the base became, and where each variant came from.
     const baseView = (await getLoadView(db, code, fx.users.cc))!;
@@ -216,10 +218,18 @@ describe("BR-46 conversion to -M# variants at machining", () => {
       where: { code },
       include: { currentStep: { include: { seals: true } } },
     });
-    expect(base).toMatchObject({ quantity: 100, workflowState: "WAITING" });
-    expect(base.currentStep).toMatchObject({ processCodeSnapshot: "42MC136", status: "COMPLETED" });
+    // BR-54: 42MC136 is the base's last production step → Quality seals the 100 left there.
+    expect(base).toMatchObject({ quantity: 100, workflowState: "IN_PROCESS" });
+    expect(base.currentStep).toMatchObject({
+      processCodeSnapshot: "42MC136",
+      status: "IN_PROCESS",
+    });
     expect(base.currentStep!.seals).toMatchObject([{ type: "CYCLE", quantity: 100 }]);
-    await exec(fx.users.fork, code, { type: "MOVE" }); // base continues to its SHIP
+    await exec(fx.users.qa, code, { type: "SEAL_QUALITY" });
+    await exec(fx.users.fork, code, { type: "MOVE" }); // base goes to the warehouse entry
+    expect((await db.load.findUniqueOrThrow({ where: { code } })).inventoryState).toBe(
+      "PRE_WAREHOUSE",
+    );
   });
 
   it("refuses: more than the load, not a variant, outside machining, already validated", async () => {

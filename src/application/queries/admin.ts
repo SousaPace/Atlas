@@ -1,3 +1,5 @@
+import { isShipStep } from "@/domain/load/snapshot";
+import { routeStages } from "./route-stages";
 import { displayLoadCode, cleanScannedText, parseScannedCode } from "@/domain/ids";
 import type { LoadEventPayloads, LoadEventType } from "@/domain/events";
 import { displayStatus, type DisplayStatus } from "@/domain/load/status";
@@ -51,7 +53,7 @@ type LoadRowData = Prisma.LoadGetPayload<{ select: typeof loadRowSelect }>;
 
 const STAGE_LABEL: Record<string, string> = {
   PRODUCTION: "Producción",
-  PRE_WAREHOUSE: "Pre-almacén",
+  PRE_WAREHOUSE: "Por entrar a almacén",
   WAREHOUSE: "Almacén",
   OUT: "Fuera de planta",
 };
@@ -396,6 +398,7 @@ export async function getLoadDetail(db: PrismaClient, rawCode: string) {
   });
   if (!load) return null;
   const snapshot = await readLoadSnapshot(db, load.id);
+  const stages = await routeStages(db, load);
 
   const ids = [
     load.createdById,
@@ -434,10 +437,12 @@ export async function getLoadDetail(db: PrismaClient, rawCode: string) {
     routeVersion: load.routeVersion.version,
     createdAt: load.createdAt.toISOString(),
     createdBy: name(load.createdById),
+    stages,
     steps: load.steps.map((s) => ({
       position: s.position,
       label: `${s.processCodeSnapshot} ${s.processNameSnapshot}`,
       kind: s.kind,
+      isShip: isShipStep({ processCode: s.processCodeSnapshot }),
       status: s.status,
       isCurrent: s.id === load.currentStepId,
       requiresQualitySeal: s.requiresQualitySeal,

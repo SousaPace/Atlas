@@ -6,6 +6,8 @@ import { purgeDateOf } from "./trash";
 import type { NewStep } from "../events";
 import {
   currentStep,
+  isShipStep,
+  pendingShipSteps,
   stepLabel,
   type Actor,
   type Ctx,
@@ -64,6 +66,10 @@ export type LoadCommand =
     }
   // Internal commands: built by use cases, never accepted from the client as-is.
   | { type: "SHIP_QUANTITY"; shipmentId: string; shipmentNumber: string; quantity: number }
+  /** BR-54: the load's box was scanned onto the truck → its SHIP step is fulfilled. */
+  | { type: "COMPLETE_SHIP"; shipmentNumber: string; dock: number }
+  /** BR-54: the scanned box left that truck (item removed, shipment cancelled) → SHIP reopens. */
+  | { type: "REOPEN_SHIP"; shipmentNumber: string; reason: string }
   | {
       type: "RECORD_RETURN_RECEIVED";
       returnId: string;
@@ -104,6 +110,8 @@ const COMMAND_ACTION: Record<LoadCommandType, Action> = {
   START_REWORK: "rework.start",
   CORRECT_PART_NUMBER: "pn.correct",
   SHIP_QUANTITY: "shipment.ship", // BR-52: only issued by confirming a shipment
+  COMPLETE_SHIP: "shipment.load", // BR-54: only issued by the dock scan
+  REOPEN_SHIP: "shipment.load",
   RECORD_RETURN_RECEIVED: "return.register",
   DISPOSITION_RETURN: "return.disposition",
   TRASH_LOAD: "load.trash",
@@ -111,7 +119,12 @@ const COMMAND_ACTION: Record<LoadCommandType, Action> = {
 };
 
 /** Commands the floor/admin UI never offers directly (they are steps of larger use cases). */
-const INTERNAL: ReadonlySet<LoadCommandType> = new Set(["SHIP_QUANTITY", "RECORD_RETURN_RECEIVED"]);
+const INTERNAL: ReadonlySet<LoadCommandType> = new Set([
+  "SHIP_QUANTITY",
+  "RECORD_RETURN_RECEIVED",
+  "COMPLETE_SHIP",
+  "REOPEN_SHIP",
+]);
 
 // ───────────────────────── Shared guards ─────────────────────────
 
@@ -205,8 +218,13 @@ export function missingSealMessage(st: StepSnapshot): string | null {
   return null;
 }
 
+/** BR-54: SHIP is not a production step; it is fulfilled at the dock, never moved to. */
 function nextPendingStep(s: LoadSnapshot, from: StepSnapshot): StepSnapshot | null {
-  return s.steps.find((st) => st.position > from.position && st.status === "PENDING") ?? null;
+  return (
+    s.steps.find(
+      (st) => st.position > from.position && st.status === "PENDING" && !isShipStep(st),
+    ) ?? null
+  );
 }
 
 export function locationOf(s: LoadSnapshot): { stepId: string | null; location: string } {
@@ -214,7 +232,7 @@ export function locationOf(s: LoadSnapshot): { stepId: string | null; location: 
   if (st) return { stepId: st.id, location: stepLabel(st) };
   const labels = {
     PRODUCTION: "Producción",
-    PRE_WAREHOUSE: "Pre-almacén",
+    PRE_WAREHOUSE: "Entrada a almacén (por confirmar)",
     WAREHOUSE: "Almacén",
     OUT: "Fuera de planta",
   };
@@ -254,7 +272,7 @@ function assertTicketScope(s: LoadSnapshot, actor: Pick<Actor, "role">) {
   if (!canPrintTicket(actor.role, s)) {
     throw new DomainError(
       "FORBIDDEN",
-      `Almacén solo imprime tickets de devoluciones y de material en pre-almacén o almacén. ${s.code} está en producción.`,
+      `Almacén solo imprime tickets de devoluciones y de material por entrar a almacén o en almacén. ${s.code} está en producción.`,
     );
   }
 }
@@ -687,7 +705,7 @@ const handlers: Handlers = {
       if (s.inventoryState !== "PRE_WAREHOUSE") {
         throw new DomainError(
           "INVALID_STATE",
-          `La carga ${s.code} debe completar su ruta y pasar por pre-almacén.`,
+          `La carga ${s.code} debe completar su ruta antes de entrar a almacén.`,
         );
       }
     },
@@ -845,6 +863,52 @@ const handlers: Handlers = {
             quantity: cmd.quantity,
             from: s.quantity,
             to: s.quantity - cmd.quantity,
+          },
+        },
+      ];
+    },
+  },
+
+  COMPLETE_SHIP: {
+    guard: (s) => {
+      assertOperable(s);
+      if (s.inventoryState !== "WAREHOUSE") {
+        throw new DomainError(
+          "INVALID_STATE",
+          `La carga ${s.code} no está en almacén; no puede subir al camión.`,
+        );
+      }
+    },
+    run: (s, cmd) => {
+      const steps = pendingShipSteps(s);
+      if (!steps.length) return [];
+      return [
+        {
+          type: "SHIP_STEP_COMPLETED",
+          payload: {
+            stepIds: steps.map((st) => st.id),
+            processCode: steps[0].processCode,
+            shipmentNumber: cmd.shipmentNumber,
+            dock: cmd.dock,
+          },
+        },
+      ];
+    },
+  },
+
+  REOPEN_SHIP: {
+    guard: (s) => assertNotTrashed(s),
+    run: (s, cmd) => {
+      const steps = s.steps.filter((st) => isShipStep(st) && st.status === "COMPLETED");
+      if (!steps.length) return [];
+      return [
+        {
+          type: "SHIP_STEP_REOPENED",
+          payload: {
+            stepIds: steps.map((st) => st.id),
+            processCode: steps[0].processCode,
+            shipmentNumber: cmd.shipmentNumber,
+            reason: cmd.reason,
           },
         },
       ];

@@ -1,3 +1,4 @@
+import { SHIP_PROCESS_CODE } from "@/domain/load/snapshot";
 import { plantTimeZone } from "@/domain/shifts";
 import {
   contentBySoPn,
@@ -47,7 +48,7 @@ export type WarehouseBoard = {
   incoming: {
     /** Route finished, on their way to the warehouse (PRE_WAREHOUSE). */
     onTheWay: { loads: number; pieces: number };
-    /** At the last step of their route (no later pending step). */
+    /** At the last production step of their route (only SHIP, done at the dock, may follow). */
     atLastStep: { loads: number; pieces: number };
   };
   shipments: BoardShipment[];
@@ -85,6 +86,7 @@ export async function getWarehouseBoard(db: PrismaClient, now: Date): Promise<Wa
         AND NOT EXISTS (
           SELECT 1 FROM load_route_step n
           WHERE n.load_id = l.id AND n.position > c.position AND n.status = 'PENDING'
+            AND n.process_code_snapshot <> ${SHIP_PROCESS_CODE} -- BR-54: SHIP is done at the dock
         )`,
     db.shipment.findMany({
       where: {

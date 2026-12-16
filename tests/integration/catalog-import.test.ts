@@ -258,8 +258,9 @@ describe("catalog importer", () => {
         s.stepClassSnapshot,
       ]),
     ).toEqual([
-      ["42SF000", 300, false, "OPERATIONAL"],
-      ["42SH000", 900, true, "OPERATIONAL"],
+      // BR-54: Quality on the last production step; SHIP is fulfilled at the dock.
+      ["42SF000", 300, true, "OPERATIONAL"],
+      ["42SH000", 900, false, "OPERATIONAL"],
     ]);
   });
 

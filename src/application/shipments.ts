@@ -13,6 +13,7 @@ import { getShiftHistory } from "@/infrastructure/config/shift-schedule";
 import { TX_OPTIONS, makeCtx, type Deps } from "./deps";
 import { runLoadCommandInTx } from "./load-commands";
 import { removeBoxesOfEmptiedLoad } from "./warehouse-entry";
+import { reopenShipStep } from "./ship-step";
 
 /**
  * Shipments (BR-13, BR-24). WAREHOUSE builds a DRAFT, adds loads (partial quantities allowed),
@@ -295,6 +296,14 @@ export async function removeShipmentItemUseCase(deps: Deps, actor: Actor, raw: u
           });
           if (!item) throw new DomainError("NOT_FOUND", "Esa partida ya no está en el embarque.");
           await tx.shipmentItem.delete({ where: { id: item.id } });
+          if (item.loadedAt) {
+            await reopenShipStep(tx, actor, ctx, {
+              loadCode: item.loadCodeSnapshot,
+              shipmentNumber: shipment.number,
+              reason: `Se quitó del embarque ${shipment.number}`,
+              clientActionId: req.clientActionId,
+            });
+          }
           await voidConfirmationPrint(tx, req.shipmentId);
           await audit(
             tx,
@@ -334,6 +343,18 @@ export async function cancelShipmentUseCase(deps: Deps, actor: Actor, raw: unkno
             where: { id: shipment.id },
             data: { status: "CANCELLED", cancelledById: actor.userId, cancelledAt: ctx.now },
           });
+          const loaded = await tx.shipmentItem.findMany({
+            where: { shipmentId: shipment.id, loadedAt: { not: null } },
+            select: { loadCodeSnapshot: true },
+          });
+          for (const it of loaded) {
+            await reopenShipStep(tx, actor, ctx, {
+              loadCode: it.loadCodeSnapshot,
+              shipmentNumber: shipment.number,
+              reason: `Embarque ${shipment.number} cancelado`,
+              clientActionId: req.clientActionId,
+            });
+          }
           await audit(tx, actor, "SHIPMENT_CANCELLED", shipment.id, req.clientActionId, ctx.now, {
             number: shipment.number,
           });

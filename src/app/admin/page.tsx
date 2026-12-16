@@ -22,7 +22,11 @@ export default async function AdminDashboard() {
     <>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
         <Kpi label="En producción" value={formatQty(prod.pieces)} sub={`${prod.loads} cargas`} />
-        <Kpi label="Pre-almacén" value={formatQty(pre.pieces)} sub={`${pre.loads} cargas`} />
+        <Kpi
+          label="Por entrar a almacén"
+          value={formatQty(pre.pieces)}
+          sub={`${pre.loads} cargas`}
+        />
         <Kpi label="Almacén" value={formatQty(wh.pieces)} sub={`${wh.loads} cargas`} />
         <Kpi
           label="Valor inventario"
@@ -60,7 +64,7 @@ export default async function AdminDashboard() {
           <Section title="Próximas a almacén" count={d.nearWarehouse.length} tone="wait">
             <LoadTable
               rows={d.nearWarehouse}
-              empty="Ninguna carga en el último proceso o en pre-almacén."
+              empty="Ninguna carga en el último proceso o por entrar a almacén."
             />
           </Section>
         </div>

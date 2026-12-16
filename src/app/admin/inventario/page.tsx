@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Inventario" };
 const STAGES = [
   ["", "Todas las etapas"],
   ["PRODUCTION", "Producción"],
-  ["PRE_WAREHOUSE", "Pre-almacén"],
+  ["PRE_WAREHOUSE", "Por entrar a almacén"],
   ["WAREHOUSE", "Almacén"],
 ] as const;
 

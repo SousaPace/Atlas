@@ -233,12 +233,17 @@ export function InventoryTab({ cur, evo }: { cur: CurrentInventory; evo: Invento
           categories={evo.map((p) => ({ key: p.key, label: p.label }))}
           series={[
             { id: "prod", label: "Producción", slot: 1, values: evo.map((p) => p.PRODUCTION) },
-            { id: "pre", label: "Pre-almacén", slot: 2, values: evo.map((p) => p.PRE_WAREHOUSE) },
+            {
+              id: "pre",
+              label: "Por entrar a almacén",
+              slot: 2,
+              values: evo.map((p) => p.PRE_WAREHOUSE),
+            },
             { id: "wh", label: "Almacén", slot: 3, values: evo.map((p) => p.WAREHOUSE) },
           ]}
           mode="lines"
           unit="pzs"
-          ariaLabel="Piezas en producción, pre-almacén y almacén al cierre de cada periodo"
+          ariaLabel="Piezas en producción, por entrar a almacén y en almacén al cierre de cada periodo"
         />
         <ChartTable>
           <StatTable
@@ -247,7 +252,7 @@ export function InventoryTab({ cur, evo }: { cur: CurrentInventory; evo: Invento
             columns={[
               { header: "Periodo", cell: (r) => r.label },
               { header: "Producción", cell: (r) => q(r.PRODUCTION), align: "right" },
-              { header: "Pre-almacén", cell: (r) => q(r.PRE_WAREHOUSE), align: "right" },
+              { header: "Por entrar a almacén", cell: (r) => q(r.PRE_WAREHOUSE), align: "right" },
               { header: "Almacén", cell: (r) => q(r.WAREHOUSE), align: "right" },
               { header: "Total", cell: (r) => q(r.pieces), align: "right" },
               { header: "Valor", cell: (r) => money(r.value), align: "right" },
@@ -264,7 +269,7 @@ export function InventoryTab({ cur, evo }: { cur: CurrentInventory; evo: Invento
             columns={[
               { header: "PN", cell: (r) => <span className="font-mono">{r.pn}</span> },
               { header: "Producción", cell: (r) => q(r.PRODUCTION), align: "right" },
-              { header: "Pre-almacén", cell: (r) => q(r.PRE_WAREHOUSE), align: "right" },
+              { header: "Por entrar a almacén", cell: (r) => q(r.PRE_WAREHOUSE), align: "right" },
               { header: "Almacén", cell: (r) => q(r.WAREHOUSE), align: "right" },
               { header: "Total", cell: (r) => <b>{q(r.pieces)}</b>, align: "right" },
               { header: "Valor", cell: (r) => money(r.value), align: "right" },

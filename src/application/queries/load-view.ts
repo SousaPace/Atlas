@@ -6,7 +6,8 @@ import {
   type LoadCommandType,
 } from "@/domain/load/commands";
 import { can } from "@/domain/permissions";
-import { currentStep, stepLabel, type Actor } from "@/domain/load/snapshot";
+import { currentStep, isShipStep, stepLabel, type Actor } from "@/domain/load/snapshot";
+import { routeStages, type RouteStages } from "./route-stages";
 import {
   displayStatus,
   nextRequirement,
@@ -37,11 +38,15 @@ export type LoadView = {
   inventoryState: string;
   currentStep: { label: string; requiresQualitySeal: boolean; cycleDone: boolean } | null;
   nextStepLabel: string | null;
+  /** BR-54: "Entrada a almacén" step and the dock scan that fulfils SHIP. */
+  stages: RouteStages;
   steps: {
     position: number;
     label: string;
     status: string;
     kind: string;
+    /** BR-54: 42SH000 SHIP, fulfilled at the dock (never a production step). */
+    isShip: boolean;
     requiresQualitySeal: boolean;
     cycle: { by: string; at: string; quantity: number } | null;
     quality: { by: string; at: string } | null;
@@ -129,8 +134,9 @@ export async function getLoadView(
 
   const cur = currentStep(s);
   const next = cur
-    ? s.steps.find((x) => x.position > cur.position && x.status === "PENDING")
+    ? s.steps.find((x) => x.position > cur.position && x.status === "PENDING" && !isShipStep(x))
     : null;
+  const stages = await routeStages(db, s);
   const requirement = nextRequirement(s);
   const mainCmd = REQUIREMENT_COMMAND[requirement.kind];
 
@@ -166,9 +172,13 @@ export async function getLoadView(
             processCode: other.currentStep.processCodeSnapshot,
             processName: other.currentStep.processNameSnapshot,
           })
-        : (({ PRE_WAREHOUSE: "Pre-almacén", WAREHOUSE: "Almacén", OUT: "Embarcada" } as const)[
-            other.inventoryState as "PRE_WAREHOUSE" | "WAREHOUSE" | "OUT"
-          ] ?? other.inventoryState);
+        : ((
+            {
+              PRE_WAREHOUSE: "Por entrar a almacén",
+              WAREHOUSE: "Almacén",
+              OUT: "Embarcada",
+            } as const
+          )[other.inventoryState as "PRE_WAREHOUSE" | "WAREHOUSE" | "OUT"] ?? other.inventoryState);
     return {
       direction: l.parentLoadId === s.id ? "to" : "from",
       kind: l.kind,
@@ -211,12 +221,14 @@ export async function getLoadView(
           cycleDone: !!cur.seals.CYCLE,
         }
       : null,
-    nextStepLabel: next ? stepLabel(next) : cur ? "Pre-almacén" : null,
+    nextStepLabel: next ? stepLabel(next) : cur ? "Almacén" : null,
+    stages,
     steps: s.steps.map((st) => ({
       position: st.position,
       label: stepLabel(st),
       status: st.status,
       kind: st.kind,
+      isShip: isShipStep(st),
       requiresQualitySeal: st.requiresQualitySeal,
       cycle: st.seals.CYCLE
         ? {

@@ -679,7 +679,7 @@ export function receiveReturn(
         payload: {
           holdId,
           stepId: null,
-          location: "Pre-almacén",
+          location: "Por entrar a almacén",
           reason: `Devolución (${REASON_LABEL[input.reason]}) pendiente de disposición de Calidad`,
           comment: notes,
         },

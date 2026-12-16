@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 const STAGE_LABELS: Record<string, string> = {
   PRODUCTION: "Producción",
-  PRE_WAREHOUSE: "Pre-almacén",
+  PRE_WAREHOUSE: "Por entrar a almacén",
   WAREHOUSE: "Almacén",
 };
 const EXPORT_LIMIT = 100_000;

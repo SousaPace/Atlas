@@ -18,7 +18,7 @@ type Loc = {
 };
 const STATE_LABEL: Record<string, string> = {
   PRODUCTION: "Producción",
-  PRE_WAREHOUSE: "Pre-almacén",
+  PRE_WAREHOUSE: "Por entrar a almacén",
   WAREHOUSE: "Almacén",
   OUT: "Fuera",
 };

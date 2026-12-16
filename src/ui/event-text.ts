@@ -52,9 +52,19 @@ function detail<T extends LoadEventType>(type: T, p: LoadEventPayloads[T]): stri
         fromProcessCode?: string;
         toProcessCode?: string;
       };
-      const from =
-        q.from ?? q.fromProcessCode ?? (type === "WAREHOUSE_ENTERED" ? "Pre-almacén" : "?");
-      return `${from} → ${q.to ?? q.toProcessCode ?? implied[type] ?? "?"}`;
+      // BR-54: "Pre-almacén" in recorded payloads is now shown as the warehouse entry step.
+      const shown = (x: string) => (x === "Pre-almacén" ? "Almacén (por confirmar entrada)" : x);
+      if (type === "WAREHOUSE_ENTERED") return "Almacén confirmó que llegó";
+      const from = q.from ?? q.fromProcessCode ?? "?";
+      return `${shown(from)} → ${shown(q.to ?? q.toProcessCode ?? implied[type] ?? "?")}`;
+    }
+    case "SHIP_STEP_COMPLETED": {
+      const q = p as LoadEventPayloads["SHIP_STEP_COMPLETED"];
+      return `${q.processCode} · ${q.shipmentNumber} · andén ${q.dock}`;
+    }
+    case "SHIP_STEP_REOPENED": {
+      const q = p as LoadEventPayloads["SHIP_STEP_REOPENED"];
+      return `${q.processCode} · ${q.reason}`;
     }
     case "VALIDATION_CANCELLED":
       return `Motivo: ${(p as LoadEventPayloads["VALIDATION_CANCELLED"]).reason}`;

@@ -11,7 +11,7 @@ export function requirementText(r: Requirement): string {
     case "MOVE":
       return `Lista para mover a ${r.to}.`;
     case "WAREHOUSE_ENTRY":
-      return "En pre-almacén: lista para entrada a almacén.";
+      return "Ruta terminada: falta confirmar su entrada a almacén.";
     case "RELEASE_HOLD":
       return "En HOLD: Calidad o Admin deben liberarla.";
     case "RESOLVE_DISCREPANCY":

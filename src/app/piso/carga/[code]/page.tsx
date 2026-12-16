@@ -9,7 +9,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { getLoadView, type LineageItem } from "@/application/queries/load-view";
+import { getLoadView, type LineageItem, type LoadView } from "@/application/queries/load-view";
 import { requirePermission } from "@/app/lib/session";
 import { parseScannedCode } from "@/domain/ids";
 import { prisma } from "@/infrastructure/db/prisma";
@@ -171,12 +171,38 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
 
         <details className="rounded-control border border-line bg-panel p-3">
           <summary className="cursor-pointer font-semibold text-ink">
-            Ruta ({view.steps.length} procesos)
+            Ruta ({view.steps.length + 1} pasos)
           </summary>
           <ol className="mt-2 flex flex-col gap-1">
-            {view.steps.map((s) => {
+            {view.steps.flatMap((s, i) => {
               const st = STEP_STATUS[s.status];
-              return (
+              // BR-54: "Entrada a almacén" right before SHIP; SHIP is fulfilled at the dock.
+              const entry =
+                s.isShip && !view.steps.slice(0, i).some((x) => x.isShip) ? (
+                  <EntryItem key="entrada" stage={view.stages.warehouseEntry} />
+                ) : null;
+              if (s.isShip) {
+                const scan = s.status === "COMPLETED" ? view.stages.shipScan : null;
+                return [
+                  entry,
+                  <li
+                    key={s.position}
+                    className={`flex flex-wrap items-baseline gap-x-2 ${st.cls}`}
+                  >
+                    <span role="img" aria-label={st.label} className="self-center">
+                      <st.icon size={15} aria-hidden />
+                    </span>
+                    <span>{s.label}</span>
+                    <span className="text-xs text-ink-3">
+                      {scan
+                        ? `Subida al camión: ${scan.by} · ${scan.shipmentNumber}`
+                        : "Se cumple al escanear la caja en el andén"}
+                    </span>
+                  </li>,
+                ];
+              }
+              return [
+                entry,
                 <li key={s.position} className={`flex flex-wrap items-baseline gap-x-2 ${st.cls}`}>
                   <span role="img" aria-label={st.label} className="self-center">
                     <st.icon size={15} aria-hidden />
@@ -198,9 +224,10 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
                     {s.requiresQualitySeal &&
                       (s.quality ? ` · Calidad: ${s.quality.by}` : " · Calidad pendiente")}
                   </span>
-                </li>
-              );
+                </li>,
+              ];
             })}
+            {!view.steps.some((x) => x.isShip) && <EntryItem stage={view.stages.warehouseEntry} />}
           </ol>
         </details>
 
@@ -261,10 +288,30 @@ function Lineage({ items }: { items: LineageItem[] }) {
 function locationLabel(inv: string): string {
   return (
     {
-      PRE_WAREHOUSE: "Pre-almacén",
+      PRE_WAREHOUSE: "Por entrar a almacén",
       WAREHOUSE: "Almacén",
       OUT: "Fuera de planta",
       PRODUCTION: "Producción",
     }[inv] ?? inv
+  );
+}
+
+/** BR-54: the warehouse entry step (Warehouse confirms the load arrived). */
+function EntryItem({ stage }: { stage: LoadView["stages"]["warehouseEntry"] }) {
+  const st = STEP_STATUS[stage.status];
+  return (
+    <li className={`flex flex-wrap items-baseline gap-x-2 ${st.cls}`}>
+      <span role="img" aria-label={st.label} className="self-center">
+        <st.icon size={15} aria-hidden />
+      </span>
+      <span>Entrada a almacén</span>
+      <span className="text-xs text-ink-3">
+        {stage.by
+          ? `Almacén: ${stage.by}`
+          : stage.status === "IN_PROCESS"
+            ? "Falta confirmar que llegó"
+            : ""}
+      </span>
+    </li>
   );
 }

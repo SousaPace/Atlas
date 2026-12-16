@@ -245,7 +245,7 @@ function inventoryBlocks({ cur, evo }: Loaders["inventario"]): Block[] {
     table("Evolución histórica del inventario (al cierre de cada periodo)", evo, [
       { header: "Periodo", width: 16, value: (r) => r.label },
       { header: "Producción", numFmt: N, value: (r) => r.PRODUCTION },
-      { header: "Pre-almacén", numFmt: N, value: (r) => r.PRE_WAREHOUSE },
+      { header: "Por entrar a almacén", numFmt: N, value: (r) => r.PRE_WAREHOUSE },
       { header: "Almacén", numFmt: N, value: (r) => r.WAREHOUSE },
       { header: "Total", numFmt: N, value: (r) => r.pieces },
       { header: "Valor", numFmt: MONEY, width: 14, value: (r) => r.value },
@@ -256,7 +256,7 @@ function inventoryBlocks({ cur, evo }: Loaders["inventario"]): Block[] {
       [
         { header: "PN", width: 16, value: (r) => r.pn },
         { header: "Producción", numFmt: N, value: (r) => r.PRODUCTION },
-        { header: "Pre-almacén", numFmt: N, value: (r) => r.PRE_WAREHOUSE },
+        { header: "Por entrar a almacén", numFmt: N, value: (r) => r.PRE_WAREHOUSE },
         { header: "Almacén", numFmt: N, value: (r) => r.WAREHOUSE },
         { header: "Total", numFmt: N, value: (r) => r.pieces },
         { header: "Valor", numFmt: MONEY, width: 14, value: (r) => r.value },

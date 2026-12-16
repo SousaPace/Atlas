@@ -223,6 +223,26 @@ function apply(s: LoadSnapshot, e: LoadEvent, meta: { at: Date; actorId: string 
     case "WAREHOUSE_ENTERED":
       return { ...s, inventoryState: "WAREHOUSE" };
 
+    case "SHIP_STEP_COMPLETED": {
+      const ids = new Set(e.payload.stepIds);
+      return {
+        ...s,
+        steps: s.steps.map((st) =>
+          ids.has(st.id) ? { ...st, status: "COMPLETED", completedAt: meta.at } : st,
+        ),
+      };
+    }
+
+    case "SHIP_STEP_REOPENED": {
+      const ids = new Set(e.payload.stepIds);
+      return {
+        ...s,
+        steps: s.steps.map((st) =>
+          ids.has(st.id) ? { ...st, status: "PENDING", arrivedAt: null, completedAt: null } : st,
+        ),
+      };
+    }
+
     case "LOAD_DEPLETED":
       return { ...s, workflowState: "DEPLETED" };
   }

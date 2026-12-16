@@ -93,6 +93,22 @@ export function currentStep(s: LoadSnapshot): StepSnapshot | null {
   return s.steps.find((st) => st.id === s.currentStepId) ?? null;
 }
 
+/**
+ * BR-54 (2026-12-16, owner's decision): 42SH000 SHIP (FINISH) is NOT a production step. The
+ * route ends at the last step before it (e.g. the CNC); the load then enters the warehouse as FG
+ * and SHIP is fulfilled when its box is scanned onto the truck at the dock.
+ */
+export const SHIP_PROCESS_CODE = "42SH000";
+
+export function isShipStep(st: Pick<StepSnapshot, "processCode">): boolean {
+  return st.processCode === SHIP_PROCESS_CODE;
+}
+
+/** SHIP steps still to be fulfilled at the dock. */
+export function pendingShipSteps(s: Pick<LoadSnapshot, "steps">): StepSnapshot[] {
+  return s.steps.filter((st) => isShipStep(st) && st.status === "PENDING");
+}
+
 export function stepLabel(st: Pick<StepSnapshot, "processCode" | "processName">): string {
   // An operation whose description is unknown in the source shows only its code.
   return st.processName ? `${st.processCode} ${st.processName}` : st.processCode;

@@ -217,6 +217,20 @@ export type LoadEventPayloads = {
   /** BR-23: quantity reached 0. Terminal. */
   LOAD_DEPLETED: { stepId: string | null; processCode: string | null; reason: string };
   WAREHOUSE_ENTERED: { from: "Pre-almacén"; to: "Almacén" };
+  /** BR-54: the box was scanned onto the truck at the dock → the SHIP step(s) are fulfilled. */
+  SHIP_STEP_COMPLETED: {
+    stepIds: string[];
+    processCode: string;
+    shipmentNumber: string;
+    dock: number;
+  };
+  /** BR-54: the box left that truck before it shipped (item removed / shipment cancelled). */
+  SHIP_STEP_REOPENED: {
+    stepIds: string[];
+    processCode: string;
+    shipmentNumber: string;
+    reason: string;
+  };
   /**
    * BR-46: at the machining step, pieces of the base part became their -M# variants. Each output
    * is a NEW load; the base keeps the rest (`to`) and is CLOSED when nothing is left.
@@ -300,7 +314,7 @@ export const EVENT_LABELS: Record<LoadEventType, string> = {
   QUANTITY_INCREASE_REJECTED: "Aumento de cantidad rechazado",
   HOLD_CREATED: "HOLD colocado",
   HOLD_RELEASED: "HOLD liberado",
-  PRE_WAREHOUSE_ENTERED: "Entrada a pre-almacén",
+  PRE_WAREHOUSE_ENTERED: "Ruta terminada: enviada a almacén",
   RCV_APPROVED: "RCV aprobado",
   RCV_REJECTED: "RCV rechazado",
   LOAD_DEPLETED: "Carga vacía (0 piezas)",
@@ -316,7 +330,9 @@ export const EVENT_LABELS: Record<LoadEventType, string> = {
   RETURN_RECEIVED: "Devolución recibida",
   RETURN_LOAD_CREATED: "Carga de devolución creada",
   RETURN_DISPOSITIONED: "Disposición de devolución",
-  WAREHOUSE_ENTERED: "Entrada a almacén",
+  WAREHOUSE_ENTERED: "Entrada a almacén confirmada",
+  SHIP_STEP_COMPLETED: "SHIP: subida al camión",
+  SHIP_STEP_REOPENED: "SHIP reabierto: bajó del camión",
   LOAD_CONVERTED: "Convertida a variante M",
   LOAD_CONVERSION_CREATED: "Carga creada por conversión",
   LOAD_TRASHED: "Enviada al basurero",

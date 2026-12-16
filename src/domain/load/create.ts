@@ -2,6 +2,7 @@ import { DomainError } from "../errors";
 import type { LoadEvent } from "../events";
 import { formatLoadCode } from "../ids";
 import { assertCan } from "../permissions";
+import { isShipStep } from "./snapshot";
 import type { Actor, Ctx, LoadSnapshot, StepClass, StepSnapshot } from "./snapshot";
 
 /** Technical limit for publishing / importing routes (not for creating loads). */
@@ -53,13 +54,21 @@ export function freezeRoute(steps: RouteTemplateStep[], ctx: Ctx): FrozenStep[] 
   // User decision 2026-12-09 (OLY-013): a ticket can always be printed, so creating a load is
   // never blocked by the route's step classes (former BR-48 lock), inactive processes or length.
   const ordered = [...steps].sort((a, b) => a.sequence - b.sequence);
+  // BR-54: Quality seals the LAST PRODUCTION step (the one before SHIP), before the load enters
+  // the warehouse; SHIP itself is fulfilled at the dock and never takes seals.
+  let lastProduction = -1;
+  ordered.forEach((s, i) => {
+    if (!isShipStep(s)) lastProduction = i;
+  });
   return ordered.map((s, i) => ({
     id: ctx.newId(),
     position: i + 1,
     processId: s.processId,
     processCode: s.processCode,
     processName: s.processName,
-    requiresQualitySeal: s.requiresQualitySeal,
+    requiresQualitySeal: isShipStep(s)
+      ? false
+      : s.requiresQualitySeal || (i === lastProduction && ordered.some(isShipStep)),
     targetMinutes: s.targetMinutes,
     routingSeq: s.routingSeq,
     stepClass: s.stepClass,

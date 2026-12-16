@@ -426,6 +426,19 @@ async function project(
         },
       });
       return;
+    case "SHIP_STEP_COMPLETED":
+      await tx.loadRouteStep.updateMany({
+        where: { id: { in: e.payload.stepIds } },
+        // No arrivedAt: SHIP is not a production step (process times, BR-35 compliance).
+        data: { status: "COMPLETED", completedAt: now },
+      });
+      return;
+    case "SHIP_STEP_REOPENED":
+      await tx.loadRouteStep.updateMany({
+        where: { id: { in: e.payload.stepIds } },
+        data: { status: "PENDING", arrivedAt: null, completedAt: null },
+      });
+      return;
     case "LOAD_CREATED":
     case "SHOP_ORDER_PN_DIFFERS":
     case "LOAD_DEPLETED":

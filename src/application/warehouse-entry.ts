@@ -108,7 +108,12 @@ async function placeBox(
   });
   if ("errors" in checked) throw new DomainError("INVALID_INPUT", checked.errors.join(" "));
   const box = await tx.warehouseBox.create({
-    data: { ...dataColumns(checked.value), loadId: load.id, createdAt: now, createdById: actor.userId },
+    data: {
+      ...dataColumns(checked.value),
+      loadId: load.id,
+      createdAt: now,
+      createdById: actor.userId,
+    },
   });
   await tx.warehouseBoxMovement.create({
     data: {

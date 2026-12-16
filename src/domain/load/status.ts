@@ -1,4 +1,4 @@
-import { stepLabel, currentStep, type LoadSnapshot } from "./snapshot";
+import { isShipStep, stepLabel, currentStep, type LoadSnapshot } from "./snapshot";
 import { purgeDateOf } from "./trash";
 
 /** Visual status shown everywhere (always with text + icon, never color alone). */
@@ -58,8 +58,11 @@ export function nextRequirement(s: LoadSnapshot): Requirement {
     if (!st.seals.CYCLE) return { kind: "CYCLE_SEAL", step: stepLabel(st) };
     if (st.requiresQualitySeal && !st.seals.QUALITY)
       return { kind: "QUALITY_SEAL", step: stepLabel(st) };
-    const next = s.steps.find((x) => x.position > st.position && x.status === "PENDING");
-    return { kind: "MOVE", to: next ? stepLabel(next) : "Pre-almacén" };
+    // BR-54: SHIP is fulfilled at the dock; after the last production step the load goes to the warehouse.
+    const next = s.steps.find(
+      (x) => x.position > st.position && x.status === "PENDING" && !isShipStep(x),
+    );
+    return { kind: "MOVE", to: next ? stepLabel(next) : "Almacén" };
   }
   if (s.inventoryState === "PRE_WAREHOUSE") return { kind: "WAREHOUSE_ENTRY" }; // BR-44: no digital RCV before the warehouse
   return { kind: "NONE" };

@@ -7,6 +7,7 @@ import type { TicketInfo } from "@/application/tickets";
 import type { TicketCodes } from "@/ui/ticket-label";
 import { cleanScannedText, fixScannedText } from "@/domain/ids";
 import { uuidv4 } from "@/ui/uuid";
+import { isShipStep, SHIP_PROCESS_CODE } from "@/domain/load/snapshot";
 import { createLoadAction, ticketForPrintAction } from "../actions";
 import {
   PrintDoneNotice,
@@ -15,6 +16,17 @@ import {
   type PrintKind,
 } from "../print-sequence";
 import { TicketPreview } from "./ticket-preview";
+
+/** BR-54: production steps → warehouse entry → 42SH000 SHIP at the dock. */
+function productRouteText(codes: string[]): string {
+  const production = codes.filter((c) => !isShipStep({ processCode: c }));
+  const ship = codes.some((c) => isShipStep({ processCode: c }));
+  return [
+    ...production,
+    "Entrada a almacén",
+    ...(ship ? [`${SHIP_PROCESS_CODE} (en el andén)`] : []),
+  ].join(" → ");
+}
 
 type Product = { partNumber: string; description: string; route: string[] };
 
@@ -240,7 +252,7 @@ export function CreateTicketForm({
           {product ? (
             <span className="text-sm font-normal text-ink-2">
               {product.description ? `${product.description} · ` : ""}Ruta vigente:{" "}
-              {product.route.join(" → ")} → Pre-almacén → Almacén
+              {productRouteText(product.route)}
             </span>
           ) : (
             partChecked &&
