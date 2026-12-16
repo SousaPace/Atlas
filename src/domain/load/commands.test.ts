@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DomainError } from "../errors";
-import { handleLoadCommand, availableCommands, type LoadCommand } from "./commands";
+import { handleLoadCommand, availableCommands, relocationPlan, type LoadCommand } from "./commands";
 import { currentStep, type Actor, type LoadSnapshot } from "./snapshot";
 import { displayStatus, nextRequirement } from "./status";
 import {
@@ -12,6 +12,7 @@ import {
   ROUTE_WITHOUT_900,
   WH,
   advanceToStep,
+  completeRoute,
   newLoad,
   run,
   testCtx,
@@ -180,100 +181,152 @@ describe("quantity to zero (BR-23)", () => {
   it("a depleted load cannot continue, be held, nor reach the warehouse", () => {
     const s = run(newLoad(), { type: "CHANGE_QUANTITY", newQuantity: 0, reason: "x" }, CC);
     expectFail(s, { type: "CONFIRM_CYCLE" }, CC, "LOAD_CLOSED", /vacía/);
-    expectFail(s, { type: "MOVE" }, FORK, "LOAD_CLOSED");
-    expectFail(s, { type: "PLACE_HOLD", reason: "x" }, QA, "LOAD_CLOSED");
+    expectFail(s, { type: "CONFIRM_LOCATION" }, CC, "LOAD_CLOSED");
+    expectFail(s, { type: "PLACE_HOLD", reason: "x" }, CC, "LOAD_CLOSED");
     expectFail(s, { type: "ENTER_WAREHOUSE" }, WH, "LOAD_CLOSED");
     for (const who of [CC, QA, FORK, RCV, WH, ADMIN]) expect(availableCommands(s, who)).toEqual([]);
   });
 });
 
-describe("Quality only at process 900 (BR-05)", () => {
-  it("Quality is not required nor allowed before 900", () => {
+describe("BR-55: no Quality; the Cycle Counter confirms where the load is", () => {
+  it("no step requires Quality; counting completes the step", () => {
     const s = newLoad();
-    expectFail(s, { type: "SEAL_QUALITY" }, QA, "SEAL_NOT_REQUIRED");
+    expect(s.steps.every((st) => !st.requiresQualitySeal)).toBe(true);
+    expectFail(s, { type: "SEAL_QUALITY" }, QA, "FORBIDDEN");
+    const done = run(s, { type: "CONFIRM_CYCLE" }, CC);
+    expect(done.steps[0].status).toBe("COMPLETED");
+  });
+
+  it("the first step is confirmed by creating the load there; the next ones need confirmation", () => {
+    let s = newLoad();
     expect(nextRequirement(s)).toEqual({ kind: "CYCLE_SEAL", step: "100 Inyección" });
-  });
-
-  it("900 requires CC first, then Quality; only then completes", () => {
-    let s = advanceToStep(newLoad(), "900");
-    expectFail(s, { type: "SEAL_QUALITY" }, QA, "SEAL_MISSING", /Cycle Counter debe validar/);
     s = run(s, { type: "CONFIRM_CYCLE" }, CC);
-    expect(currentStep(s)!.status).toBe("IN_PROCESS");
-    expect(nextRequirement(s)).toEqual({ kind: "QUALITY_SEAL", step: "900 Inspección final" });
-    s = run(s, { type: "SEAL_QUALITY" }, QA);
-    expect(currentStep(s)!.status).toBe("COMPLETED");
+    expect(nextRequirement(s)).toEqual({
+      kind: "CONFIRM_LOCATION",
+      step: "200 Granallado",
+      moves: true,
+    });
+    expectFail(s, { type: "CONFIRM_CYCLE" }, CC, "SEAL_DUPLICATE");
   });
 
-  it("move at 900 without Quality fails with an operator message", () => {
-    let s = advanceToStep(newLoad(), "900");
-    s = run(s, { type: "CONFIRM_CYCLE" }, CC);
-    expectFail(
-      s,
-      { type: "MOVE" },
-      FORK,
-      "SEAL_MISSING",
-      /No puedes mover esta carga\. Falta sello de Calidad en 900 Inspección final/,
-    );
-  });
-
-  it("Quality cannot seal twice", () => {
-    let s = advanceToStep(newLoad(), "900");
-    s = run(s, { type: "CONFIRM_CYCLE" }, CC);
-    s = run(s, { type: "SEAL_QUALITY" }, QA);
-    expectFail(s, { type: "SEAL_QUALITY" }, QA, "SEAL_DUPLICATE");
-  });
-});
-
-describe("moving", () => {
-  it("move without CC seal fails", () => {
-    expectFail(
-      newLoad(),
-      { type: "MOVE" },
-      FORK,
-      "SEAL_MISSING",
-      /Falta sello de Cycle Counter en 100 Inyección/,
-    );
-  });
-
-  it("move goes to the next step and marks arrival", () => {
+  it("confirming the location moves the load to the next step and records the move", () => {
     let s = run(newLoad(), { type: "CONFIRM_CYCLE" }, CC);
-    s = run(s, { type: "MOVE" }, FORK);
-    expect(currentStep(s)!.processCode).toBe("200");
-    expect(currentStep(s)!.status).toBe("IN_PROCESS");
-    expect(s.workflowState).toBe("IN_PROCESS");
-  });
-
-  it("every move records origin and destination (BR-22)", () => {
-    let s = run(newLoad(), { type: "CONFIRM_CYCLE" }, CC);
-    const d = handleLoadCommand(s, { type: "MOVE" }, FORK, testCtx());
+    const d = handleLoadCommand(s, { type: "CONFIRM_LOCATION" }, CC, testCtx());
     expect(d.events).toEqual([
       {
         type: "PROCESS_MOVED",
         payload: expect.objectContaining({ from: "100 Inyección", to: "200 Granallado" }),
       },
     ]);
-    s = advanceToStep(newLoad(), "900");
-    s = run(s, { type: "CONFIRM_CYCLE" }, CC);
-    s = run(s, { type: "SEAL_QUALITY" }, QA);
-    const last = handleLoadCommand(s, { type: "MOVE" }, FORK, testCtx());
-    expect(last.events[0]).toMatchObject({
-      type: "PRE_WAREHOUSE_ENTERED",
-      payload: { from: "900 Inspección final", to: "Pre-almacén" },
-    });
+    s = d.state;
+    expect(currentStep(s)).toMatchObject({ processCode: "200", status: "IN_PROCESS" });
+    expect(currentStep(s)!.locationConfirmedAt).toBeInstanceOf(Date);
+    expect(nextRequirement(s)).toEqual({ kind: "CYCLE_SEAL", step: "200 Granallado" });
   });
 
-  it("FORKLIFT performs no validation of any kind (BR-22)", () => {
-    for (const t of [
-      "CONFIRM_CYCLE",
-      "CHANGE_QUANTITY",
-      "SEAL_QUALITY",
-      "ENTER_WAREHOUSE",
-      "PLACE_HOLD",
-      "RELEASE_HOLD",
-      "RESOLVE_INCREASE",
-    ] as const) {
-      expect(availableCommands(newLoad(), FORK)).not.toContain(t);
+  it("a step reached without confirmation (rework, legacy) is confirmed in place before counting", () => {
+    let s = run(newLoad(), { type: "CONFIRM_CYCLE" }, CC);
+    s = run(s, { type: "CONFIRM_LOCATION" }, CC);
+    s = { ...s, steps: s.steps.map((st) => ({ ...st, locationConfirmedAt: null })) };
+    expectFail(s, { type: "CONFIRM_CYCLE" }, CC, "LOCATION_UNCONFIRMED", /200 Granallado/);
+    const d = handleLoadCommand(s, { type: "CONFIRM_LOCATION" }, CC, testCtx());
+    expect(d.events[0]).toMatchObject({ type: "LOCATION_CONFIRMED" });
+    expect(run(d.state, { type: "CONFIRM_CYCLE" }, CC).steps[1].status).toBe("COMPLETED");
+  });
+
+  it("counting the last step sends the load to its warehouse entry (no forklift move)", () => {
+    let s = advanceToStep(newLoad(), "900");
+    const d = handleLoadCommand(s, { type: "CONFIRM_CYCLE" }, CC, testCtx());
+    expect(d.events.map((e) => e.type)).toEqual([
+      "CYCLE_SEALED",
+      "PROCESS_COMPLETED",
+      "PRE_WAREHOUSE_ENTERED",
+    ]);
+    s = d.state;
+    expect(s.inventoryState).toBe("PRE_WAREHOUSE");
+    expect(nextRequirement(s)).toEqual({ kind: "WAREHOUSE_ENTRY" });
+  });
+
+  it("only the Cycle Counter confirms; the forklift no longer moves loads", () => {
+    const s = run(newLoad(), { type: "CONFIRM_CYCLE" }, CC);
+    expectFail(s, { type: "CONFIRM_LOCATION" }, FORK, "FORBIDDEN");
+    expectFail(s, { type: "MOVE" }, FORK, "FORBIDDEN");
+    expect(availableCommands(s, FORK)).toEqual([]);
+    expect(availableCommands(s, CC)).toEqual(
+      expect.arrayContaining(["CONFIRM_LOCATION", "REPORT_MISPLACED"]),
+    );
+  });
+
+  it("'no está aquí' blocks counting until an admin dismisses or relocates", () => {
+    let s = run(newLoad(), { type: "CONFIRM_CYCLE" }, CC);
+    s = run(s, { type: "REPORT_MISPLACED", reportedPosition: 3, note: "la vi en la CNC" }, CC);
+    expect(s.openMisplacement).toMatchObject({
+      expectedLabel: "200 Granallado",
+      reportedLabel: "300 Maquinado",
+    });
+    expect(nextRequirement(s)).toEqual({
+      kind: "MISPLACED",
+      expected: "200 Granallado",
+      reported: "300 Maquinado",
+    });
+    expectFail(s, { type: "CONFIRM_LOCATION" }, CC, "LOAD_MISPLACED");
+    expectFail(s, { type: "DISMISS_MISPLACED", note: "ok" }, CC, "FORBIDDEN");
+    const dismissed = run(s, { type: "DISMISS_MISPLACED", note: "Ya la regresaron" }, ADMIN);
+    expect(dismissed.openMisplacement).toBeNull();
+    expect(nextRequirement(dismissed)).toMatchObject({ kind: "CONFIRM_LOCATION" });
+  });
+
+  it("'no está aquí' needs a place, and not the same step", () => {
+    const s = run(newLoad(), { type: "CONFIRM_CYCLE" }, CC);
+    expectFail(s, { type: "REPORT_MISPLACED" }, CC, "INVALID_INPUT");
+    expectFail(s, { type: "REPORT_MISPLACED", reportedPosition: 2 }, CC, "INVALID_INPUT");
+    const other = run(s, { type: "REPORT_MISPLACED", reportedPlace: "Patio" }, CC);
+    expect(other.openMisplacement?.reportedLabel).toBe("Patio");
+  });
+
+  it("an admin relocation fills the skipped steps and resolves the report", () => {
+    let s = run(newLoad(), { type: "CONFIRM_CYCLE" }, CC);
+    s = run(s, { type: "REPORT_MISPLACED", reportedPosition: 4 }, CC);
+    const { fill } = relocationPlan(s, 4);
+    expect(fill.map((st) => st.processCode)).toEqual(["200", "300"]);
+    // RELOCATE refuses while skipped steps are not filled; each fill is its own command.
+    expectFail(s, { type: "RELOCATE", targetPosition: 4, note: "x" }, ADMIN, "INVALID_STATE");
+    expectFail(s, { type: "FILL_STEP", stepId: fill[0].id }, CC, "FORBIDDEN");
+    for (const st of fill) {
+      const f = handleLoadCommand(s, { type: "FILL_STEP", stepId: st.id }, ADMIN, testCtx());
+      expect(f.events.map((e) => e.type)).toEqual(["STEP_FILLED_BY_ADMIN"]);
+      s = f.state;
     }
+    const d = handleLoadCommand(
+      s,
+      { type: "RELOCATE", targetPosition: 4, note: "Se saltó granallado y maquinado" },
+      ADMIN,
+      testCtx(),
+    );
+    expect(d.events.map((e) => e.type)).toEqual(["LOAD_RELOCATED"]);
+    s = d.state;
+    expect(s.openMisplacement).toBeNull();
+    expect(s.steps.map((st) => st.status)).toEqual([
+      "COMPLETED",
+      "COMPLETED",
+      "COMPLETED",
+      "IN_PROCESS",
+    ]);
+    expect(s.steps[1].seals.CYCLE).toMatchObject({ userId: ADMIN.userId, quantity: 150 });
+    expect(nextRequirement(s)).toEqual({ kind: "CYCLE_SEAL", step: "900 Inspección final" });
+  });
+
+  it("an admin can place the load at the end of its route; never back to a finished step", () => {
+    let s = run(newLoad(), { type: "CONFIRM_CYCLE" }, CC);
+    s = run(s, { type: "CONFIRM_LOCATION" }, CC);
+    expectFail(s, { type: "RELOCATE", targetPosition: 1, note: "x" }, ADMIN, "INVALID_INPUT");
+    expectFail(s, { type: "RELOCATE", targetPosition: null, note: "x" }, CC, "FORBIDDEN");
+    for (const st of relocationPlan(s, null).fill) {
+      s = run(s, { type: "FILL_STEP", stepId: st.id }, ADMIN);
+    }
+    const end = run(s, { type: "RELOCATE", targetPosition: null, note: "Terminada" }, ADMIN);
+    expect(end.inventoryState).toBe("PRE_WAREHOUSE");
+    expect(end.steps.every((st) => st.status === "COMPLETED")).toBe(true);
   });
 });
 
@@ -283,9 +336,11 @@ describe("roles (server-side authorization in the domain)", () => {
     [FORK, { type: "CONFIRM_CYCLE" }],
     [ADMIN, { type: "CONFIRM_CYCLE" }],
     [CC, { type: "SEAL_QUALITY" }],
+    [QA, { type: "SEAL_QUALITY" }],
     [CC, { type: "MOVE" }],
+    [FORK, { type: "MOVE" }],
     [FORK, { type: "PLACE_HOLD", reason: "x" }],
-    [CC, { type: "RELEASE_HOLD", holdId: "h", comment: "x" }],
+    [QA, { type: "PLACE_HOLD", reason: "x" }],
     // Legacy RCV role (BR-44): keeps read access only.
     [RCV, { type: "ENTER_WAREHOUSE" }],
     [RCV, { type: "SEAL_QUALITY" }],
@@ -294,8 +349,8 @@ describe("roles (server-side authorization in the domain)", () => {
   });
 });
 
-describe("HOLD (BR-06)", () => {
-  it.each([CC, QA, ADMIN])("%o can place a hold directly and it blocks immediately", (who) => {
+describe("HOLD (BR-06, BR-55: Cycle Counter and Admin)", () => {
+  it.each([CC, ADMIN])("%o can place a hold directly and it blocks immediately", (who) => {
     const s = run(newLoad(), { type: "PLACE_HOLD", reason: "Porosidad", comment: "ver lote" }, who);
     expect(s.qualityState).toBe("HOLD");
     expect(s.openHolds[0]).toMatchObject({
@@ -306,22 +361,21 @@ describe("HOLD (BR-06)", () => {
     expectFail(s, { type: "CONFIRM_CYCLE" }, CC, "LOAD_ON_HOLD", /Porosidad/);
   });
 
-  it("held load cannot move", () => {
+  it("a held load cannot be confirmed at the next step", () => {
     let s = run(newLoad(), { type: "CONFIRM_CYCLE" }, CC);
-    s = run(s, { type: "PLACE_HOLD", reason: "Golpe" }, QA);
-    expectFail(s, { type: "MOVE" }, FORK, "LOAD_ON_HOLD");
+    s = run(s, { type: "PLACE_HOLD", reason: "Golpe" }, CC);
+    expectFail(s, { type: "CONFIRM_LOCATION" }, CC, "LOAD_ON_HOLD");
   });
 
   it("hold requires a reason", () => {
     expectFail(newLoad(), { type: "PLACE_HOLD", reason: "  " }, CC, "INVALID_INPUT");
   });
 
-  it("CC can place but cannot release; Quality/Admin release with comment", () => {
+  it("CC and Admin release with a comment", () => {
     let s = run(newLoad(), { type: "PLACE_HOLD", reason: "Golpe" }, CC);
     const holdId = s.openHolds[0].id;
-    expectFail(s, { type: "RELEASE_HOLD", holdId, comment: "ok" }, CC, "FORBIDDEN");
-    expectFail(s, { type: "RELEASE_HOLD", holdId, comment: "" }, QA, "INVALID_INPUT");
-    s = run(s, { type: "RELEASE_HOLD", holdId, comment: "Revisado, OK" }, ADMIN);
+    expectFail(s, { type: "RELEASE_HOLD", holdId, comment: "" }, CC, "INVALID_INPUT");
+    s = run(s, { type: "RELEASE_HOLD", holdId, comment: "Revisado, OK" }, CC);
     expect(s.qualityState).toBe("OK");
     expect(s.openHolds).toHaveLength(0);
     expect(availableCommands(s, CC)).toContain("CONFIRM_CYCLE");
@@ -329,21 +383,14 @@ describe("HOLD (BR-06)", () => {
 
   it("two holds: releasing one keeps the load on hold", () => {
     let s = run(newLoad(), { type: "PLACE_HOLD", reason: "A" }, CC);
-    s = run(s, { type: "PLACE_HOLD", reason: "B" }, QA);
-    s = run(s, { type: "RELEASE_HOLD", holdId: s.openHolds[0].id, comment: "ok" }, QA);
+    s = run(s, { type: "PLACE_HOLD", reason: "B" }, ADMIN);
+    s = run(s, { type: "RELEASE_HOLD", holdId: s.openHolds[0].id, comment: "ok" }, ADMIN);
     expect(s.qualityState).toBe("HOLD");
   });
 });
 
-describe("pre-warehouse and warehouse (RCV is on paper, BR-44)", () => {
-  function completeRoute(s: LoadSnapshot): LoadSnapshot {
-    s = advanceToStep(s, "900");
-    s = run(s, { type: "CONFIRM_CYCLE" }, CC);
-    s = run(s, { type: "SEAL_QUALITY" }, QA);
-    return run(s, { type: "MOVE" }, FORK);
-  }
-
-  it("last move goes to pre-warehouse, which is ready for warehouse entry", () => {
+describe("warehouse entry (RCV is on paper, BR-44)", () => {
+  it("the route ends at the warehouse entry", () => {
     const s = completeRoute(newLoad());
     expect(s.inventoryState).toBe("PRE_WAREHOUSE");
     expect(s.workflowState).toBe("ROUTE_COMPLETED");
@@ -367,26 +414,22 @@ describe("pre-warehouse and warehouse (RCV is on paper, BR-44)", () => {
     expect(availableCommands(s, WH)).toEqual(["ENTER_WAREHOUSE", "RECORD_TICKET_PRINT"]);
   });
 
-  it("warehouse before pre-warehouse fails", () => {
+  it("warehouse before the end of the route fails", () => {
     expectFail(newLoad(), { type: "ENTER_WAREHOUSE" }, WH, "INVALID_STATE");
   });
 
-  it("route without 900 reaches warehouse with no Quality seal at all (BR-18)", () => {
-    let s = newLoad(ROUTE_WITHOUT_900);
-    s = run(s, { type: "CONFIRM_CYCLE" }, CC);
-    s = run(s, { type: "MOVE" }, FORK);
-    s = run(s, { type: "CONFIRM_CYCLE" }, CC);
-    s = run(s, { type: "MOVE" }, FORK);
+  it("a short route reaches the warehouse with no Quality seal at all", () => {
+    let s = completeRoute(newLoad(ROUTE_WITHOUT_900));
     s = run(s, { type: "ENTER_WAREHOUSE" }, WH);
     expect(s.inventoryState).toBe("WAREHOUSE");
     expect(s.steps.every((st) => !st.seals.QUALITY)).toBe(true);
   });
 
-  it("a HOLD in pre-warehouse blocks warehouse entry until Quality/Admin release it", () => {
+  it("a HOLD before the warehouse entry blocks it until CC/Admin release it", () => {
     let s = completeRoute(newLoad());
-    s = run(s, { type: "PLACE_HOLD", reason: "Etiqueta dañada" }, QA);
+    s = run(s, { type: "PLACE_HOLD", reason: "Etiqueta dañada" }, CC);
     expectFail(s, { type: "ENTER_WAREHOUSE" }, WH, "LOAD_ON_HOLD");
-    s = run(s, { type: "RELEASE_HOLD", holdId: s.openHolds[0].id, comment: "reetiquetada" }, QA);
+    s = run(s, { type: "RELEASE_HOLD", holdId: s.openHolds[0].id, comment: "reetiquetada" }, ADMIN);
     s = run(s, { type: "ENTER_WAREHOUSE" }, WH);
     expect(s.inventoryState).toBe("WAREHOUSE");
   });
@@ -404,7 +447,7 @@ describe("availableCommands", () => {
         "RECORD_TICKET_PRINT",
       ]),
     );
-    expect(availableCommands(s, QA)).toEqual(["PLACE_HOLD", "RECORD_SCRAP"]); // no rework yet: nothing completed
+    expect(availableCommands(s, QA)).toEqual([]); // BR-55: Quality has no action left
     expect(availableCommands(s, FORK)).toEqual([]);
   });
 });

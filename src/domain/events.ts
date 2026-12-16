@@ -43,6 +43,32 @@ export type LoadEventPayloads = {
     to: string;
   };
   VALIDATION_CANCELLED: { stepId: string | null; reason: string };
+  /** BR-55: the Cycle Counter confirmed the load is physically at the step it already was. */
+  LOCATION_CONFIRMED: { stepId: string; processCode: string; place: string };
+  /** BR-55: the Cycle Counter said the load is NOT where Atlas expected it; counting is blocked. */
+  LOAD_MISPLACED_REPORTED: {
+    reportId: string;
+    expectedStepId: string | null;
+    expectedLabel: string;
+    reportedStepId: string | null;
+    reportedLabel: string;
+    note: string | null;
+  };
+  /** BR-55: an admin dismissed a "not here" report (the load stays where it was). */
+  MISPLACEMENT_DISMISSED: { reportId: string; note: string };
+  /** BR-55: an admin relocation completed a step the load skipped (CC seal by the admin). */
+  STEP_FILLED_BY_ADMIN: { stepId: string; processCode: string; quantity: number };
+  /** BR-55: an admin placed the load at another step (or at the warehouse entry), with password. */
+  LOAD_RELOCATED: {
+    fromStepId: string | null;
+    from: string;
+    /** null = route finished: the load waits for its warehouse entry. */
+    toStepId: string | null;
+    to: string;
+    note: string;
+    filledStepIds: string[];
+    reportId: string | null;
+  };
   QUANTITY_ADJUSTED: {
     stepId: string | null;
     processCode: string | null;
@@ -308,6 +334,11 @@ export const EVENT_LABELS: Record<LoadEventType, string> = {
   QUALITY_SEALED: "Sello Calidad",
   PROCESS_COMPLETED: "Proceso completado",
   PROCESS_MOVED: "Movida a siguiente proceso",
+  LOCATION_CONFIRMED: "Ubicación confirmada",
+  LOAD_MISPLACED_REPORTED: "Reportada fuera de lugar",
+  MISPLACEMENT_DISMISSED: "Aviso de fuera de lugar descartado",
+  STEP_FILLED_BY_ADMIN: "Paso rellenado por administración",
+  LOAD_RELOCATED: "Acomodada por administración",
   VALIDATION_CANCELLED: "Validación cancelada",
   QUANTITY_ADJUSTED: "Cantidad ajustada",
   QUANTITY_INCREASE_REQUESTED: "Aumento de cantidad solicitado",

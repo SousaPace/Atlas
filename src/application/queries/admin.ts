@@ -99,6 +99,8 @@ export type Dashboard = {
   blocked: LoadRow[];
   rework: LoadRow[];
   nearWarehouse: LoadRow[];
+  /** BR-55: the Cycle Counter reported them NOT where Atlas expected; admin must relocate them. */
+  misplaced: (LoadRow & { expected: string; reported: string; reportedAt: string })[];
   losses: { todayPieces: number; weekPieces: number; weekValue: number; weekUnpriced: number };
   recent: ActivityItem[];
 };
@@ -174,10 +176,34 @@ export async function getDashboard(
       SELECT l.id FROM load l JOIN load_route_step cs ON cs.id = l.current_step_id
        WHERE l.workflow_state NOT IN ('DEPLETED','CLOSED') AND l.inventory_state = 'PRODUCTION'
          AND l.trashed_at IS NULL
-         AND NOT EXISTS (SELECT 1 FROM load_route_step s WHERE s.load_id = l.id AND s.position > cs.position AND s.status = 'PENDING')`.then(
+         AND NOT EXISTS (SELECT 1 FROM load_route_step s WHERE s.load_id = l.id AND s.position > cs.position AND s.status = 'PENDING'
+                           AND s.process_code_snapshot <> '42SH000')`.then(
       (ids) => list({ id: { in: ids.map((x) => x.id) } }),
     ),
   ]);
+
+  const reports = await db.misplacementReport.findMany({
+    where: { resolvedAt: null, load: { trashedAt: null } },
+    orderBy: { reportedAt: "asc" },
+  });
+  const misplacedLoads = await db.load.findMany({
+    where: { AND: [LIVE, { id: { in: reports.map((r) => r.loadId) } }] },
+    select: loadRowSelect,
+  });
+  const misplaced = reports.flatMap((r) => {
+    const l = misplacedLoads.find((x) => x.id === r.loadId);
+    const row = l ? toRow(l) : null;
+    return row
+      ? [
+          {
+            ...row,
+            expected: r.expectedLabel,
+            reported: r.reportedLabel,
+            reportedAt: r.reportedAt.toISOString(),
+          },
+        ]
+      : [];
+  });
 
   const today = startOfPlantDay(now, timeZone);
   const weekAgo = new Date(now.getTime() - 7 * 24 * 3600_000);
@@ -198,6 +224,7 @@ export async function getDashboard(
     blocked,
     rework,
     nearWarehouse: [...atLastStep, ...preWarehouse],
+    misplaced,
     losses: {
       todayPieces: Number(lossRow.today),
       weekPieces: Number(lossRow.week),

@@ -37,6 +37,8 @@ export type ReadinessGroup = {
   pieces: number;
   /** Boxes captured without a piece count: their pieces are NOT in `pieces` (DATA GAP). */
   boxesWithoutPieces: number;
+  /** By part number, most boxes first (warehouse TV display). */
+  byPartNumber: { partNumber: string; boxes: number; pieces: number }[];
   /** Next processes, most boxes first. */
   byProcess: { code: string; name: string | null; boxes: number; pieces: number }[];
 };
@@ -58,7 +60,7 @@ export type WarehouseBoard = {
 };
 
 function emptyGroup(): ReadinessGroup {
-  return { boxes: 0, pieces: 0, boxesWithoutPieces: 0, byProcess: [] };
+  return { boxes: 0, pieces: 0, boxesWithoutPieces: 0, byPartNumber: [], byProcess: [] };
 }
 
 /**
@@ -150,6 +152,7 @@ export async function getWarehouseBoard(db: PrismaClient, now: Date): Promise<Wa
     SIN_DATO: emptyGroup(),
   };
   const perProcess = new Map<WipReadiness, Map<string, { boxes: number; pieces: number }>>();
+  const perPart = new Map<WipReadiness, Map<string, { boxes: number; pieces: number }>>();
   for (const b of wipBoxes) {
     const { readiness, next } = wipReadiness(
       b.partNumber ? (routeOf.get(b.partNumber) ?? null) : null,
@@ -159,6 +162,12 @@ export async function getWarehouseBoard(db: PrismaClient, now: Date): Promise<Wa
     g.boxes += 1;
     if (b.pieces === null) g.boxesWithoutPieces += 1;
     else g.pieces += b.pieces;
+    const byPn = perPart.get(readiness) ?? new Map();
+    perPart.set(readiness, byPn);
+    const pn = byPn.get(b.partNumber ?? "Sin número de parte") ?? { boxes: 0, pieces: 0 };
+    pn.boxes += 1;
+    pn.pieces += b.pieces ?? 0;
+    byPn.set(b.partNumber ?? "Sin número de parte", pn);
     if (next) {
       const byCode = perProcess.get(readiness) ?? new Map();
       perProcess.set(readiness, byCode);
@@ -167,6 +176,11 @@ export async function getWarehouseBoard(db: PrismaClient, now: Date): Promise<Wa
       p.pieces += b.pieces ?? 0;
       byCode.set(next.processCode, p);
     }
+  }
+  for (const [readiness, byPn] of perPart) {
+    wip[readiness].byPartNumber = [...byPn]
+      .map(([partNumber, v]) => ({ partNumber, ...v }))
+      .sort((a, b) => b.boxes - a.boxes || a.partNumber.localeCompare(b.partNumber));
   }
   for (const [readiness, byCode] of perProcess) {
     wip[readiness].byProcess = [...byCode]

@@ -659,7 +659,6 @@ function userBlocks(d: Loaders["usuarios"]): Block[] {
           `${ROLE_LABELS[r.role]}${r.legacy ? ` (${q(r.legacy)} previas: rol actual)` : ""}`,
       },
       { header: "Sellos CC", numFmt: N, value: (r) => r.cycleSeals },
-      { header: "Sellos Calidad", numFmt: N, value: (r) => r.qualitySeals },
       { header: "Usuarios", numFmt: N, value: (r) => r.users },
     ]),
     table("Cumplimiento de validaciones por proceso", c.byProcess, [
@@ -673,7 +672,6 @@ function userBlocks(d: Loaders["usuarios"]): Block[] {
       { header: "Rol", width: 20, value: (r) => ROLE_LABELS[r.role] },
       { header: "Cargas creadas", numFmt: N, value: (r) => r.created },
       { header: "Sellos CC", numFmt: N, value: (r) => r.cycleSeals },
-      { header: "Sellos Calidad", numFmt: N, value: (r) => r.qualitySeals },
       { header: "Movimientos", numFmt: N, value: (r) => r.moves },
       { header: "Entradas almacén", numFmt: N, value: (r) => r.warehouse },
       { header: "HOLD", numFmt: N, value: (r) => r.holds },

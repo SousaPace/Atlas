@@ -10,6 +10,7 @@ import { getReturnCandidates } from "@/application/queries/operations";
 import { registerReturnUseCase } from "@/application/returns";
 import { convertToVariantsUseCase } from "@/application/load-conversion";
 import { enterWarehouseUseCase } from "@/application/warehouse-entry";
+import { relocateLoadUseCase } from "@/application/load-relocate";
 import { loadAtDockUseCase, recordConfirmationPrintUseCase } from "@/application/dock";
 import { purgeLoadUseCase, restoreLoadUseCase, trashLoadUseCase } from "@/application/load-trash";
 import {
@@ -64,6 +65,9 @@ export async function enterWarehouseAction(req: unknown) {
 }
 export async function convertAction(req: unknown) {
   return run("convert", (a) => convertToVariantsUseCase(deps, a, req));
+}
+export async function relocateLoadAction(req: unknown) {
+  return run("relocateLoad", (a) => relocateLoadUseCase(deps, a, req));
 }
 export async function trashLoadAction(req: unknown) {
   return run("trashLoad", (a) => trashLoadUseCase(deps, a, req));

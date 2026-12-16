@@ -33,7 +33,20 @@ export type StepSnapshot = {
   status: StepStatus;
   arrivedAt: Date | null;
   completedAt: Date | null;
+  /** BR-55: someone confirmed the load is physically here; required before counting. */
+  locationConfirmedAt?: Date | null;
   seals: Partial<Record<SealType, SealSnapshot>>;
+};
+
+/** BR-55: the Cycle Counter reported the load is not where Atlas expected it. */
+export type MisplacementSnapshot = {
+  id: string;
+  expectedStepId: string | null;
+  expectedLabel: string;
+  reportedStepId: string | null;
+  reportedLabel: string;
+  reportedById: string;
+  reportedAt: Date;
 };
 
 export type HoldSnapshot = {
@@ -80,6 +93,8 @@ export type LoadSnapshot = {
   printCount: number;
   /** Customer-return loads only: the original load's frozen NORMAL route, used as rework reference. */
   referenceRoute: StepSnapshot[] | null;
+  /** BR-55: open "not here" report; blocks counting until an admin resolves it. */
+  openMisplacement?: MisplacementSnapshot | null;
   /** BR-45: in the trash (null = active). */
   trash: { at: Date; byId: string; reason: string } | null;
   /**

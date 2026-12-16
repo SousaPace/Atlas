@@ -1,4 +1,5 @@
-import { isShipStep, stepLabel, currentStep, type LoadSnapshot } from "./snapshot";
+import { locationToConfirm } from "./commands";
+import { stepLabel, currentStep, type LoadSnapshot } from "./snapshot";
 import { purgeDateOf } from "./trash";
 
 /** Visual status shown everywhere (always with text + icon, never color alone). */
@@ -39,9 +40,10 @@ export function displayStatus(s: StatusInput): DisplayStatus {
 export type Requirement =
   | { kind: "RELEASE_HOLD" }
   | { kind: "RESOLVE_DISCREPANCY" }
+  | { kind: "MISPLACED"; expected: string; reported: string }
+  /** BR-55: the Cycle Counter confirms the load is at `step` (moving it there when `moves`). */
+  | { kind: "CONFIRM_LOCATION"; step: string; moves: boolean }
   | { kind: "CYCLE_SEAL"; step: string }
-  | { kind: "QUALITY_SEAL"; step: string }
-  | { kind: "MOVE"; to: string }
   | { kind: "WAREHOUSE_ENTRY" }
   | { kind: "TRASHED"; purgeAt: string }
   | { kind: "NONE" };
@@ -53,16 +55,19 @@ export function nextRequirement(s: LoadSnapshot): Requirement {
   if (s.workflowState === "CLOSED" || s.inventoryState === "OUT") return { kind: "NONE" };
   if (s.openHolds.length > 0) return { kind: "RELEASE_HOLD" };
   if (s.pendingDiscrepancy) return { kind: "RESOLVE_DISCREPANCY" };
+  if (s.openMisplacement) {
+    return {
+      kind: "MISPLACED",
+      expected: s.openMisplacement.expectedLabel,
+      reported: s.openMisplacement.reportedLabel,
+    };
+  }
   const st = currentStep(s);
   if (s.inventoryState === "PRODUCTION" && st) {
+    // BR-55: before counting, the Cycle Counter confirms where the load is.
+    const loc = locationToConfirm(s);
+    if (loc) return { kind: "CONFIRM_LOCATION", step: stepLabel(loc.step), moves: loc.moves };
     if (!st.seals.CYCLE) return { kind: "CYCLE_SEAL", step: stepLabel(st) };
-    if (st.requiresQualitySeal && !st.seals.QUALITY)
-      return { kind: "QUALITY_SEAL", step: stepLabel(st) };
-    // BR-54: SHIP is fulfilled at the dock; after the last production step the load goes to the warehouse.
-    const next = s.steps.find(
-      (x) => x.position > st.position && x.status === "PENDING" && !isShipStep(x),
-    );
-    return { kind: "MOVE", to: next ? stepLabel(next) : "Almacén" };
   }
   if (s.inventoryState === "PRE_WAREHOUSE") return { kind: "WAREHOUSE_ENTRY" }; // BR-44: no digital RCV before the warehouse
   return { kind: "NONE" };

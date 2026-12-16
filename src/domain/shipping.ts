@@ -4,9 +4,9 @@ import { plantDateOf, zonedTimeToUtc } from "./shifts";
 /**
  * BR-50 (2026-12-15, decisión del dueño): shipments are captured in Atlas with a dock (andén) and
  * an attention window ("ventana de atención", e.g. 10:00–11:00). The window start is the
- * shipment's time. The plant has 4 docks.
+ * shipment's time. The plant has 5 docks (the fifth added 2026-12-16, owner's decision).
  */
-export const SHIPPING_DOCKS = 4;
+export const SHIPPING_DOCKS = 5; // 2026-12-16 (owner): a fifth dock
 
 export type ShipmentSchedule = { dock: number; windowStart: Date; windowEnd: Date };
 

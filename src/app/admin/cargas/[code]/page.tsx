@@ -46,7 +46,7 @@ const AXIS_LABELS: Record<string, Record<string, string>> = {
 };
 const AXIS_TITLES = {
   workflow: "Flujo",
-  quality: "Calidad",
+  quality: "Condición",
   inventory: "Inventario",
   shipment: "Embarque",
 };
@@ -137,7 +137,6 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                   <th className={th}>Llegada</th>
                   <th className={th}>Tiempo / objetivo</th>
                   <th className={th}>Cycle Counter</th>
-                  <th className={th}>Calidad</th>
                 </tr>
               </thead>
               <tbody>
@@ -150,7 +149,6 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                   const mins = minutesBetween(s.arrivedAt, s.completedAt);
                   const over = mins !== null && s.targetMinutes !== null && mins > s.targetMinutes;
                   const cycle = s.seals.find((x) => x.type === "CYCLE");
-                  const quality = s.seals.find((x) => x.type === "QUALITY");
                   if (s.isShip) {
                     const scan = s.status === "COMPLETED" ? d.stages.shipScan : null;
                     return [
@@ -179,9 +177,6 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                           ) : (
                             <span className="text-ink-3">Escaneo en el andén</span>
                           )}
-                        </td>
-                        <td className={td}>
-                          <span className="text-ink-3">No aplica</span>
                         </td>
                       </tr>,
                     ];
@@ -215,20 +210,6 @@ export default async function LoadDetailPage({ params }: PageProps<"/admin/carga
                             <div className="text-xs text-ink-2">{formatDateTime(cycle.at)}</div>
                           </>
                         ) : s.status === "PENDING" || s.status === "SKIPPED" ? (
-                          "—"
-                        ) : (
-                          <span className="font-semibold text-hold">Pendiente</span>
-                        )}
-                      </td>
-                      <td className={td}>
-                        {!s.requiresQualitySeal ? (
-                          <span className="text-ink-3">No aplica</span>
-                        ) : quality ? (
-                          <>
-                            ✓ {quality.by}
-                            <div className="text-xs text-ink-2">{formatDateTime(quality.at)}</div>
-                          </>
-                        ) : s.status === "PENDING" ? (
                           "—"
                         ) : (
                           <span className="font-semibold text-hold">Pendiente</span>
@@ -608,9 +589,6 @@ function WarehouseEntryRow({
         ) : (
           "—"
         )}
-      </td>
-      <td className={td}>
-        <span className="text-ink-3">No aplica</span>
       </td>
     </tr>
   );

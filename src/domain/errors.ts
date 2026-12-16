@@ -27,6 +27,8 @@ export type DomainErrorCode =
   | "SEAL_MISSING"
   | "SEAL_DUPLICATE"
   | "SEAL_NOT_REQUIRED"
+  | "LOAD_MISPLACED" // BR-55: reported "not here"; an admin must relocate it
+  | "LOCATION_UNCONFIRMED" // BR-55: confirm where the load is before counting
   | "DUPLICATE_ACTION_CONFLICT";
 
 export function isDomainError(e: unknown): e is DomainError {

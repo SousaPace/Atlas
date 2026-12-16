@@ -43,13 +43,13 @@ describe("permission matrix", () => {
 
   it("phase 5 roles (BR-20, BR-13, BR-14, BR-11)", () => {
     expect(PERMISSIONS["load.link"]).toEqual(["FORKLIFT", "SUPERADMIN"]);
-    expect(PERMISSIONS["rework.start"]).toEqual(["QUALITY", "ADMIN", "SUPERADMIN"]);
+    expect(PERMISSIONS["rework.start"]).toEqual(["ADMIN", "SUPERADMIN"]); // BR-55
     expect(PERMISSIONS["scrap.record"]).not.toContain("CYCLE_COUNTER");
     expect(PERMISSIONS["shipment.manage"]).toEqual(["WAREHOUSE", "ADMIN", "SUPERADMIN"]);
-    expect(PERMISSIONS["return.register"]).toEqual(["QUALITY", "SUPERADMIN"]);
+    expect(PERMISSIONS["return.register"]).toEqual(["WAREHOUSE", "ADMIN", "SUPERADMIN"]); // BR-55
     expect(PERMISSIONS["pn.correct"]).toEqual(["ADMIN", "SUPERADMIN"]);
     expect(() => assertCan("CYCLE_COUNTER", "rework.start")).toThrow(
-      /Solo puede hacerlo: Calidad, Administrador, /,
+      /Solo puede hacerlo: Administrador, /,
     );
   });
 
@@ -58,6 +58,18 @@ describe("permission matrix", () => {
   });
 
   it("error message names the allowed roles", () => {
-    expect(() => assertCan("FORKLIFT", "quality.seal")).toThrow(/Solo puede hacerlo: Calidad/);
+    expect(() => assertCan("FORKLIFT", "location.confirm")).toThrow(
+      /Solo puede hacerlo: Cycle Counter, Superadmin/,
+    );
+  });
+
+  it("BR-55: Quality has no action left; HOLD is CC + Admin; the forklift no longer moves loads", () => {
+    for (const [action, roles] of Object.entries(PERMISSIONS)) {
+      expect(roles as readonly string[], action).not.toContain("QUALITY");
+    }
+    expect(PERMISSIONS["hold.place"]).toEqual(["CYCLE_COUNTER", "ADMIN", "SUPERADMIN"]);
+    expect(PERMISSIONS["hold.release"]).toEqual(["CYCLE_COUNTER", "ADMIN", "SUPERADMIN"]);
+    expect(PERMISSIONS["load.move"]).toEqual(["SUPERADMIN"]);
+    expect(PERMISSIONS["return.disposition"]).toEqual(["WAREHOUSE", "ADMIN", "SUPERADMIN"]);
   });
 });

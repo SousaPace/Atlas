@@ -15,7 +15,11 @@ import {
   addShipmentItemUseCase,
   confirmShipmentUseCase,
   createShipmentUseCase,
+  scheduleShipmentUseCase,
 } from "../src/application/shipments";
+import { loadAtDockUseCase, recordConfirmationPrintUseCase } from "../src/application/dock";
+import { enterWarehouseUseCase } from "../src/application/warehouse-entry";
+import { plantDateOf } from "../src/domain/shifts";
 import { publishProductRoute } from "../src/application/product-routes";
 import type { LoadCommand } from "../src/domain/load/commands";
 import type { Actor } from "../src/domain/load/snapshot";
@@ -228,44 +232,54 @@ async function main() {
       command,
     });
   }
-  /** CC confirms (and Quality at 900) then forklift moves, `n` times. */
+  /**
+   * BR-55: the Cycle Counter counts, then confirms the load at the next step, `n` times (the last
+   * count of the route sends it to its warehouse entry by itself). No Quality, no forklift.
+   */
   async function advance(code: string, n: number) {
     for (let i = 0; i < n; i++) {
-      const load = await db.load.findUniqueOrThrow({
-        where: { code },
-        include: { currentStep: true },
-      });
       await run(i % 2 ? cc2 : cc, code, { type: "CONFIRM_CYCLE" });
-      if (load.currentStep?.requiresQualitySeal) await run(qa, code, { type: "SEAL_QUALITY" });
-      await run(fork, code, { type: "MOVE" });
+      const load = await db.load.findUniqueOrThrow({ where: { code } });
+      if (load.inventoryState === "PRODUCTION") {
+        await run(i % 2 ? cc2 : cc, code, { type: "CONFIRM_LOCATION" });
+      }
     }
+  }
+  /** BR-47: one load = one box, placed in an FG area. */
+  async function enterWarehouse(code: string) {
+    tick(20);
+    await enterWarehouseUseCase(deps, wh, {
+      clientActionId: randomUUID(),
+      loadCode: code,
+      expectedVersion: (await db.load.findUniqueOrThrow({ where: { code } })).version,
+      place: { rack: "AD21", side: "AD21" },
+    });
   }
 
   const done = await create("AL-4471-A", "SO-240101", 180); // warehouse
   await advance(done, 6);
-  await run(wh, done, { type: "ENTER_WAREHOUSE" });
+  await enterWarehouse(done);
 
   const noQuality = await create("AL-7710-D", "SO-240102", 400); // warehouse without 900
   await advance(noQuality, 3);
-  await run(wh, noQuality, { type: "ENTER_WAREHOUSE" });
+  await enterWarehouse(noQuality);
 
   const awaitingWh = await create("AL-5520-B", "SO-240103", 240); // pre-warehouse, awaiting entry
   await advance(awaitingWh, 4);
 
-  const heldPre = await create("AL-5520-B", "SO-240103", 210); // pre-warehouse, HOLD by Quality
+  const heldPre = await create("AL-5520-B", "SO-240103", 210); // warehouse entry pending, HOLD (CC)
   await advance(heldPre, 4);
-  await run(qa, heldPre, {
+  await run(cc, heldPre, {
     type: "PLACE_HOLD",
     reason: "Etiqueta dañada / piezas sin identificar",
   });
 
-  const atQuality = await create("AL-4471-A", "SO-240104", 150); // at 900, CC done, waiting Quality
-  await advance(atQuality, 5);
-  await run(cc, atQuality, { type: "CONFIRM_CYCLE" });
+  const atLast = await create("AL-4471-A", "SO-240104", 150); // at its last step, awaiting the count
+  await advance(atLast, 5);
 
-  const onHold = await create("AL-3308-C", "SO-240105", 120); // HOLD by Quality at 325B
+  const onHold = await create("AL-3308-C", "SO-240105", 120); // HOLD by the CC at 325B
   await advance(onHold, 2);
-  await run(qa, onHold, {
+  await run(cc, onHold, {
     type: "PLACE_HOLD",
     reason: "Porosidad visible",
     comment: "Revisar muestra con laboratorio",
@@ -275,7 +289,7 @@ async function main() {
   await advance(lossy, 1);
   await run(cc2, lossy, { type: "CHANGE_QUANTITY", newQuantity: 188, reason: "Piezas golpeadas" });
   await run(cc2, lossy, { type: "CONFIRM_CYCLE" });
-  await run(fork, lossy, { type: "MOVE" });
+  await run(cc2, lossy, { type: "CONFIRM_LOCATION" });
 
   const blocked = await create("AL-9902-E", "SO-240106", 90); // pending increase → BLOCKED
   await advance(blocked, 2);
@@ -292,7 +306,7 @@ async function main() {
     reason: "Colada fallida, todo a chatarra",
   });
 
-  const waitingMove = await create("AL-4471-A", "SO-240107", 160); // step done, waiting forklift
+  const waitingMove = await create("AL-4471-A", "SO-240107", 160); // step done, CC confirms the next
   await advance(waitingMove, 1);
   await run(cc, waitingMove, { type: "CONFIRM_CYCLE" });
 
@@ -319,7 +333,7 @@ async function main() {
   const reworkParent = await create("AL-5520-B", "SO-240110", 200);
   await advance(reworkParent, 2);
   tick(30);
-  await reworkUseCase(deps, qa, {
+  await reworkUseCase(deps, admin, {
     clientActionId: randomUUID(),
     loadCode: reworkParent,
     expectedVersion: await v(reworkParent),
@@ -340,14 +354,32 @@ async function main() {
     loadCode: done,
     quantity: 100,
   });
+  // BR-50/52: scheduled at a dock, scanned onto the truck, confirmation sheet printed.
   tick(30);
+  await scheduleShipmentUseCase(deps, wh, {
+    clientActionId: randomUUID(),
+    shipmentId: shp.shipmentId,
+    schedule: {
+      dock: 1,
+      date: plantDateOf(new Date(clock), "America/Mexico_City"),
+      start: "00:00",
+      end: "23:59",
+    },
+  });
+  await loadAtDockUseCase(deps, fork, { clientActionId: randomUUID(), dock: 1, loadCode: done });
+  await recordConfirmationPrintUseCase(deps, wh, {
+    clientActionId: randomUUID(),
+    shipmentId: shp.shipmentId,
+  });
+  tick(10);
   await confirmShipmentUseCase(deps, wh, {
     clientActionId: randomUUID(),
     shipmentId: shp.shipmentId,
     expectedItems: [{ itemId: item.itemId, quantity: 100 }],
   });
   tick(24 * 60);
-  await registerReturnUseCase(deps, qa, {
+  await registerReturnUseCase(deps, wh, {
+    // BR-55: Warehouse registers returns
     clientActionId: randomUUID(),
     shipmentItemId: item.itemId,
     quantity: 20,

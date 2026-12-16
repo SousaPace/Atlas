@@ -52,6 +52,18 @@ export default async function AdminDashboard() {
       </div>
       <div className="grid gap-3 xl:grid-cols-[1fr_26rem]">
         <div className="flex flex-col gap-3">
+          {/* BR-55: the alert to Admin/Superadmin when a Cycle Counter does not find a load. */}
+          {d.misplaced.length > 0 && (
+            <Section title="Fuera de lugar" count={d.misplaced.length} tone="hold">
+              <LoadTable
+                rows={d.misplaced.map((m) => ({
+                  ...m,
+                  location: `Debía estar en ${m.expected}; está en ${m.reported}`,
+                  updatedAt: m.reportedAt,
+                }))}
+              />
+            </Section>
+          )}
           <Section title="Retenidas (HOLD)" count={d.onHold.length} tone="hold">
             <LoadTable rows={d.onHold} empty="Ninguna carga en HOLD." />
           </Section>

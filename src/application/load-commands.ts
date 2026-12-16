@@ -39,6 +39,15 @@ export const loadCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("SEAL_QUALITY") }),
   z.object({ type: z.literal("MOVE") }),
+  // BR-55: location confirmation before counting; "not here" report; admin dismissal.
+  z.object({ type: z.literal("CONFIRM_LOCATION") }),
+  z.object({
+    type: z.literal("REPORT_MISPLACED"),
+    reportedPosition: z.number().int().min(1).nullish(),
+    reportedPlace: text(200).nullish(),
+    note: text(500).nullish(),
+  }),
+  z.object({ type: z.literal("DISMISS_MISPLACED"), note: text(500) }),
   z.object({ type: z.literal("PLACE_HOLD"), ...catalogReason, reason: text(200).default("") }),
   z.object({ type: z.literal("RELEASE_HOLD"), holdId: z.uuid(), comment: text(1000) }),
   z.object({

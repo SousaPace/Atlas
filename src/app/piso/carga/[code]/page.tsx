@@ -221,8 +221,6 @@ export default async function FloorLoadPage({ params }: PageProps<"/piso/carga/[
                             ? "Aquí se convirtió (ver arriba)"
                             : "Carga cerrada aquí"
                           : "CC pendiente"}
-                    {s.requiresQualitySeal &&
-                      (s.quality ? ` · Calidad: ${s.quality.by}` : " · Calidad pendiente")}
                   </span>
                 </li>,
               ];

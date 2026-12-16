@@ -20,9 +20,9 @@ describe("shipment schedule (BR-50)", () => {
     expect(s.windowEnd.toISOString()).toBe("2026-12-16T17:00:00.000Z");
   });
 
-  it("rejects docks outside 1…4", () => {
-    expect(SHIPPING_DOCKS).toBe(4);
-    for (const dock of [0, 5, 1.5]) {
+  it("rejects docks outside 1…5", () => {
+    expect(SHIPPING_DOCKS).toBe(5);
+    for (const dock of [0, 6, 1.5]) {
       expect(() =>
         buildSchedule({ dock, date: "2026-12-16", start: "10:00", end: "11:00" }, TZ),
       ).toThrow(/andén/);

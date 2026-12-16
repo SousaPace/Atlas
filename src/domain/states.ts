@@ -15,10 +15,11 @@ export const ROLES = [
 ] as const;
 export type Role = (typeof ROLES)[number];
 /**
- * Roles that can be given to users. RCV stays in ROLES only so legacy users and history keep
- * working (BR-44: RCV is done on paper by Quality, outside ATLAS).
+ * Roles that can be given to users. RCV and QUALITY stay in ROLES only so legacy users and
+ * history keep working (BR-44: RCV is done on paper; BR-55, 2026-12-16: Quality is no longer part
+ * of the process and its users were deactivated).
  */
-export const ASSIGNABLE_ROLES = ROLES.filter((r) => r !== "RCV");
+export const ASSIGNABLE_ROLES = ROLES.filter((r) => r !== "RCV" && r !== "QUALITY");
 
 export const WORKFLOW_STATES = [
   "IN_PROCESS",
@@ -51,7 +52,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   ADMIN: "Administrador",
   ADMIN_READONLY: "Administrador (solo lectura)",
   CYCLE_COUNTER: "Cycle Counter",
-  QUALITY: "Calidad",
+  QUALITY: "Calidad (retirado)",
   FORKLIFT: "Montacargas",
   WAREHOUSE: "Almacén",
   RCV: "RCV (legado)",

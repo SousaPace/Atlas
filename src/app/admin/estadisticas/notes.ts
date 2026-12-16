@@ -96,7 +96,7 @@ export const BUSINESS_RULES = {
     kind: "BR",
     id: "BR-35",
     title: "Fórmulas de cumplimiento y retrabajo",
-    body: "Provisional: % de validaciones = sellos dados ÷ sellos requeridos (CC en cada paso + Calidad donde aplica) de los pasos a los que llegó material en el periodo. No mide oportunidad (no hay tiempo límite definido). % de producción a retrabajo = piezas enviadas a retrabajo ÷ piezas producidas (BR-32) en el mismo periodo.",
+    body: "Provisional: % de validaciones = sellos dados ÷ sellos requeridos (un sello CC en cada paso; Calidad ya no forma parte del proceso desde el 16 dic 2026) de los pasos a los que llegó material en el periodo. No mide oportunidad (no hay tiempo límite definido). % de producción a retrabajo = piezas enviadas a retrabajo ÷ piezas producidas (BR-32) en el mismo periodo.",
   },
 } satisfies Record<string, StatNote>;
 
@@ -126,7 +126,7 @@ export const TAB_NOTES: Record<StatsTab, StatNote[]> = {
   perdidas: [
     info(
       "Pérdida de conteo vs scrap",
-      "Pérdida de conteo = disminución registrada por Cycle Counter. Scrap = declarado por Calidad/Admin. Nunca se suman en una misma cifra sin distinguirlas. Los aumentos aprobados se muestran aparte y no se restan.",
+      "Pérdida de conteo = disminución registrada por Cycle Counter. Scrap = declarado por Admin. Nunca se suman en una misma cifra sin distinguirlas. Los aumentos aprobados se muestran aparte y no se restan.",
     ),
     HISTORY_NOTES.price,
     HISTORY_NOTES.reasons,

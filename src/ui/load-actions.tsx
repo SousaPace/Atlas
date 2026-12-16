@@ -12,6 +12,7 @@ import { AREAS, RACKS, isArea, zoneOf } from "@/domain/warehouse/places";
 import {
   convertAction,
   enterWarehouseAction,
+  relocateLoadAction,
   correctPnAction,
   purgeLoadAction,
   restoreLoadAction,
@@ -54,8 +55,12 @@ type ActionDef = {
     | "password"
     | "conversion"
     | "placement"
+    | "whereIs"
+    | "relocateTo"
   )[];
   reasonLabel?: string;
+  /** Label of the "note" field (default "Nota de resolución"). */
+  noteLabel?: string;
   /**
    * Catalog category of the reason (BR-39). When that category has reasons configured the
    * operator picks one from a list (+ free comment); otherwise free text (transition, BR-42).
@@ -83,6 +88,11 @@ type FormValues = {
   conversion: Record<string, string>;
   /** BR-47: where the load's box goes when it enters the warehouse. */
   placement: Placement;
+  /** BR-55: where the load really is (route step position, or "OTHER" + free text). */
+  whereIs: string;
+  wherePlace: string;
+  /** BR-55: admin relocation target (position, or "END" = end of route). */
+  relocateTo: string;
 };
 
 /** "rack|side" and position (racks only). One load = one ticket = one box. */
@@ -110,6 +120,9 @@ const EMPTY: FormValues = {
   password: "",
   conversion: {},
   placement: { place: "", position: "" },
+  whereIs: "",
+  wherePlace: "",
+  relocateTo: "",
 };
 
 type Outcome =
@@ -175,6 +188,85 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
       },
     });
 
+  // BR-55: before counting, the Cycle Counter confirms where the load is.
+  const loc = view.requirement.kind === "CONFIRM_LOCATION" ? view.requirement : null;
+  if (has("CONFIRM_LOCATION") && loc)
+    defs.push({
+      key: "loc-yes",
+      type: "CONFIRM_LOCATION",
+      label: "SÍ, LA CARGA ESTÁ AQUÍ",
+      tone: "primary",
+      build: () => ({ type: "CONFIRM_LOCATION" }),
+      confirmText: () =>
+        `Estás escaneando ${view.displayCode} en ${loc.step}. ¿Confirmas que la carga se encuentra aquí?`,
+    });
+  if (has("REPORT_MISPLACED") && loc)
+    defs.push({
+      key: "loc-no",
+      type: "REPORT_MISPLACED",
+      label: "NO ESTÁ AQUÍ",
+      tone: "danger",
+      fields: ["whereIs", "note"],
+      noteLabel: "Comentario (opcional)",
+      check: (v) =>
+        !v.whereIs
+          ? "Elige dónde se encuentra la carga."
+          : v.whereIs === "OTHER" && !v.wherePlace.trim()
+            ? "Escribe dónde se encuentra la carga."
+            : null,
+      build: (v) => ({
+        type: "REPORT_MISPLACED",
+        reportedPosition: v.whereIs === "OTHER" ? null : Number(v.whereIs),
+        reportedPlace: v.whereIs === "OTHER" ? v.wherePlace.trim() : null,
+        note: v.note.trim() || null,
+      }),
+      confirmText: () =>
+        `${view.displayCode} no está en ${loc.step}. No se podrá contar hasta que administración la acomode; se avisará a Admin y Superadmin.`,
+    });
+  if (has("DISMISS_MISPLACED"))
+    defs.push({
+      key: "loc-dismiss",
+      type: "DISMISS_MISPLACED",
+      label: "DESCARTAR AVISO DE FUERA DE LUGAR",
+      tone: "neutral",
+      fields: ["note"],
+      noteLabel: "Nota",
+      check: (v) => (v.note.trim() ? null : "Escribe una nota."),
+      build: (v) => ({ type: "DISMISS_MISPLACED", note: v.note }),
+      confirmText: () => "La carga se queda donde está registrada y el Cycle Counter puede volver a confirmarla.",
+    });
+  if (view.relocateTargets.length)
+    defs.push({
+      key: "relocate",
+      type: "RELOCATE",
+      label: "ACOMODAR CARGA",
+      tone: "neutral",
+      fields: ["relocateTo", "note", "password"],
+      noteLabel: "Motivo",
+      check: (v) =>
+        !v.relocateTo
+          ? "Elige dónde queda la carga."
+          : !v.note.trim()
+            ? "Escribe el motivo."
+            : !v.password
+              ? "Escribe tu contraseña."
+              : null,
+      build: () => ({ type: "RELOCATE", targetPosition: null, note: "" }),
+      submit: (v, base) =>
+        relocateLoadAction({
+          ...base,
+          targetPosition: v.relocateTo === "END" ? null : Number(v.relocateTo),
+          note: v.note,
+          password: v.password,
+        }),
+      confirmText: (v) => {
+        const to =
+          view.relocateTargets.find((t) => String(t.position ?? "END") === v.relocateTo)?.label ??
+          "";
+        return `La carga queda en ${to}. Los procesos anteriores que no terminó se rellenan con ${formatQty(q)} piezas a tu nombre.`;
+      },
+    });
+
   if (has("CONFIRM_CYCLE"))
     defs.push({
       key: "confirm",
@@ -183,24 +275,6 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
       tone: "primary",
       build: () => ({ type: "CONFIRM_CYCLE" }),
       confirmText: () => `Confirmas que hay ${formatQty(q)} piezas físicas en ${step}.`,
-    });
-  if (has("SEAL_QUALITY"))
-    defs.push({
-      key: "quality",
-      type: "SEAL_QUALITY",
-      label: "DAR SELLO DE CALIDAD",
-      tone: "primary",
-      build: () => ({ type: "SEAL_QUALITY" }),
-      confirmText: () => `Sello de Calidad en ${step} (${formatQty(q)} piezas).`,
-    });
-  if (has("MOVE"))
-    defs.push({
-      key: "move",
-      type: "MOVE",
-      label: `MOVER A ${view.nextStepLabel?.toUpperCase() ?? "SIGUIENTE"}`,
-      tone: "primary",
-      build: () => ({ type: "MOVE" }),
-      confirmText: () => `Mover de ${step} a ${view.nextStepLabel}.`,
     });
   if (has("ENTER_WAREHOUSE"))
     defs.push({
@@ -729,6 +803,53 @@ export function LoadActions({
               />
             </label>
           )}
+          {open.fields?.includes("whereIs") && (
+            <>
+              <label className="flex flex-col gap-1 font-semibold">
+                ¿Dónde se encuentra la carga?
+                <select
+                  value={values.whereIs}
+                  onChange={(e) => setValues({ ...values, whereIs: e.target.value })}
+                  className="h-14 rounded-control border border-line-strong bg-panel px-2 text-lg"
+                >
+                  <option value="">— Elige —</option>
+                  {view.locationOptions.map((t) => (
+                    <option key={t.position} value={t.position}>
+                      {t.label}
+                    </option>
+                  ))}
+                  <option value="OTHER">Otro lugar (escribirlo)</option>
+                </select>
+              </label>
+              {values.whereIs === "OTHER" && (
+                <label className="flex flex-col gap-1 font-semibold">
+                  Lugar
+                  <input
+                    value={values.wherePlace}
+                    onChange={(e) => setValues({ ...values, wherePlace: e.target.value })}
+                    className="h-14 rounded-control border border-line-strong px-3 text-lg"
+                  />
+                </label>
+              )}
+            </>
+          )}
+          {open.fields?.includes("relocateTo") && (
+            <label className="flex flex-col gap-1 font-semibold">
+              Dónde queda la carga
+              <select
+                value={values.relocateTo}
+                onChange={(e) => setValues({ ...values, relocateTo: e.target.value })}
+                className="h-14 rounded-control border border-line-strong bg-panel px-2 text-lg"
+              >
+                <option value="">— Elige —</option>
+                {view.relocateTargets.map((t) => (
+                  <option key={t.position ?? "END"} value={t.position ?? "END"}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {open.fields?.includes("returnTo") && (
             <label className="flex flex-col gap-1 font-semibold">
               Proceso al que regresa
@@ -896,7 +1017,7 @@ export function LoadActions({
           )}
           {open.fields?.includes("note") && (
             <label className="flex flex-col gap-1 font-semibold">
-              Nota de resolución
+              {open.noteLabel ?? "Nota de resolución"}
               <input
                 autoFocus
                 value={values.note}

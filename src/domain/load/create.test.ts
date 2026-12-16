@@ -17,7 +17,10 @@ describe("createLoad", () => {
     expect(state.code).toBe("LOAD-000042");
     expect(state.shopOrderNumber).toBe("SO-1");
     expect(frozenSteps.map((s) => s.processCode)).toEqual(["100", "200", "300", "900"]);
-    expect(frozenSteps.map((s) => s.requiresQualitySeal)).toEqual([false, false, false, true]);
+    // BR-55: Quality left the process; the template's 900 flag is not frozen.
+    expect(frozenSteps.map((s) => s.requiresQualitySeal)).toEqual([false, false, false, false]);
+    expect(frozenSteps[0].locationConfirmedAt).toBeInstanceOf(Date);
+    expect(frozenSteps[1].locationConfirmedAt).toBeNull();
     expect(state.currentStepId).toBe(frozenSteps[0].id);
     expect(frozenSteps[0].status).toBe("IN_PROCESS");
     expect(events[0].type).toBe("LOAD_CREATED");

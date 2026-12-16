@@ -58,6 +58,22 @@ function detail<T extends LoadEventType>(type: T, p: LoadEventPayloads[T]): stri
       const from = q.from ?? q.fromProcessCode ?? "?";
       return `${shown(from)} → ${shown(q.to ?? q.toProcessCode ?? implied[type] ?? "?")}`;
     }
+    case "LOCATION_CONFIRMED":
+      return `Confirmó que la carga está en ${(p as LoadEventPayloads["LOCATION_CONFIRMED"]).place}`;
+    case "LOAD_MISPLACED_REPORTED": {
+      const q = p as LoadEventPayloads["LOAD_MISPLACED_REPORTED"];
+      return `Debía estar en ${q.expectedLabel}; está en ${q.reportedLabel}${q.note ? ` · ${q.note}` : ""}`;
+    }
+    case "MISPLACEMENT_DISMISSED":
+      return (p as LoadEventPayloads["MISPLACEMENT_DISMISSED"]).note;
+    case "STEP_FILLED_BY_ADMIN": {
+      const q = p as LoadEventPayloads["STEP_FILLED_BY_ADMIN"];
+      return `Proceso ${q.processCode} · ${fmt(q.quantity)} pzs`;
+    }
+    case "LOAD_RELOCATED": {
+      const q = p as LoadEventPayloads["LOAD_RELOCATED"];
+      return `${q.from} → ${q.to} · ${q.note}`;
+    }
     case "SHIP_STEP_COMPLETED": {
       const q = p as LoadEventPayloads["SHIP_STEP_COMPLETED"];
       return `${q.processCode} · ${q.shipmentNumber} · andén ${q.dock}`;

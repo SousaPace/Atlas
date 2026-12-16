@@ -7,9 +7,9 @@ import { inPeriod, pct, pnCond, pnUnknown, processCond, userCond, type StatsScop
 
 /** Which permission clears each pending requirement (roles come from the permission matrix). */
 const REQUIREMENT_ACTION: Record<Exclude<Requirement["kind"], "NONE" | "TRASHED">, Action> = {
+  MISPLACED: "load.relocate",
+  CONFIRM_LOCATION: "location.confirm",
   CYCLE_SEAL: "cycle.confirm",
-  QUALITY_SEAL: "quality.seal",
-  MOVE: "load.move",
   WAREHOUSE_ENTRY: "warehouse.enter",
   RELEASE_HOLD: "hold.release",
   RESOLVE_DISCREPANCY: "quantity.resolveIncrease",
@@ -19,9 +19,9 @@ export const REQUIREMENT_LABELS: Record<
   Exclude<Requirement["kind"], "NONE" | "TRASHED">,
   string
 > = {
+  MISPLACED: "Fuera de lugar (acomodar)",
+  CONFIRM_LOCATION: "Confirmar ubicación",
   CYCLE_SEAL: "Validación Cycle Counter",
-  QUALITY_SEAL: "Sello de Calidad",
-  MOVE: "Mover (montacargas)",
   WAREHOUSE_ENTRY: "Entrada a almacén",
   RELEASE_HOLD: "Liberar HOLD",
   RESOLVE_DISCREPANCY: "Aprobar/rechazar aumento",
@@ -154,15 +154,15 @@ export async function getUserStats(db: PrismaClient, s: StatsScope) {
 /**
  * Required validations fulfilled — provisional formula, BUSINESS RULE REQUIRED BR-35:
  * for every route step the material REACHED in the period (skipped steps excluded), the
- * required seals are CC (+ Quality when the step requires it); fulfilled = seals given so far.
+ * required seal is CC (BR-55: Quality left the process); fulfilled = CC seals given so far.
  * Material can never advance without them, so the gap is exactly the validations still pending.
  */
 export async function compliance(db: PrismaClient, s: StatsScope) {
   const rows = await db.$queryRaw<{ code: string; name: string; required: bigint; done: bigint }[]>`
     SELECT t.code, min(t.name) AS name, sum(t.required) AS required, sum(t.done) AS done
       FROM (SELECT st.process_code_snapshot AS code, st.process_name_snapshot AS name,
-                   1 + st.requires_quality_seal::int AS required,
-                   (SELECT count(*) FROM seal se WHERE se.route_step_id = st.id) AS done
+                   1 AS required, -- BR-55: only the CC seal (Quality left the process)
+                   (SELECT count(*) FROM seal se WHERE se.route_step_id = st.id AND se.type = 'CYCLE') AS done
               FROM load_route_step st
               JOIN load l ON l.id = st.load_id
              WHERE st.status <> 'SKIPPED' AND st.arrived_at IS NOT NULL

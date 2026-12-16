@@ -883,7 +883,6 @@ export function UsersTab({ d }: { d: UserStats }) {
                   `${ROLE_LABELS[r.role]}${r.legacy ? ` (${q(r.legacy)} previas: rol actual)` : ""}`,
               },
               { header: "Sellos CC", cell: (r) => q(r.cycleSeals), align: "right" },
-              { header: "Sellos Calidad", cell: (r) => q(r.qualitySeals), align: "right" },
               { header: "Usuarios", cell: (r) => q(r.users), align: "right" },
             ]}
           />
@@ -910,7 +909,6 @@ export function UsersTab({ d }: { d: UserStats }) {
             { header: "Rol", cell: (r) => ROLE_LABELS[r.role] },
             { header: "Cargas creadas", cell: (r) => q(r.created), align: "right" },
             { header: "Sellos CC", cell: (r) => q(r.cycleSeals), align: "right" },
-            { header: "Sellos Calidad", cell: (r) => q(r.qualitySeals), align: "right" },
             { header: "Movimientos", cell: (r) => q(r.moves), align: "right" },
             { header: "Entradas almacén", cell: (r) => q(r.warehouse), align: "right" },
             { header: "HOLD", cell: (r) => q(r.holds), align: "right" },

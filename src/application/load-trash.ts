@@ -62,7 +62,7 @@ function loadCodeOf(raw: string): string {
  * The acting user must type their own password. Failures are audited and, after
  * PASSWORD_MAX_FAILURES in PASSWORD_WINDOW_MS, refused without checking (brute-force brake).
  */
-async function assertActorPassword(deps: Deps, actor: Actor, typed: string, purpose: string) {
+export async function assertActorPassword(deps: Deps, actor: Actor, typed: string, purpose: string) {
   const { db } = deps;
   const now = makeCtx(deps).now;
   const failures = await db.auditLog.count({

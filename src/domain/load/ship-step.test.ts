@@ -4,7 +4,7 @@ import { handleLoadCommand } from "./commands";
 import { createLoad } from "./create";
 import { currentStep, pendingShipSteps, type LoadSnapshot } from "./snapshot";
 import { nextRequirement } from "./status";
-import { CC, FORK, QA, WH, newLoad, run, step, testCtx } from "../testing/fixtures";
+import { CC, FORK, WH, completeRoute, newLoad, run, step, testCtx } from "../testing/fixtures";
 
 /** Real catalog shape: … → CNC → 42SH000 SHIP (FINISH) at routing_seq 900 (Quality flagged there). */
 const ROUTE = [
@@ -23,19 +23,11 @@ function ship(s: LoadSnapshot) {
   );
 }
 
-/** Runs every production step (CC, Quality where required, move) up to the warehouse. */
-function toWarehouseEntry(s: LoadSnapshot): LoadSnapshot {
-  let x = s;
-  while (x.inventoryState === "PRODUCTION") {
-    x = run(x, { type: "CONFIRM_CYCLE" }, CC);
-    if (currentStep(x)!.requiresQualitySeal) x = run(x, { type: "SEAL_QUALITY" }, QA);
-    x = run(x, { type: "MOVE" }, FORK);
-  }
-  return x;
-}
+/** Counts every production step (BR-55: CC confirms each location) up to the warehouse entry. */
+const toWarehouseEntry = completeRoute;
 
 describe("BR-54 SHIP is fulfilled at the dock, not in production", () => {
-  it("Quality moves to the last production step; SHIP takes no seal", () => {
+  it("no step takes a Quality seal (BR-55); SHIP takes no seal at all", () => {
     const { frozenSteps } = createLoad(
       {
         sequence: 1,
@@ -50,7 +42,7 @@ describe("BR-54 SHIP is fulfilled at the dock, not in production", () => {
     expect(frozenSteps.map((s) => [s.processCode, s.requiresQualitySeal])).toEqual([
       ["42CM000", false],
       ["42TR000", false],
-      ["42MC136", true],
+      ["42MC136", false],
       ["42SH000", false],
     ]);
   });
@@ -63,13 +55,14 @@ describe("BR-54 SHIP is fulfilled at the dock, not in production", () => {
     expect(nextRequirement(s)).toEqual({ kind: "WAREHOUSE_ENTRY" });
   });
 
-  it("the floor says the CNC moves to Almacén, never to SHIP", () => {
+  it("counting the CNC sends the load to its warehouse entry, never to SHIP", () => {
     let s = newLoad(ROUTE);
     while (currentStep(s)!.processCode !== "42MC136") {
-      s = run(run(s, { type: "CONFIRM_CYCLE" }, CC), { type: "MOVE" }, FORK);
+      s = run(run(s, { type: "CONFIRM_CYCLE" }, CC), { type: "CONFIRM_LOCATION" }, CC);
     }
-    s = run(run(s, { type: "CONFIRM_CYCLE" }, CC), { type: "SEAL_QUALITY" }, QA);
-    expect(nextRequirement(s)).toEqual({ kind: "MOVE", to: "Almacén" });
+    s = run(s, { type: "CONFIRM_CYCLE" }, CC);
+    expect(s.inventoryState).toBe("PRE_WAREHOUSE");
+    expect(nextRequirement(s)).toEqual({ kind: "WAREHOUSE_ENTRY" });
   });
 
   it("the dock scan completes SHIP only for a load in the warehouse", () => {
@@ -98,9 +91,9 @@ describe("BR-54 SHIP is fulfilled at the dock, not in production", () => {
     expect(pendingShipSteps(d.state)).toHaveLength(1);
   });
 
-  it("a route without 42SH000 keeps its own Quality flags and ends at the warehouse", () => {
+  it("a route without 42SH000 also ends at the warehouse entry", () => {
     const s = toWarehouseEntry(newLoad());
     expect(s.inventoryState).toBe("PRE_WAREHOUSE");
-    expect(s.steps.map((st) => st.requiresQualitySeal)).toEqual([false, false, false, true]);
+    expect(pendingShipSteps(s)).toHaveLength(0);
   });
 });

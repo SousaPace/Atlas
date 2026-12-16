@@ -16,7 +16,6 @@ export const PERMISSIONS = {
     "ADMIN",
     "ADMIN_READONLY",
     "CYCLE_COUNTER",
-    "QUALITY",
     "FORKLIFT",
     "WAREHOUSE",
     "RCV",
@@ -28,22 +27,29 @@ export const PERMISSIONS = {
   "cycle.changeQuantity": ["CYCLE_COUNTER", "SUPERADMIN"], // BR-07
   "cycle.cancel": ["CYCLE_COUNTER", "SUPERADMIN"], // BR-07
   "quantity.resolveIncrease": ["ADMIN", "SUPERADMIN"], // BR-17 (V1)
-  "quality.seal": ["QUALITY", "SUPERADMIN"], // BR-05
-  "load.move": ["FORKLIFT", "SUPERADMIN"], // BR-22: only records the physical move; validates nothing
-  "hold.place": ["CYCLE_COUNTER", "QUALITY", "ADMIN", "SUPERADMIN"], // BR-06
-  "hold.release": ["QUALITY", "ADMIN", "SUPERADMIN"], // BR-06
+  // BR-55 (2026-12-16): Quality is no longer part of the process; no step requires its seal.
+  "quality.seal": ["SUPERADMIN"],
+  // BR-55: the forklift no longer records moves; the Cycle Counter's location confirmation does.
+  "load.move": ["SUPERADMIN"],
+  // BR-55: "¿confirmas que la carga se encuentra aquí?" (and "no está aquí") before counting.
+  "location.confirm": ["CYCLE_COUNTER", "SUPERADMIN"],
+  // BR-55: place a load at any later step (password), filling the steps it skipped; resolve
+  // "not here" reports.
+  "load.relocate": ["ADMIN", "SUPERADMIN"],
+  "hold.place": ["CYCLE_COUNTER", "ADMIN", "SUPERADMIN"], // BR-06, BR-55
+  "hold.release": ["CYCLE_COUNTER", "ADMIN", "SUPERADMIN"], // BR-06, BR-55
   "warehouse.enter": ["WAREHOUSE", "SUPERADMIN"],
   "load.link": ["FORKLIFT", "SUPERADMIN"], // BR-20
-  "rework.start": ["QUALITY", "ADMIN", "SUPERADMIN"], // BR-20: request+authorize; ADMIN as administrative exception
-  "scrap.record": ["QUALITY", "ADMIN", "SUPERADMIN"], // CC records quantity LOSS, never SCRAP
-  "hold.resolveToScrap": ["QUALITY", "ADMIN", "SUPERADMIN"], // explicit, audited HOLD resolution to scrap
+  "rework.start": ["ADMIN", "SUPERADMIN"], // BR-20, BR-55
+  "scrap.record": ["ADMIN", "SUPERADMIN"], // CC records quantity LOSS, never SCRAP
+  "hold.resolveToScrap": ["ADMIN", "SUPERADMIN"], // explicit, audited HOLD resolution to scrap
   "shipment.manage": ["WAREHOUSE", "ADMIN", "SUPERADMIN"], // BR-13: WAREHOUSE normal flow, ADMIN intervention
   // BR-52: scan a planned load onto the truck at the dock (forklift drivers load the trucks)
   "shipment.load": ["FORKLIFT", "WAREHOUSE", "ADMIN", "SUPERADMIN"],
   // BR-52: mark it shipped once loaded and printed (forklift drivers close it at the dock)
   "shipment.ship": ["FORKLIFT", "WAREHOUSE", "ADMIN", "SUPERADMIN"],
-  "return.register": ["QUALITY", "SUPERADMIN"], // BR-14
-  "return.disposition": ["QUALITY", "SUPERADMIN"], // BR-14
+  "return.register": ["WAREHOUSE", "ADMIN", "SUPERADMIN"], // BR-14, BR-55
+  "return.disposition": ["WAREHOUSE", "ADMIN", "SUPERADMIN"], // BR-14, BR-55
   "pn.correct": ["ADMIN", "SUPERADMIN"], // BR-11
   "load.convert": ["CYCLE_COUNTER", "SUPERADMIN"], // BR-46: base part → -M# variants at machining
   "load.trash": ["ADMIN", "SUPERADMIN"], // BR-45: send to trash, restore, purge (password required)
@@ -52,7 +58,6 @@ export const PERMISSIONS = {
     "ADMIN",
     "ADMIN_READONLY",
     "CYCLE_COUNTER",
-    "QUALITY",
     "FORKLIFT",
     "WAREHOUSE",
     "RCV",
@@ -78,6 +83,8 @@ export const ACTION_LABELS: Record<Action, string> = {
   "quantity.resolveIncrease": "aprobar/rechazar aumentos de cantidad",
   "quality.seal": "dar sello de Calidad",
   "load.move": "mover cargas",
+  "location.confirm": "confirmar dónde está una carga antes de contarla",
+  "load.relocate": "acomodar una carga en otro proceso o resolver un aviso de fuera de lugar",
   "hold.place": "colocar HOLD",
   "hold.release": "liberar HOLD",
   "warehouse.enter": "dar entrada a almacén",

@@ -68,12 +68,25 @@ export function run(s: LoadSnapshot, cmd: LoadCommand, who: Actor): LoadSnapshot
   return handleLoadCommand(s, cmd, who, testCtx()).state;
 }
 
-/** Validates and moves through every step that does not need Quality. */
+/**
+ * BR-55: counts every step and has the Cycle Counter confirm the load at the next one, until the
+ * load is at `processCode` (location confirmed, not counted yet).
+ */
 export function advanceToStep(s: LoadSnapshot, processCode: string): LoadSnapshot {
   let cur = s;
   while (cur.steps.find((x) => x.id === cur.currentStepId)?.processCode !== processCode) {
     cur = run(cur, { type: "CONFIRM_CYCLE" }, CC);
-    cur = run(cur, { type: "MOVE" }, FORK);
+    cur = run(cur, { type: "CONFIRM_LOCATION" }, CC);
+  }
+  return cur;
+}
+
+/** BR-55: counts every step to the end of the route (the load then waits for its warehouse entry). */
+export function completeRoute(s: LoadSnapshot): LoadSnapshot {
+  let cur = s;
+  while (cur.inventoryState === "PRODUCTION") {
+    cur = run(cur, { type: "CONFIRM_CYCLE" }, CC);
+    if (cur.inventoryState === "PRODUCTION") cur = run(cur, { type: "CONFIRM_LOCATION" }, CC);
   }
   return cur;
 }

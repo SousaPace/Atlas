@@ -29,6 +29,7 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
       shopOrder: { select: { number: true } },
       steps: { orderBy: { position: "asc" }, include: { seals: true } },
       holds: { where: { releasedAt: null }, orderBy: { createdAt: "asc" } },
+      misplacements: { where: { resolvedAt: null } },
       discrepancies: { where: { status: "PENDING" } },
       reworks: {
         select: { id: true, status: true, startedAt: true, requestedAt: true },
@@ -79,11 +80,13 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
     processId: st.processId,
     processCode: st.processCodeSnapshot,
     processName: st.processNameSnapshot,
-    requiresQualitySeal: st.requiresQualitySeal,
+    // BR-55 (2026-12-16): Quality left the process; flags frozen before are ignored.
+    requiresQualitySeal: false,
     kind: st.kind,
     status: st.status,
     arrivedAt: st.arrivedAt,
     completedAt: st.completedAt,
+    locationConfirmedAt: st.locationConfirmedAt,
     targetMinutes: st.targetMinutesSnapshot,
     routingSeq: st.routingSeqSnapshot,
     stepClass: st.stepClassSnapshot,
@@ -135,6 +138,17 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
     pendingReturn:
       ret && ret.resolution === "PENDING" && ret.holdId ? { id: ret.id, holdId: ret.holdId } : null,
     printCount: load._count.events,
+    openMisplacement: load.misplacements[0]
+      ? {
+          id: load.misplacements[0].id,
+          expectedStepId: load.misplacements[0].expectedStepId,
+          expectedLabel: load.misplacements[0].expectedLabel,
+          reportedStepId: load.misplacements[0].reportedStepId,
+          reportedLabel: load.misplacements[0].reportedLabel,
+          reportedById: load.misplacements[0].reportedById,
+          reportedAt: load.misplacements[0].reportedAt,
+        }
+      : null,
     referenceRoute: ret
       ? ret.originalLoad.steps.map((st) => ({
           id: st.id,
@@ -142,7 +156,7 @@ export async function readLoadSnapshot(tx: Tx, loadId: string): Promise<LoadSnap
           processId: st.processId,
           processCode: st.processCodeSnapshot,
           processName: st.processNameSnapshot,
-          requiresQualitySeal: st.requiresQualitySeal,
+          requiresQualitySeal: false,
           targetMinutes: st.targetMinutesSnapshot,
           routingSeq: st.routingSeqSnapshot,
           stepClass: st.stepClassSnapshot,
@@ -247,10 +261,83 @@ async function project(
       });
       return;
     case "PROCESS_MOVED":
+      // BR-55: moves are the Cycle Counter confirming the load is at the next step.
       await tx.loadRouteStep.update({
         where: { id: e.payload.toStepId },
-        data: { status: "IN_PROCESS", arrivedAt: now },
+        data: { status: "IN_PROCESS", arrivedAt: now, locationConfirmedAt: now },
       });
+      return;
+    case "LOCATION_CONFIRMED":
+      await tx.loadRouteStep.update({
+        where: { id: e.payload.stepId },
+        data: { locationConfirmedAt: now },
+      });
+      return;
+    case "LOAD_MISPLACED_REPORTED":
+      await tx.misplacementReport.create({
+        data: {
+          id: e.payload.reportId,
+          loadId,
+          expectedStepId: e.payload.expectedStepId,
+          expectedLabel: e.payload.expectedLabel,
+          reportedStepId: e.payload.reportedStepId,
+          reportedLabel: e.payload.reportedLabel,
+          note: e.payload.note,
+          reportedById: actor.userId,
+          reportedAt: now,
+        },
+      });
+      return;
+    case "MISPLACEMENT_DISMISSED":
+      await tx.misplacementReport.update({
+        where: { id: e.payload.reportId },
+        data: {
+          resolvedAt: now,
+          resolvedById: actor.userId,
+          resolution: "DISMISSED",
+          resolutionNote: e.payload.note,
+        },
+      });
+      return;
+    case "STEP_FILLED_BY_ADMIN":
+      await tx.seal.create({
+        data: {
+          loadId,
+          routeStepId: e.payload.stepId,
+          type: "CYCLE",
+          userId: actor.userId,
+          quantity: e.payload.quantity,
+          eventId,
+          createdAt: now,
+        },
+      });
+      await tx.loadRouteStep.update({
+        where: { id: e.payload.stepId },
+        data: { status: "COMPLETED", completedAt: now },
+      });
+      return;
+    case "LOAD_RELOCATED":
+      if (e.payload.toStepId) {
+        const to = await tx.loadRouteStep.findUniqueOrThrow({
+          where: { id: e.payload.toStepId },
+          select: { arrivedAt: true },
+        });
+        await tx.loadRouteStep.update({
+          where: { id: e.payload.toStepId },
+          data: { status: "IN_PROCESS", arrivedAt: to.arrivedAt ?? now, locationConfirmedAt: now },
+        });
+      }
+      if (e.payload.reportId) {
+        await tx.misplacementReport.update({
+          where: { id: e.payload.reportId },
+          data: {
+            resolvedAt: now,
+            resolvedById: actor.userId,
+            resolution: "RELOCATED",
+            resolutionNote: e.payload.note,
+          },
+        });
+      }
       return;
     case "QUANTITY_INCREASE_REQUESTED":
       await tx.quantityDiscrepancy.create({
@@ -583,6 +670,7 @@ export async function insertNewLoad(
       kind: st.kind,
       status: st.status,
       arrivedAt: st.arrivedAt,
+      locationConfirmedAt: st.locationConfirmedAt ?? null, // BR-55
     })),
   });
   await tx.load.update({ where: { id: state.id }, data: { currentStepId: state.currentStepId } });

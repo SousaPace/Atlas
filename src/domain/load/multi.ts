@@ -7,13 +7,14 @@ import {
   locationOf,
   missingSealMessage,
   planReworkSteps,
-  requireStepAwaitingCycle,
+  requireCountableStep,
 } from "./commands";
 import { formatLoadCode } from "../ids";
 import { freezeRoute, type FrozenStep, type RouteTemplateStep } from "./create";
 import { evolve } from "./evolve";
 import {
   currentStep,
+  isShipStep,
   stepLabel,
   type Actor,
   type Ctx,
@@ -356,7 +357,7 @@ export function assertConvertible(s: LoadSnapshot, isMachining: (processId: stri
       `La carga ${s.code} está en retrabajo; la conversión a variante M se hace con piezas OK.`,
     );
   }
-  const st = requireStepAwaitingCycle(s);
+  const st = requireCountableStep(s); // BR-55: counted where the Cycle Counter confirmed it is
   if (!isMachining(st.processId)) {
     throw new DomainError(
       "INVALID_STATE",
@@ -444,6 +445,8 @@ export function convertToVariants(
       ...f,
       status: i < k ? "SKIPPED" : i === k ? "IN_PROCESS" : "PENDING",
       arrivedAt: i === k ? ctx.now : null,
+      // BR-55: born where the Cycle Counter is converting it.
+      locationConfirmedAt: i === k ? ctx.now : null,
     }));
     const at = steps[k];
     const id = ctx.newId();
@@ -501,12 +504,11 @@ export function convertToVariants(
         payload: { stepId: at.id, processCode: at.processCode, quantity: o.quantity },
       },
     ];
-    if (!at.requiresQualitySeal) {
-      events.push({
-        type: "PROCESS_COMPLETED",
-        payload: { stepId: at.id, processCode: at.processCode },
-      });
-    }
+    // BR-55: the conversion is the count; no Quality. Last production step → warehouse entry.
+    events.push(
+      { type: "PROCESS_COMPLETED", payload: { stepId: at.id, processCode: at.processCode } },
+      ...routeEndEvents(steps, at),
+    );
     const state = events.reduce(
       (acc, e) => evolve(acc, e, { at: ctx.now, actorId: actor.userId }),
       initial,
@@ -552,14 +554,31 @@ export function convertToVariants(
       type: "CYCLE_SEALED",
       payload: { stepId: st.id, processCode: st.processCode, quantity: rest },
     });
-    if (!st.requiresQualitySeal) {
-      baseEvents.push({
-        type: "PROCESS_COMPLETED",
-        payload: { stepId: st.id, processCode: st.processCode },
-      });
-    }
+    baseEvents.push(
+      { type: "PROCESS_COMPLETED", payload: { stepId: st.id, processCode: st.processCode } },
+      ...routeEndEvents(base.steps, st),
+    );
   }
   return { base: apply(base, baseEvents, actor, ctx), children };
+}
+
+/** BR-55: counting the last production step sends the load to its warehouse entry. */
+function routeEndEvents(steps: StepSnapshot[], at: StepSnapshot): LoadEvent[] {
+  const next = steps.find(
+    (x) => x.position > at.position && x.status === "PENDING" && !isShipStep(x),
+  );
+  if (next) return [];
+  return [
+    {
+      type: "PRE_WAREHOUSE_ENTERED",
+      payload: {
+        fromStepId: at.id,
+        fromProcessCode: at.processCode,
+        from: stepLabel(at),
+        to: "Pre-almacén",
+      },
+    },
+  ];
 }
 
 // ───────────────────────── Customer return (BR-14, BR-26) ─────────────────────────

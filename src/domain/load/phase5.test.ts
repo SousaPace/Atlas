@@ -8,7 +8,6 @@ import {
   ADMIN,
   CC,
   FORK,
-  QA,
   RCV,
   ROUTE_WITH_900,
   WH,
@@ -35,9 +34,7 @@ const cmd = (s: LoadSnapshot, c: LoadCommand, who: Actor) =>
 
 function toWarehouse(s: LoadSnapshot): LoadSnapshot {
   s = advanceToStep(s, "900");
-  s = run(s, { type: "CONFIRM_CYCLE" }, CC);
-  s = run(s, { type: "SEAL_QUALITY" }, QA);
-  s = run(s, { type: "MOVE" }, FORK);
+  s = run(s, { type: "CONFIRM_CYCLE" }, CC); // BR-55: last count → warehouse entry
   return run(s, { type: "ENTER_WAREHOUSE" }, WH);
 }
 
@@ -51,7 +48,7 @@ describe("scrap vs quantity loss", () => {
     expect(loss.events.map((e) => e.type)).toEqual(["QUANTITY_ADJUSTED"]);
   });
 
-  it.each([QA, ADMIN])("%o records partial scrap with reason and location", (who) => {
+  it.each([ADMIN, ADMIN])("%o records partial scrap with reason and location", (who) => {
     const d = cmd(newLoad(), { type: "RECORD_SCRAP", quantity: 30, reason: "Rechupe" }, who);
     expect(d.events[0]).toMatchObject({
       type: "SCRAP_RECORDED",
@@ -69,7 +66,7 @@ describe("scrap vs quantity loss", () => {
   });
 
   it("scrapping everything leaves a terminal DEPLETED/SCRAP load", () => {
-    const d = cmd(newLoad(), { type: "RECORD_SCRAP", quantity: 150, reason: "Colada mala" }, QA);
+    const d = cmd(newLoad(), { type: "RECORD_SCRAP", quantity: 150, reason: "Colada mala" }, ADMIN);
     expect(d.events.map((e) => e.type)).toEqual(["SCRAP_RECORDED", "LOAD_DEPLETED"]);
     expect(d.state).toMatchObject({
       quantity: 0,
@@ -81,11 +78,11 @@ describe("scrap vs quantity loss", () => {
 
   it("scrap cannot exceed the load nor be used to dodge a HOLD", () => {
     fails(
-      () => cmd(newLoad(), { type: "RECORD_SCRAP", quantity: 151, reason: "x" }, QA),
+      () => cmd(newLoad(), { type: "RECORD_SCRAP", quantity: 151, reason: "x" }, ADMIN),
       "INVALID_INPUT",
     );
-    const held = run(newLoad(), { type: "PLACE_HOLD", reason: "Porosidad" }, QA);
-    fails(() => cmd(held, { type: "RECORD_SCRAP", quantity: 10, reason: "x" }, QA), "LOAD_ON_HOLD");
+    const held = run(newLoad(), { type: "PLACE_HOLD", reason: "Porosidad" }, ADMIN);
+    fails(() => cmd(held, { type: "RECORD_SCRAP", quantity: 10, reason: "x" }, ADMIN), "LOAD_ON_HOLD");
   });
 
   it("explicit HOLD resolution to scrap is audited as both release and scrap", () => {
@@ -98,7 +95,7 @@ describe("scrap vs quantity loss", () => {
     const d = cmd(
       held,
       { type: "RESOLVE_HOLD_TO_SCRAP", holdId, quantity: 40, reason: "Poros confirmados" },
-      QA,
+      ADMIN,
     );
     expect(d.events.map((e) => e.type)).toEqual(["HOLD_RELEASED", "SCRAP_RECORDED"]);
     expect(d.events[0].payload).toMatchObject({ resolution: "SCRAP" });
@@ -124,7 +121,7 @@ describe("full rework (BR-04, BR-20)", () => {
     const d = cmd(
       s,
       { type: "START_REWORK", quantity: 150, reason: "Medida fuera", returnToPosition: 2 },
-      QA,
+      ADMIN,
     );
     s = d.state;
     expect(s.steps.map((st) => [st.processCode, st.kind, st.status])).toEqual([
@@ -140,7 +137,7 @@ describe("full rework (BR-04, BR-20)", () => {
     expect(displayStatus(s)).toBe("REWORK");
     expect(currentStep(s)!.processCode).toBe("200");
     expect(d.events[0].payload).toMatchObject({
-      administrative: false,
+      administrative: true, // BR-55: only administration starts reworks now
       returnToProcessCode: "200",
     });
   });
@@ -148,7 +145,7 @@ describe("full rework (BR-04, BR-20)", () => {
   it("cannot return to a process not yet done", () => {
     const s = advanceToStep(newLoad(), "300");
     fails(
-      () => cmd(s, { type: "START_REWORK", quantity: 150, reason: "x", returnToPosition: 3 }, QA),
+      () => cmd(s, { type: "START_REWORK", quantity: 150, reason: "x", returnToPosition: 3 }, ADMIN),
       "INVALID_INPUT",
     );
   });
@@ -164,14 +161,16 @@ describe("full rework (BR-04, BR-20)", () => {
       inventoryState: "PRODUCTION",
       qualityState: "REWORK",
     });
-    s = run(s, { type: "CONFIRM_CYCLE" }, CC);
-    const d = cmd(s, { type: "SEAL_QUALITY" }, QA);
+    // BR-55: the Cycle Counter confirms where the rework starts, then counts it.
+    s = run(s, { type: "CONFIRM_LOCATION" }, CC);
+    const d = cmd(s, { type: "CONFIRM_CYCLE" }, CC);
     expect(d.events.map((e) => e.type)).toEqual([
-      "QUALITY_SEALED",
+      "CYCLE_SEALED",
       "PROCESS_COMPLETED",
       "REWORK_COMPLETED",
+      "PRE_WAREHOUSE_ENTERED",
     ]);
-    s = run(d.state, { type: "MOVE" }, FORK);
+    s = d.state;
     expect(s.qualityState).toBe("OK");
     expect(s.inventoryState).toBe("PRE_WAREHOUSE");
     expect(nextRequirement(s)).toEqual({ kind: "WAREHOUSE_ENTRY" });
@@ -179,9 +178,9 @@ describe("full rework (BR-04, BR-20)", () => {
 
   it("a load already in rework cannot start another", () => {
     let s = advanceToStep(newLoad(), "300");
-    s = run(s, { type: "START_REWORK", quantity: 150, reason: "x", returnToPosition: 1 }, QA);
+    s = run(s, { type: "START_REWORK", quantity: 150, reason: "x", returnToPosition: 1 }, ADMIN);
     fails(
-      () => cmd(s, { type: "START_REWORK", quantity: 150, reason: "y", returnToPosition: 1 }, QA),
+      () => cmd(s, { type: "START_REWORK", quantity: 150, reason: "y", returnToPosition: 1 }, ADMIN),
       "INVALID_STATE",
     );
   });
@@ -193,7 +192,7 @@ describe("partial rework split (BR-04b)", () => {
     const r = splitForRework(
       parent,
       { quantity: 50, reason: "Rebaba", returnToPosition: 2, childCode: "LOAD-000001-R1" },
-      QA,
+      ADMIN,
       testCtx(),
     );
     expect(r.parent.state.quantity).toBe(150);
@@ -232,7 +231,7 @@ describe("partial rework split (BR-04b)", () => {
           splitForRework(
             parent,
             { quantity: q, reason: "x", returnToPosition: 1, childCode: "LOAD-000001-R1" },
-            QA,
+            ADMIN,
             testCtx(),
           ),
         "INVALID_INPUT",
@@ -300,7 +299,7 @@ describe("link (BR-02, BR-03, BR-20, BR-25)", () => {
       "INVALID_STATE",
       /validada con una sin validar/,
     );
-    const held = run(load("LOAD-000002", 10), { type: "PLACE_HOLD", reason: "x" }, QA);
+    const held = run(load("LOAD-000002", 10), { type: "PLACE_HOLD", reason: "x" }, ADMIN);
     fails(() => linkLoads(a, held, 10, FORK, testCtx()), "LOAD_ON_HOLD");
     fails(() => linkLoads(a, load("LOAD-000002", 10), 151, FORK, testCtx()), "INVALID_INPUT");
     fails(() => linkLoads(a, a, 1, FORK, testCtx()), "INVALID_INPUT", /misma carga/);
@@ -317,7 +316,7 @@ describe("PN correction (BR-11)", () => {
       toProductActive: true,
       reason: "Etiqueta equivocada",
     };
-    fails(() => cmd(s, c, QA), "FORBIDDEN");
+    fails(() => cmd(s, c, CC), "FORBIDDEN");
     const d = cmd(s, c, ADMIN);
     expect(d.events[0]).toEqual({
       type: "PN_CORRECTED",
@@ -371,9 +370,8 @@ describe("shipments (BR-13)", () => {
     fails(() => cmd(newLoad(), c, WH), "INVALID_STATE");
     const wh = toWarehouse(newLoad());
     fails(() => cmd(wh, { ...c, quantity: 151 }, WH), "INVALID_INPUT");
-    fails(() => cmd(run(wh, { type: "PLACE_HOLD", reason: "x" }, QA), c, WH), "LOAD_ON_HOLD");
-    // BR-52: forklift drivers close shipments at the dock; Quality and cycle counters cannot
-    fails(() => cmd(wh, c, QA), "FORBIDDEN");
+    fails(() => cmd(run(wh, { type: "PLACE_HOLD", reason: "x" }, ADMIN), c, WH), "LOAD_ON_HOLD");
+    // BR-52: forklift drivers close shipments at the dock; cycle counters cannot
     fails(() => cmd(wh, c, CC), "FORBIDDEN");
   });
 });
@@ -401,7 +399,7 @@ describe("customer returns (BR-14, BR-26)", () => {
 
   it("creates a NEW load on HOLD in pre-warehouse, linked to the original; original not reactivated", () => {
     const orig = shippedOriginal();
-    const r = receiveReturn(orig, input, QA, testCtx());
+    const r = receiveReturn(orig, input, ADMIN, testCtx());
     expect(r.original.state).toMatchObject({
       workflowState: "CLOSED",
       inventoryState: "OUT",
@@ -423,20 +421,20 @@ describe("customer returns (BR-14, BR-26)", () => {
   it("partial returns cannot exceed what was shipped", () => {
     const orig = shippedOriginal();
     fails(
-      () => receiveReturn(orig, { ...input, quantity: 81, alreadyReturned: 420 }, QA, testCtx()),
+      () => receiveReturn(orig, { ...input, quantity: 81, alreadyReturned: 420 }, ADMIN, testCtx()),
       "INVALID_INPUT",
       /entre 1 y 80/,
     );
-    fails(() => receiveReturn(orig, input, WH, testCtx()), "FORBIDDEN");
+    fails(() => receiveReturn(orig, input, CC, testCtx()), "FORBIDDEN"); // BR-55: WH + Admin
   });
 
   it("RESTOCK releases the return hold and goes through pre-warehouse to the warehouse", () => {
-    let ret = receiveReturn(shippedOriginal(), input, QA, testCtx()).created.state;
+    let ret = receiveReturn(shippedOriginal(), input, ADMIN, testCtx()).created.state;
     fails(
-      () => cmd(ret, { type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: "ok" }, ADMIN),
+      () => cmd(ret, { type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: "ok" }, CC),
       "FORBIDDEN",
     );
-    ret = run(ret, { type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: "Material OK" }, QA);
+    ret = run(ret, { type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: "Material OK" }, ADMIN);
     expect(ret).toMatchObject({ qualityState: "OK", pendingReturn: null });
     expect(nextRequirement(ret)).toEqual({ kind: "WAREHOUSE_ENTRY" });
     ret = run(ret, { type: "ENTER_WAREHOUSE" }, WH);
@@ -444,11 +442,11 @@ describe("customer returns (BR-14, BR-26)", () => {
   });
 
   it("RMA → SCRAP is explicit and leaves the return load DEPLETED/SCRAP", () => {
-    const ret = receiveReturn(shippedOriginal(), input, QA, testCtx()).created.state;
+    const ret = receiveReturn(shippedOriginal(), input, ADMIN, testCtx()).created.state;
     const d = cmd(
       ret,
       { type: "DISPOSITION_RETURN", resolution: "SCRAP", note: "RMA a chatarra" },
-      QA,
+      ADMIN,
     );
     expect(d.events.map((e) => e.type)).toEqual([
       "RETURN_DISPOSITIONED",

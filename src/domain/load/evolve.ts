@@ -74,6 +74,7 @@ function apply(s: LoadSnapshot, e: LoadEvent, meta: { at: Date; actorId: string 
       };
 
     case "PROCESS_MOVED":
+      // BR-55: moves are recorded by the Cycle Counter confirming the load is at the next step.
       return {
         ...s,
         workflowState: "IN_PROCESS",
@@ -82,8 +83,65 @@ function apply(s: LoadSnapshot, e: LoadEvent, meta: { at: Date; actorId: string 
           ...st,
           status: "IN_PROCESS",
           arrivedAt: meta.at,
+          locationConfirmedAt: meta.at,
         })),
       };
+
+    case "LOCATION_CONFIRMED":
+      return {
+        ...s,
+        steps: updateStep(e.payload.stepId, (st) => ({ ...st, locationConfirmedAt: meta.at })),
+      };
+
+    case "LOAD_MISPLACED_REPORTED":
+      return {
+        ...s,
+        openMisplacement: {
+          id: e.payload.reportId,
+          expectedStepId: e.payload.expectedStepId,
+          expectedLabel: e.payload.expectedLabel,
+          reportedStepId: e.payload.reportedStepId,
+          reportedLabel: e.payload.reportedLabel,
+          reportedById: meta.actorId,
+          reportedAt: meta.at,
+        },
+      };
+
+    case "MISPLACEMENT_DISMISSED":
+      return { ...s, openMisplacement: null };
+
+    case "STEP_FILLED_BY_ADMIN":
+      return {
+        ...s,
+        steps: updateStep(e.payload.stepId, (st) => ({
+          ...st,
+          status: "COMPLETED",
+          completedAt: meta.at,
+          seals: {
+            ...st.seals,
+            CYCLE: { userId: meta.actorId, quantity: e.payload.quantity, at: meta.at },
+          },
+        })),
+      };
+
+    case "LOAD_RELOCATED": {
+      const to = e.payload.toStepId;
+      return {
+        ...s,
+        openMisplacement: null,
+        workflowState: to ? "IN_PROCESS" : "ROUTE_COMPLETED",
+        inventoryState: to ? s.inventoryState : "PRE_WAREHOUSE",
+        currentStepId: to,
+        steps: to
+          ? updateStep(to, (st) => ({
+              ...st,
+              status: "IN_PROCESS",
+              arrivedAt: st.arrivedAt ?? meta.at,
+              locationConfirmedAt: meta.at,
+            }))
+          : s.steps,
+      };
+    }
 
     case "QUANTITY_ADJUSTED":
       return {

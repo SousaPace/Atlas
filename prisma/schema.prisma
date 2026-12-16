@@ -498,6 +498,7 @@ model Load {
   events             LoadEvent[]
   seals              Seal[]
   holds              Hold[]
+  misplacements      MisplacementReport[]
   discrepancies      QuantityDiscrepancy[]
   rcvReviews         RcvReview[]
   reworks            Rework[]                @relation("ReworkLoad")
@@ -535,6 +536,10 @@ model LoadRouteStep {
   status                StepStatus @default(PENDING)
   arrivedAt             DateTime?  @map("arrived_at") @db.Timestamptz(6)
   completedAt           DateTime?  @map("completed_at") @db.Timestamptz(6)
+  /// BR-55: when someone confirmed the load is physically at this step (Cycle Counter's
+  /// "¿confirmas que la carga se encuentra aquí?", load creation, or an admin relocation).
+  /// The Cycle Counter cannot count a step without it.
+  locationConfirmedAt   DateTime?  @map("location_confirmed_at") @db.Timestamptz(6)
 
   load          Load                  @relation("LoadSteps", fields: [loadId], references: [id])
   process       Process               @relation(fields: [processId], references: [id])
@@ -588,6 +593,31 @@ model QuantityDiscrepancy {
 
   @@index([loadId])
   @@map("quantity_discrepancy")
+}
+
+/// BR-55: the Cycle Counter said the load is NOT where Atlas expected it. Counting is blocked
+/// until ADMIN/SUPERADMIN relocate the load (password) or dismiss the report.
+model MisplacementReport {
+  id               String    @id @db.Uuid
+  loadId           String    @map("load_id") @db.Uuid
+  expectedStepId   String?   @map("expected_step_id") @db.Uuid
+  expectedLabel    String    @map("expected_label")
+  reportedStepId   String?   @map("reported_step_id") @db.Uuid
+  reportedLabel    String    @map("reported_label")
+  note             String?
+  reportedById     String    @map("reported_by_id") @db.Uuid
+  reportedAt       DateTime  @default(now()) @map("reported_at") @db.Timestamptz(6)
+  resolvedById     String?   @map("resolved_by_id") @db.Uuid
+  resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz(6)
+  /// RELOCATED | DISMISSED
+  resolution       String?
+  resolutionNote   String?   @map("resolution_note")
+
+  load Load @relation(fields: [loadId], references: [id])
+
+  @@index([loadId])
+  @@index([resolvedAt])
+  @@map("misplacement_report")
 }
 
 model Hold {

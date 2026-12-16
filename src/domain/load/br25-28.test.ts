@@ -8,7 +8,6 @@ import {
   ADMIN,
   CC,
   FORK,
-  QA,
   ROUTE_WITH_900,
   WH,
   actor,
@@ -39,9 +38,7 @@ const load = (code: string, qty = 100) => ({
 
 function toWarehouse(s: LoadSnapshot): LoadSnapshot {
   s = advanceToStep(s, "900");
-  s = run(s, { type: "CONFIRM_CYCLE" }, CC);
-  s = run(s, { type: "SEAL_QUALITY" }, QA);
-  s = run(s, { type: "MOVE" }, FORK);
+  s = run(s, { type: "CONFIRM_CYCLE" }, CC); // BR-55: last count → warehouse entry
   return run(s, { type: "ENTER_WAREHOUSE" }, WH);
 }
 
@@ -64,7 +61,7 @@ function returnLoad(): LoadSnapshot {
       notes: null,
       shipment: { id: "s1", number: "SHP-000001", itemId: "it1", shipped: true },
     },
-    QA,
+    ADMIN,
     testCtx(),
   ).created.state;
 }
@@ -86,14 +83,14 @@ describe("BR-25: link only between production loads in the same, clean situation
         run(
           advanceToStep(s, "200"),
           { type: "START_REWORK", quantity: 100, reason: "x", returnToPosition: 1 },
-          QA,
+          ADMIN,
         ),
       "INVALID_STATE",
       /retrabajo/,
     ],
     [
       "on HOLD",
-      (s: LoadSnapshot) => run(s, { type: "PLACE_HOLD", reason: "x" }, QA),
+      (s: LoadSnapshot) => run(s, { type: "PLACE_HOLD", reason: "x" }, ADMIN),
       "LOAD_ON_HOLD",
       undefined,
     ],
@@ -146,7 +143,7 @@ describe("BR-26: returns go back to inventory through pre-warehouse (RCV on pape
     let r = run(
       returnLoad(),
       { type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: "OK" },
-      QA,
+      ADMIN,
     );
     expect(r.inventoryState).toBe("PRE_WAREHOUSE");
     expect(nextRequirement(r)).toEqual({ kind: "WAREHOUSE_ENTRY" });
@@ -159,9 +156,9 @@ describe("BR-26: returns go back to inventory through pre-warehouse (RCV on pape
     let r = run(
       returnLoad(),
       { type: "DISPOSITION_RETURN", resolution: "RESTOCK", note: "OK" },
-      QA,
+      ADMIN,
     );
-    r = run(r, { type: "PLACE_HOLD", reason: "Piezas golpeadas" }, QA);
+    r = run(r, { type: "PLACE_HOLD", reason: "Piezas golpeadas" }, ADMIN);
     expect(r).toMatchObject({ qualityState: "HOLD", inventoryState: "PRE_WAREHOUSE" });
     fails(() => cmd(r, { type: "ENTER_WAREHOUSE" }, WH), "LOAD_ON_HOLD");
   });
@@ -170,17 +167,17 @@ describe("BR-26: returns go back to inventory through pre-warehouse (RCV on pape
     const r = returnLoad();
     const holdId = r.pendingReturn!.holdId;
     fails(
-      () => cmd(r, { type: "RELEASE_HOLD", holdId, comment: "ok" }, QA),
+      () => cmd(r, { type: "RELEASE_HOLD", holdId, comment: "ok" }, ADMIN),
       "INVALID_STATE",
       /disposición/,
     );
     fails(
-      () => cmd(r, { type: "RESOLVE_HOLD_TO_SCRAP", holdId, quantity: 80, reason: "x" }, QA),
+      () => cmd(r, { type: "RESOLVE_HOLD_TO_SCRAP", holdId, quantity: 80, reason: "x" }, ADMIN),
       "INVALID_STATE",
       /disposición/,
     );
-    expect(availableCommands(r, QA)).not.toContain("RELEASE_HOLD");
-    expect(availableCommands(r, QA)).toContain("DISPOSITION_RETURN");
+    expect(availableCommands(r, ADMIN)).not.toContain("RELEASE_HOLD");
+    expect(availableCommands(r, ADMIN)).toContain("DISPOSITION_RETURN");
   });
 });
 
@@ -237,9 +234,9 @@ describe("BR-27: printing", () => {
 
 describe("BR-28: one rework at a time, never over a HOLD; returns can be reworked", () => {
   it("rework (full or partial) is blocked while a HOLD is open", () => {
-    const s = run(advanceToStep(newLoad(), "300"), { type: "PLACE_HOLD", reason: "Porosidad" }, QA);
+    const s = run(advanceToStep(newLoad(), "300"), { type: "PLACE_HOLD", reason: "Porosidad" }, ADMIN);
     fails(
-      () => cmd(s, { type: "START_REWORK", quantity: 150, reason: "x", returnToPosition: 1 }, QA),
+      () => cmd(s, { type: "START_REWORK", quantity: 150, reason: "x", returnToPosition: 1 }, ADMIN),
       "LOAD_ON_HOLD",
     );
     fails(
@@ -247,7 +244,7 @@ describe("BR-28: one rework at a time, never over a HOLD; returns can be reworke
         splitForRework(
           s,
           { quantity: 10, reason: "x", returnToPosition: 1, childCode: "LOAD-000001-R1" },
-          QA,
+          ADMIN,
           testCtx(),
         ),
       "LOAD_ON_HOLD",
@@ -258,10 +255,10 @@ describe("BR-28: one rework at a time, never over a HOLD; returns can be reworke
     const s = run(
       advanceToStep(newLoad(), "300"),
       { type: "START_REWORK", quantity: 150, reason: "x", returnToPosition: 1 },
-      QA,
+      ADMIN,
     );
     fails(
-      () => cmd(s, { type: "START_REWORK", quantity: 150, reason: "y", returnToPosition: 1 }, QA),
+      () => cmd(s, { type: "START_REWORK", quantity: 150, reason: "y", returnToPosition: 1 }, ADMIN),
       "INVALID_STATE",
       /ya está en retrabajo/,
     );
@@ -270,7 +267,7 @@ describe("BR-28: one rework at a time, never over a HOLD; returns can be reworke
         splitForRework(
           s,
           { quantity: 10, reason: "y", returnToPosition: 1, childCode: "LOAD-000001-R1" },
-          QA,
+          ADMIN,
           testCtx(),
         ),
       "INVALID_STATE",
@@ -288,7 +285,7 @@ describe("BR-28: one rework at a time, never over a HOLD; returns can be reworke
         note: "Rebabear de nuevo",
         returnToPosition: 3,
       },
-      QA,
+      ADMIN,
     );
     expect(d.events.map((e) => e.type)).toEqual([
       "RETURN_DISPOSITIONED",
@@ -309,7 +306,7 @@ describe("BR-28: one rework at a time, never over a HOLD; returns can be reworke
     ]);
     expect(currentStep(s)!.processCode).toBe("300");
     fails(
-      () => cmd(r, { type: "DISPOSITION_RETURN", resolution: "REWORK", note: "x" }, QA),
+      () => cmd(r, { type: "DISPOSITION_RETURN", resolution: "REWORK", note: "x" }, ADMIN),
       "INVALID_INPUT",
       /proceso al que regresa/,
     );
@@ -323,7 +320,7 @@ describe("BR-28: one rework at a time, never over a HOLD; returns can be reworke
       WH,
     );
     fails(
-      () => cmd(orig, { type: "START_REWORK", quantity: 0, reason: "x", returnToPosition: 1 }, QA),
+      () => cmd(orig, { type: "START_REWORK", quantity: 0, reason: "x", returnToPosition: 1 }, ADMIN),
       "LOAD_CLOSED",
     );
   });

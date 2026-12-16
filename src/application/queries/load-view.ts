@@ -71,6 +71,12 @@ export type LoadView = {
   inRework: boolean;
   /** Completed NORMAL steps a rework can return to. */
   reworkTargets: { position: number; label: string }[];
+  /** BR-55: route steps the Cycle Counter can say the load really is at ("no está aquí"). */
+  locationOptions: { position: number; label: string }[];
+  /** BR-55: ADMIN/SUPERADMIN may place the load at one of these (null = end of route). */
+  relocateTargets: { position: number | null; label: string }[];
+  /** BR-55: open "not here" report. */
+  misplacement: { expected: string; reported: string; by: string; at: string } | null;
   canPrintTicket: boolean;
   printCount: number;
   available: LoadCommandType[];
@@ -103,9 +109,8 @@ export type LineageItem = {
 };
 
 const REQUIREMENT_COMMAND: Partial<Record<Requirement["kind"], LoadCommandType>> = {
+  CONFIRM_LOCATION: "CONFIRM_LOCATION",
   CYCLE_SEAL: "CONFIRM_CYCLE",
-  QUALITY_SEAL: "SEAL_QUALITY",
-  MOVE: "MOVE",
   WAREHOUSE_ENTRY: "ENTER_WAREHOUSE",
   RELEASE_HOLD: "RELEASE_HOLD",
   RESOLVE_DISCREPANCY: "RESOLVE_INCREASE",
@@ -126,6 +131,7 @@ export async function getLoadView(
   s.steps.forEach((st) => Object.values(st.seals).forEach((x) => x && userIds.add(x.userId)));
   s.openHolds.forEach((h) => userIds.add(h.createdById));
   if (s.pendingDiscrepancy) userIds.add(s.pendingDiscrepancy.requestedById);
+  if (s.openMisplacement) userIds.add(s.openMisplacement.reportedById);
   const users = await db.user.findMany({
     where: { id: { in: [...userIds] } },
     select: { id: true, displayName: true },
@@ -262,6 +268,35 @@ export async function getLoadView(
     isPendingReturn: !!s.pendingReturn,
     inRework: !!s.activeRework,
     // Return loads use the original's frozen route as reference (BR-28).
+    locationOptions: s.steps
+      .filter((st) => !isShipStep(st) && st.status !== "SKIPPED")
+      .map((st) => ({ position: st.position, label: stepLabel(st) })),
+    relocateTargets:
+      can(actor.role, "load.relocate") &&
+      s.inventoryState === "PRODUCTION" &&
+      !s.trash &&
+      s.workflowState !== "CLOSED" &&
+      s.workflowState !== "DEPLETED"
+        ? [
+            ...s.steps
+              .filter(
+                (st) =>
+                  !isShipStep(st) &&
+                  (st.status === "PENDING" || st.status === "IN_PROCESS") &&
+                  st.position >= (cur?.position ?? 0),
+              )
+              .map((st) => ({ position: st.position as number | null, label: stepLabel(st) })),
+            { position: null, label: "Fin de ruta (por entrar a almacén)" },
+          ]
+        : [],
+    misplacement: s.openMisplacement
+      ? {
+          expected: s.openMisplacement.expectedLabel,
+          reported: s.openMisplacement.reportedLabel,
+          by: name(s.openMisplacement.reportedById),
+          at: s.openMisplacement.reportedAt.toISOString(),
+        }
+      : null,
     reworkTargets: (
       s.referenceRoute ?? s.steps.filter((st) => st.kind === "NORMAL" && st.status === "COMPLETED")
     ).map((st) => ({ position: st.position, label: stepLabel(st) })),

@@ -70,6 +70,32 @@ export type LoadCommand =
   | { type: "COMPLETE_SHIP"; shipmentNumber: string; dock: number }
   /** BR-54: the scanned box left that truck (item removed, shipment cancelled) → SHIP reopens. */
   | { type: "REOPEN_SHIP"; shipmentNumber: string; reason: string }
+  /**
+   * BR-55: "Estás escaneando LOAD-… en <proceso>: ¿confirmas que la carga se encuentra aquí?".
+   * If the load finished its step, confirming moves it to the next one (the forklift no longer
+   * records moves); otherwise it confirms the step it is at. Required before counting.
+   */
+  | { type: "CONFIRM_LOCATION" }
+  /** BR-55: "No está aquí": where it really is (a route step, or free text). Blocks counting. */
+  | {
+      type: "REPORT_MISPLACED";
+      reportedPosition?: number | null;
+      reportedPlace?: string | null;
+      note?: string | null;
+    }
+  /** BR-55: an admin dismisses the open "not here" report; the load stays where it was. */
+  | { type: "DISMISS_MISPLACED"; note: string }
+  /**
+   * BR-55: an admin places the load at a later step of its route (targetPosition) or at the end of
+   * the route (null → waits for its warehouse entry), filling every step it skipped. The password
+   * is checked by the application before this command.
+   */
+  | { type: "RELOCATE"; targetPosition: number | null; note: string; filledStepIds?: string[] }
+  /**
+   * BR-55: completes one step the load skipped (CC seal by the admin at the load's quantity). Issued
+   * by relocateLoadUseCase, one per step (each seal has its own event), before RELOCATE.
+   */
+  | { type: "FILL_STEP"; stepId: string }
   | {
       type: "RECORD_RETURN_RECEIVED";
       returnId: string;
@@ -112,6 +138,11 @@ const COMMAND_ACTION: Record<LoadCommandType, Action> = {
   SHIP_QUANTITY: "shipment.ship", // BR-52: only issued by confirming a shipment
   COMPLETE_SHIP: "shipment.load", // BR-54: only issued by the dock scan
   REOPEN_SHIP: "shipment.load",
+  CONFIRM_LOCATION: "location.confirm",
+  REPORT_MISPLACED: "location.confirm",
+  DISMISS_MISPLACED: "load.relocate",
+  RELOCATE: "load.relocate", // BR-55: issued by relocateLoadUseCase after the password check
+  FILL_STEP: "load.relocate",
   RECORD_RETURN_RECEIVED: "return.register",
   DISPOSITION_RETURN: "return.disposition",
   TRASH_LOAD: "load.trash",
@@ -124,6 +155,8 @@ const INTERNAL: ReadonlySet<LoadCommandType> = new Set([
   "RECORD_RETURN_RECEIVED",
   "COMPLETE_SHIP",
   "REOPEN_SHIP",
+  "RELOCATE",
+  "FILL_STEP",
 ]);
 
 // ───────────────────────── Shared guards ─────────────────────────
@@ -197,6 +230,84 @@ export function requireStepAwaitingCycle(s: LoadSnapshot): StepSnapshot {
     );
   }
   return st;
+}
+
+/**
+ * BR-55: where an admin relocation puts the load (targetPosition, or null = end of the route) and
+ * which production steps before it the load did not finish (they get filled).
+ */
+export function relocationPlan(
+  s: LoadSnapshot,
+  targetPosition: number | null,
+): { target: StepSnapshot | null; fill: StepSnapshot[] } {
+  const curPos = currentStep(s)?.position ?? 0;
+  let target: StepSnapshot | null = null;
+  if (targetPosition != null) {
+    target =
+      s.steps.find(
+        (x) =>
+          x.position === targetPosition &&
+          !isShipStep(x) &&
+          (x.status === "PENDING" || x.status === "IN_PROCESS"),
+      ) ?? null;
+    if (!target || target.position < curPos) {
+      throw new DomainError(
+        "INVALID_INPUT",
+        "Elige el proceso actual o uno posterior de la ruta (para regresar a un proceso usa Retrabajo).",
+      );
+    }
+  }
+  const until = target?.position ?? Infinity;
+  const fill = s.steps.filter(
+    (x) =>
+      !isShipStep(x) &&
+      x.position >= curPos &&
+      x.position < until &&
+      (x.status === "PENDING" || x.status === "IN_PROCESS"),
+  );
+  return { target, fill };
+}
+
+/** BR-55: an open "not here" report blocks counting and location confirmation. */
+function assertNotMisplaced(s: LoadSnapshot) {
+  const m = s.openMisplacement;
+  if (!m) return;
+  throw new DomainError(
+    "LOAD_MISPLACED",
+    `La carga ${s.code} se reportó fuera de lugar (está en ${m.reportedLabel}, no en ${m.expectedLabel}). Administración debe acomodarla antes de contarla.`,
+  );
+}
+
+/** BR-55: the step can be counted only after confirming the load is physically there. */
+export function requireCountableStep(s: LoadSnapshot): StepSnapshot {
+  const st = requireStepAwaitingCycle(s);
+  assertNotMisplaced(s);
+  if (!st.locationConfirmedAt) {
+    throw new DomainError(
+      "LOCATION_UNCONFIRMED",
+      `Primero confirma que la carga se encuentra en ${stepLabel(st)}.`,
+    );
+  }
+  return st;
+}
+
+/**
+ * BR-55: the step where the Cycle Counter must confirm the load is: the next production step when
+ * the current one is finished (confirming moves it there), else the current step if not yet
+ * confirmed. null = nothing to confirm.
+ */
+export function locationToConfirm(s: LoadSnapshot): { step: StepSnapshot; moves: boolean } | null {
+  if (s.inventoryState !== "PRODUCTION") return null;
+  const st = currentStep(s);
+  if (!st) return null;
+  if (st.status === "COMPLETED") {
+    const next = nextPendingStep(s, st);
+    return next ? { step: next, moves: true } : null;
+  }
+  if (st.status === "IN_PROCESS" && !st.locationConfirmedAt && !st.seals.CYCLE) {
+    return { step: st, moves: false };
+  }
+  return null;
 }
 
 function nonBlank(value: string | null | undefined, field: string): string {
@@ -410,22 +521,31 @@ const handlers: Handlers = {
   CONFIRM_CYCLE: {
     guard: (s) => {
       assertOperable(s);
-      requireStepAwaitingCycle(s);
+      requireCountableStep(s);
     },
     run: (s) => {
       const st = currentStep(s)!;
+      // BR-55: Quality is no longer part of the process: the count completes the step.
       const events: LoadEvent[] = [
         {
           type: "CYCLE_SEALED",
           payload: { stepId: st.id, processCode: st.processCode, quantity: s.quantity },
         },
+        { type: "PROCESS_COMPLETED", payload: { stepId: st.id, processCode: st.processCode } },
       ];
-      if (!st.requiresQualitySeal) {
+      withReworkCompletion(s, st.id, events);
+      // BR-55: no forklift move after the last production step: the load waits for its
+      // warehouse entry right away.
+      if (!nextPendingStep(s, st)) {
         events.push({
-          type: "PROCESS_COMPLETED",
-          payload: { stepId: st.id, processCode: st.processCode },
+          type: "PRE_WAREHOUSE_ENTERED",
+          payload: {
+            fromStepId: st.id,
+            fromProcessCode: st.processCode,
+            from: stepLabel(st),
+            to: "Pre-almacén",
+          },
         });
-        withReworkCompletion(s, st.id, events);
       }
       return events;
     },
@@ -434,7 +554,7 @@ const handlers: Handlers = {
   CHANGE_QUANTITY: {
     guard: (s) => {
       assertOperable(s);
-      requireStepAwaitingCycle(s);
+      requireCountableStep(s);
     },
     run: (s, cmd, _actor, ctx) => {
       const st = currentStep(s)!;
@@ -863,6 +983,169 @@ const handlers: Handlers = {
             quantity: cmd.quantity,
             from: s.quantity,
             to: s.quantity - cmd.quantity,
+          },
+        },
+      ];
+    },
+  },
+
+  CONFIRM_LOCATION: {
+    guard: (s) => {
+      assertOperable(s);
+      assertNotMisplaced(s);
+      if (!locationToConfirm(s)) {
+        throw new DomainError(
+          "INVALID_STATE",
+          `La carga ${s.code} no tiene una ubicación por confirmar.`,
+        );
+      }
+    },
+    run: (s) => {
+      const { step, moves } = locationToConfirm(s)!;
+      if (moves) {
+        const from = currentStep(s)!;
+        return [
+          {
+            type: "PROCESS_MOVED",
+            payload: {
+              fromStepId: from.id,
+              toStepId: step.id,
+              fromProcessCode: from.processCode,
+              toProcessCode: step.processCode,
+              from: stepLabel(from),
+              to: stepLabel(step),
+            },
+          },
+        ];
+      }
+      return [
+        {
+          type: "LOCATION_CONFIRMED",
+          payload: { stepId: step.id, processCode: step.processCode, place: stepLabel(step) },
+        },
+      ];
+    },
+  },
+
+  REPORT_MISPLACED: {
+    guard: (s) => {
+      assertNotClosed(s);
+      assertNotMisplaced(s);
+      if (!locationToConfirm(s)) {
+        throw new DomainError(
+          "INVALID_STATE",
+          `La carga ${s.code} no tiene una ubicación por confirmar.`,
+        );
+      }
+    },
+    run: (s, cmd, _actor, ctx) => {
+      const { step } = locationToConfirm(s)!;
+      let reportedStepId: string | null = null;
+      let reportedLabel: string;
+      if (cmd.reportedPosition != null) {
+        const at = s.steps.find((x) => x.position === cmd.reportedPosition);
+        if (!at)
+          throw new DomainError("INVALID_INPUT", "Ese proceso no es de la ruta de esta carga.");
+        if (at.id === step.id) {
+          throw new DomainError(
+            "INVALID_INPUT",
+            `Indicaste el mismo proceso (${stepLabel(at)}); si está ahí, confírmalo.`,
+          );
+        }
+        reportedStepId = at.id;
+        reportedLabel = stepLabel(at);
+      } else {
+        reportedLabel = nonBlank(cmd.reportedPlace, "dónde se encuentra la carga");
+      }
+      return [
+        {
+          type: "LOAD_MISPLACED_REPORTED",
+          payload: {
+            reportId: ctx.newId(),
+            expectedStepId: step.id,
+            expectedLabel: stepLabel(step),
+            reportedStepId,
+            reportedLabel,
+            note: optional(cmd.note),
+          },
+        },
+      ];
+    },
+  },
+
+  DISMISS_MISPLACED: {
+    guard: (s) => {
+      if (!s.openMisplacement) {
+        throw new DomainError(
+          "INVALID_STATE",
+          `La carga ${s.code} no tiene aviso de fuera de lugar.`,
+        );
+      }
+    },
+    run: (s, cmd) => [
+      {
+        type: "MISPLACEMENT_DISMISSED",
+        payload: { reportId: s.openMisplacement!.id, note: nonBlank(cmd.note, "una nota") },
+      },
+    ],
+  },
+
+  FILL_STEP: {
+    guard: (s) => {
+      assertOperable(s);
+      if (s.inventoryState !== "PRODUCTION") {
+        throw new DomainError("INVALID_STATE", `La carga ${s.code} ya no está en producción.`);
+      }
+    },
+    run: (s, cmd) => {
+      const cur = currentStep(s);
+      const st = s.steps.find((x) => x.id === cmd.stepId);
+      if (
+        !st ||
+        isShipStep(st) ||
+        (st.status !== "PENDING" && st.status !== "IN_PROCESS") ||
+        st.position < (cur?.position ?? 0) ||
+        st.seals.CYCLE
+      ) {
+        throw new DomainError("INVALID_INPUT", "Ese paso no se puede rellenar.");
+      }
+      return [
+        {
+          type: "STEP_FILLED_BY_ADMIN",
+          payload: { stepId: st.id, processCode: st.processCode, quantity: s.quantity },
+        },
+      ];
+    },
+  },
+
+  RELOCATE: {
+    guard: (s) => {
+      assertOperable(s);
+      if (s.inventoryState !== "PRODUCTION") {
+        throw new DomainError("INVALID_STATE", `La carga ${s.code} ya no está en producción.`);
+      }
+    },
+    run: (s, cmd) => {
+      const note = nonBlank(cmd.note, "el motivo");
+      const cur = currentStep(s);
+      const { target, fill } = relocationPlan(s, cmd.targetPosition);
+      if (fill.length) {
+        throw new DomainError(
+          "INVALID_STATE",
+          `Faltan por rellenar: ${fill.map((x) => stepLabel(x)).join(", ")}.`,
+        );
+      }
+      return [
+        {
+          type: "LOAD_RELOCATED",
+          payload: {
+            fromStepId: cur?.id ?? null,
+            from: cur ? stepLabel(cur) : "Sin proceso",
+            toStepId: target?.id ?? null,
+            to: target ? stepLabel(target) : "Entrada a almacén",
+            note,
+            filledStepIds: cmd.filledStepIds ?? [],
+            reportId: s.openMisplacement?.id ?? null,
           },
         },
       ];
