@@ -26,7 +26,7 @@ export type RowMetrics = {
 export const BOX_ROWS: Record<Density, RowMetrics> = {
   wide: { line: 60, stacked: 88, minLine: 800, minStacked: 360 },
   compact: { line: 44, stacked: 66, minLine: 660, minStacked: 300 },
-  dense: { line: 30, stacked: 44, minLine: 540, minStacked: 260 },
+  dense: { line: 30, stacked: 44, minLine: 540, minStacked: 300 },
 };
 
 /** Simple two-field rows (part number · boxes) of the bottom panels. */
@@ -38,9 +38,9 @@ export const PART_ROWS: Record<Density, RowMetrics> = {
 
 /** Incoming loads: LOAD-000000 · part number · FG · stage (two lines when narrow). */
 export const INCOMING_ROWS: Record<Density, RowMetrics> = {
-  wide: { line: 36, stacked: 56, minLine: 560, minStacked: 300 },
-  compact: { line: 30, stacked: 48, minLine: 480, minStacked: 260 },
-  dense: { line: 26, stacked: 42, minLine: 410, minStacked: 230 },
+  wide: { line: 36, stacked: 56, minLine: 560, minStacked: 400 },
+  compact: { line: 30, stacked: 48, minLine: 480, minStacked: 360 },
+  dense: { line: 26, stacked: 42, minLine: 440, minStacked: 330 },
 };
 
 export const MAX_COLUMNS = 8;

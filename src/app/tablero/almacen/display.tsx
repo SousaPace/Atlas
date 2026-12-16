@@ -130,7 +130,7 @@ export function WarehouseDisplay({ initial, k }: { initial: Data; k: string | nu
         style={{
           gridTemplateColumns: "2fr 1fr 1fr",
           gap: u(14),
-          height: data.shipments.length ? "27%" : "45%",
+          height: !data.shipments.length ? "45%" : data.shipments.length >= 4 ? "22%" : "27%",
         }}
       >
         <IncomingPanel data={data} />
@@ -247,7 +247,7 @@ function DockStrip({
             <span className="min-w-0">
               <span
                 className={`block font-semibold ${s ? "text-ink" : "text-ink-3"}`}
-                style={fs(s ? 24 : 26)}
+                style={fs(s ? ((s.customer ?? "").length > 18 ? 19 : 24) : 26)}
               >
                 {s ? (s.customer ?? s.number) : st.label}
               </span>
@@ -350,14 +350,31 @@ function ShipmentPanel({
             </span>
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block font-bold break-words text-ink" style={z(40)}>
+            <span
+              className="block font-bold break-words text-ink"
+              // Long names (they wrap, never cut) use a smaller size to leave room for the boxes.
+              style={z((s.customer ?? "").length > 22 ? 32 : 40)}
+            >
               {s.customer ?? "Sin cliente"}
             </span>
-            <span className="tabular block text-ink-2" style={{ ...z(20), marginTop: u(4) }}>
-              <span className="font-mono font-semibold">{s.number}</span>
-              {" · "}
-              {s.isToday ? "" : `${shortDate(s.windowStart, timeZone)} · `}
-              {hm(s.windowStart, timeZone)}–{hm(s.windowEnd, timeZone)}
+            <span
+              className="tabular flex flex-wrap items-center text-ink-2"
+              style={{ ...z(20), marginTop: u(4), gap: `${u(4)} ${u(10)}` }}
+            >
+              <span>
+                <span className="font-mono font-semibold">{s.number}</span>
+                {" · "}
+                {s.isToday ? "" : `${shortDate(s.windowStart, timeZone)} · `}
+                {hm(s.windowStart, timeZone)}–{hm(s.windowEnd, timeZone)}
+              </span>
+              {!wide && (
+                <span
+                  className={`inline-block rounded-badge font-semibold ${t.bg} ${t.text}`}
+                  style={{ ...z(19), padding: `${u(2)} ${u(10)}` }}
+                >
+                  {st.label}
+                </span>
+              )}
             </span>
             {s.originalWindow && (
               <span className="block font-semibold text-warn" style={z(17)}>
@@ -365,12 +382,14 @@ function ShipmentPanel({
                 {hm(s.originalWindow.end, timeZone)}
               </span>
             )}
-            <span
-              className={`inline-block rounded-badge font-semibold ${t.bg} ${t.text}`}
-              style={{ ...z(19), padding: `${u(2)} ${u(10)}`, marginTop: u(6) }}
-            >
-              {st.label}
-            </span>
+            {wide && (
+              <span
+                className={`inline-block rounded-badge font-semibold ${t.bg} ${t.text}`}
+                style={{ ...z(19), padding: `${u(2)} ${u(10)}`, marginTop: u(6) }}
+              >
+                {st.label}
+              </span>
+            )}
           </span>
         </header>
 
@@ -509,18 +528,18 @@ function BoxRow({ b, plan, timeZone }: { b: DisplayBox; plan: ListPlan; timeZone
           {stateEl && <span style={{ minWidth: 0 }}>{stateEl}</span>}
         </div>
       ) : (
+        // Two lines: load + pieces / part number + SO (an incident takes the second line and
+        // its SO moves up, so every row keeps load, part number, SO and pieces).
         <>
           <div className="flex items-center" style={{ gap: u(8) }}>
             {mark}
             {load}
+            {b.incident && !loaded && so}
             {pieces}
           </div>
-          <div
-            className="flex flex-wrap items-center"
-            style={{ gap: `0 ${u(8)}`, paddingLeft: u(f.mark + 8) }}
-          >
+          <div className="flex items-center" style={{ gap: u(8) }}>
             {pn}
-            {stateEl ?? so}
+            {b.incident && !loaded ? stateEl : so}
           </div>
         </>
       )}
@@ -567,7 +586,7 @@ function IncomingPanel({ data }: { data: Data }) {
         </p>
       ) : (
         <div className="flex min-h-0 flex-1" style={{ gap: u(16) }}>
-          <div className="flex shrink-0 flex-col" style={{ width: "24%", gap: u(6) }}>
+          <div className="flex shrink-0 flex-col" style={{ width: "20%", gap: u(6) }}>
             <p className="tabular leading-none">
               <span className="font-bold text-brand" style={fs(54)}>
                 {total}
@@ -588,7 +607,7 @@ function IncomingPanel({ data }: { data: Data }) {
           </div>
           <div
             className="flex shrink-0 flex-col border-l border-line"
-            style={{ width: "26%", paddingLeft: u(12) }}
+            style={{ width: "24%", paddingLeft: u(12) }}
           >
             <p className="font-semibold text-ink-2" style={{ ...fs(16), marginBottom: u(4) }}>
               Por número de parte
