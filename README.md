@@ -261,7 +261,34 @@ docs/DESIGN.md §13.
 
 ## Deployment
 
-- Servidor Node 24 + PostgreSQL. `pnpm install && pnpm db:deploy && pnpm build && pnpm start`.
+### Producción: instalar y actualizar desde GitHub
+
+Producción es un clon de este repositorio en la rama `main`; **no** se copian carpetas. Ahí no se edita
+nada: todo cambio llega por GitHub.
+
+Primera vez (Linux/WSL con Node vía mise, pnpm y PostgreSQL, ver Instalación):
+
+```bash
+git clone https://github.com/SousaPace/Atlas.git ~/apps/atlas
+cd ~/apps/atlas
+cp .env.example .env          # llenar: DATABASE_URL de la base real, DATA_MODE=REAL, SESSION_SECRET, tokens…
+scripts/prod/deploy.sh --install
+```
+
+Actualizar (cada vez que haya cambios en `main`):
+
+```bash
+~/apps/atlas/scripts/prod/deploy.sh
+```
+
+Baja `main`, instala dependencias, aplica migraciones, compila **mientras la versión anterior sigue
+atendiendo** y reinicia (unos segundos sin servicio). Si algo falla, la versión anterior sigue arriba.
+El servicio `atlas` (systemd de usuario) se reinicia solo si se cae y arranca con el sistema:
+`systemctl --user status atlas`, log en `logs/web.log`.
+
+### Requisitos del servidor
+
+- Servidor Node 24 + PostgreSQL. A mano: `pnpm install && pnpm db:deploy && pnpm build && pnpm start`.
 - Usa **HTTPS** en la red de planta (certificado interno): la cookie de sesión es `Secure` en
   producción y la cámara del teléfono requiere contexto seguro. Si temporalmente se sirve por HTTP,
   define `INSECURE_COOKIES=1` (no recomendado).
