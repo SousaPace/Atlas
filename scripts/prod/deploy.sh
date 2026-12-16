@@ -52,6 +52,8 @@ main() {
 
   step "Dependencias"
   pnpm install --frozen-lockfile
+  # Always: pnpm skips postinstall when dependencies did not change, but the schema may have.
+  pnpm exec prisma generate
 
   # Antes de compilar: el código nuevo nunca corre sin sus migraciones.
   step "Migraciones de la base"
