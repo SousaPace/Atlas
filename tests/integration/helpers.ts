@@ -88,15 +88,15 @@ export const initialPrice = (unitPrice: string) => ({
 });
 
 /**
- * BR-47: a load enters the warehouse only placed in boxes. Test shortcut: all its pieces in one
- * box in area AD21 (FG, no positions). Same errors as the real flow (state, role, HOLD).
+ * BR-47: a load enters the warehouse only placed in its box (one load = one box). Test shortcut:
+ * area AD21 (FG, no positions). Same errors as the real flow (state, role, HOLD).
  */
 export async function enterWarehouse(
   /** The test's db, or its deps when the test controls the clock. */
   target: PrismaClient | Deps,
   who: Actor,
   loadCode: string,
-  boxes?: { rack: string; side: string; position?: string; pieces: number; copies: number }[],
+  place?: { rack: string; side: string; position?: string },
 ) {
   const { enterWarehouseUseCase } = await import("@/application/warehouse-entry");
   const deps: Deps = "db" in target ? target : { db: target };
@@ -105,7 +105,7 @@ export async function enterWarehouse(
     clientActionId: randomUUID(),
     loadCode,
     expectedVersion: load.version,
-    boxes: boxes ?? [{ rack: "AD21", side: "AD21", pieces: load.quantity, copies: 1 }],
+    place: place ?? { rack: "AD21", side: "AD21" },
   });
 }
 

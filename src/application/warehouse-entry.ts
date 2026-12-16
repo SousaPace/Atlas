@@ -11,20 +11,17 @@ import { runLoadCommandInTx } from "./load-commands";
 import { boxData, dataColumns, lockPosition, occupiedAt } from "./warehouse";
 
 /**
- * BR-47 (2026-12-15): ONE inventory. An FG load enters the warehouse by being placed in one or
- * more boxes (rack · side · position, pieces per box); every box is linked to the load and the
- * boxes hold exactly the load's pieces. That is the only way in, so the warehouse (what Argos
- * shows) and the loads never diverge. When the load leaves completely (shipped), its boxes are
- * removed with it.
+ * BR-47 (2026-12-15): ONE inventory. An FG load enters the warehouse by being placed in its box
+ * (rack · side · position); the box is linked to the load and holds all its pieces. One load =
+ * one printed ticket = ONE box (2026-12-16, owner's decision). That is the only way in, so the
+ * warehouse (what Argos shows) and the loads never diverge. When the load leaves completely
+ * (shipped), its box is removed with it.
  */
 
 const placementSchema = z.object({
   rack: z.string().trim().min(1).max(40),
   side: z.string().trim().min(1).max(40),
   position: z.string().trim().max(4).default(""),
-  pieces: z.number().int().min(1).max(100_000),
-  /** Identical boxes at that place. */
-  copies: z.number().int().min(1).max(100),
 });
 export type Placement = z.infer<typeof placementSchema>;
 
@@ -32,7 +29,7 @@ export const enterWarehouseSchema = z.object({
   clientActionId: z.uuid(),
   loadCode: z.string().trim().min(1).max(60),
   expectedVersion: z.number().int().min(1),
-  boxes: z.array(placementSchema).min(1).max(50),
+  place: placementSchema,
 });
 
 export async function enterWarehouseUseCase(deps: Deps, actor: Actor, raw: unknown) {
@@ -40,7 +37,7 @@ export async function enterWarehouseUseCase(deps: Deps, actor: Actor, raw: unkno
   if (!parsed.success) {
     throw new DomainError(
       "INVALID_INPUT",
-      "Captura en qué cajas queda la carga: lugar, piezas por caja y cuántas cajas.",
+      "Captura dónde queda la caja de la carga: rack o área y posición.",
       { issues: parsed.error.issues },
     );
   }
@@ -68,18 +65,8 @@ export async function enterWarehouseUseCase(deps: Deps, actor: Actor, raw: unkno
             command: { type: "ENTER_WAREHOUSE" },
             clientActionId: req.clientActionId,
           });
-          const total = req.boxes.reduce((a, b) => a + b.pieces * b.copies, 0);
-          if (total !== before.quantity) {
-            throw new DomainError(
-              "INVALID_INPUT",
-              `Las cajas suman ${total} piezas y la carga ${code} tiene ${before.quantity}: deben ser iguales.`,
-            );
-          }
-          const ids: string[] = [];
-          for (const p of req.boxes) {
-            ids.push(...(await placeBoxes(tx, actor, ctx.now, today, before, p)));
-          }
-          return { loadCode: code, version: decision.state.version, boxIds: ids };
+          const boxId = await placeBox(tx, actor, ctx.now, today, before, req.place);
+          return { loadCode: code, version: decision.state.version, boxIds: [boxId] };
         },
       ),
     TX_OPTIONS,
@@ -87,14 +74,14 @@ export async function enterWarehouseUseCase(deps: Deps, actor: Actor, raw: unkno
   return { ...result, replayed };
 }
 
-async function placeBoxes(
+async function placeBox(
   tx: Tx,
   actor: Actor,
   now: Date,
   today: string,
-  load: { id: string; code: string; partNumber: string },
+  load: { id: string; code: string; partNumber: string; quantity: number },
   p: Placement,
-): Promise<string[]> {
+): Promise<string> {
   const input = {
     kind: "FG",
     partNumber: load.partNumber,
@@ -102,18 +89,17 @@ async function placeBoxes(
     rack: p.rack,
     side: p.side,
     position: p.position,
-    pieces: String(p.pieces),
+    pieces: String(load.quantity),
     addedOn: today,
     shopOrder: "",
     shopOrderDate: "",
-    copies: p.copies,
+    copies: 1,
   };
   const pre = validateBox(input, { routeSteps: undefined, today, occupied: 0 });
   if ("errors" in pre) throw new DomainError("INVALID_INPUT", pre.errors.join(" "));
   if (pre.value.position === null && !/^AD\d/.test(pre.value.rack)) {
     throw new DomainError("INVALID_INPUT", `Escribe la posición (1–30) en ${pre.value.side}.`);
   }
-  // Boxes placed earlier in this same entry are already counted (same transaction).
   await lockPosition(tx, pre.value);
   const checked = validateBox(input, {
     routeSteps: undefined,
@@ -121,26 +107,21 @@ async function placeBoxes(
     occupied: await occupiedAt(tx, pre.value),
   });
   if ("errors" in checked) throw new DomainError("INVALID_INPUT", checked.errors.join(" "));
-  const { copies, ...value } = checked.value;
-  const ids: string[] = [];
-  for (let i = 0; i < copies; i++) {
-    const box = await tx.warehouseBox.create({
-      data: { ...dataColumns(value), loadId: load.id, createdAt: now, createdById: actor.userId },
-    });
-    await tx.warehouseBoxMovement.create({
-      data: {
-        boxId: box.id,
-        type: "CREATE",
-        occurredAt: now,
-        actorId: actor.userId,
-        actorRole: actor.role,
-        after: JSON.parse(JSON.stringify(boxData(box))),
-        reason: `Entrada a almacén de ${load.code}`,
-      },
-    });
-    ids.push(box.id);
-  }
-  return ids;
+  const box = await tx.warehouseBox.create({
+    data: { ...dataColumns(checked.value), loadId: load.id, createdAt: now, createdById: actor.userId },
+  });
+  await tx.warehouseBoxMovement.create({
+    data: {
+      boxId: box.id,
+      type: "CREATE",
+      occurredAt: now,
+      actorId: actor.userId,
+      actorRole: actor.role,
+      after: JSON.parse(JSON.stringify(boxData(box))),
+      reason: `Entrada a almacén de ${load.code}`,
+    },
+  });
+  return box.id;
 }
 
 /**

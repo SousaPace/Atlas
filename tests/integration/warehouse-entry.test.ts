@@ -67,40 +67,36 @@ async function errorOf(p: Promise<unknown>) {
   return e as DomainError;
 }
 
-describe("BR-47 FG load enters the warehouse placed in boxes", () => {
-  it("one load → several boxes in several places, all linked; Argos' contract shows the load", async () => {
+describe("BR-47 FG load enters the warehouse placed in its box", () => {
+  it("one load → one box with all its pieces, linked; Argos' contract shows the load", async () => {
     const code = await atPreWarehouse();
-    await enterWarehouse(db, fx.users.wh, code, [
-      { rack: "G/H", side: "G", position: "12", pieces: 50, copies: 2 },
-      { rack: "AD21", side: "AD21", pieces: 50, copies: 1 },
-    ]);
+    await enterWarehouse(db, fx.users.wh, code, { rack: "G/H", side: "G", position: "12" });
     const load = await db.load.findUniqueOrThrow({ where: { code } });
     expect(load.inventoryState).toBe("WAREHOUSE");
     const boxes = await db.warehouseBox.findMany({ where: { loadId: load.id } });
-    expect(boxes).toHaveLength(3);
-    expect(boxes.every((b) => b.kind === "FG" && b.partNumber === "PN-1001")).toBe(true);
-    expect(boxes.reduce((a, b) => a + (b.pieces ?? 0), 0)).toBe(150);
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).toMatchObject({ kind: "FG", partNumber: "PN-1001", pieces: 150 });
 
     const contract = await warehouseContractV1(db, new Date());
     const mine = contract.boxes.filter((b) => b.loadCode === code);
-    expect(mine.map((b) => `${b.side}${b.position ?? ""}`).sort()).toEqual(["AD21", "G12", "G12"]);
+    expect(mine.map((b) => `${b.side}${b.position ?? ""}`)).toEqual(["G12"]);
     expect(mine.every((b) => b.misplaced === null)).toBe(true);
 
     const view = (await getLoadView(db, code, fx.users.wh))!;
-    expect(view.warehouseBoxes).toEqual([
-      { place: "AD21", boxes: 1, pieces: 50 },
-      { place: "G12", boxes: 2, pieces: 100 },
-    ]);
+    expect(view.warehouseBoxes).toEqual([{ place: "G12", boxes: 1, pieces: 150 }]);
   });
 
-  it("the boxes must hold exactly the load's pieces; nothing is written otherwise", async () => {
+  it("one box only: the old several-boxes request is refused and nothing is written", async () => {
     const code = await atPreWarehouse();
     const err = await errorOf(
-      enterWarehouse(db, fx.users.wh, code, [
-        { rack: "G/H", side: "G", position: "1", pieces: 50, copies: 2 },
-      ]),
+      enterWarehouseUseCase(deps, fx.users.wh, {
+        clientActionId: id(),
+        loadCode: code,
+        expectedVersion: (await db.load.findUniqueOrThrow({ where: { code } })).version,
+        boxes: [{ rack: "G/H", side: "G", position: "1", pieces: 75, copies: 2 }],
+      }),
     );
-    expect(err.message).toMatch(/suman 100 piezas .* tiene 150/);
+    expect(err.code).toBe("INVALID_INPUT");
     expect((await db.load.findUniqueOrThrow({ where: { code } })).inventoryState).toBe(
       "PRE_WAREHOUSE",
     );
@@ -108,25 +104,20 @@ describe("BR-47 FG load enters the warehouse placed in boxes", () => {
   });
 
   it("a rack position holds 6 boxes; a rack needs its position", async () => {
-    const code = await atPreWarehouse();
+    const codes: string[] = [];
+    for (let i = 0; i < 7; i++) codes.push(await atPreWarehouse());
+    for (const c of codes.slice(0, 6))
+      await enterWarehouse(db, fx.users.wh, c, { rack: "G/H", side: "G", position: "3" });
     expect(
       (
         await errorOf(
-          enterWarehouse(db, fx.users.wh, code, [
-            { rack: "G/H", side: "G", position: "3", pieces: 15, copies: 7 },
-            { rack: "AD21", side: "AD21", pieces: 45, copies: 1 },
-          ]),
+          enterWarehouse(db, fx.users.wh, codes[6], { rack: "G/H", side: "G", position: "3" }),
         )
       ).message,
     ).toMatch(/caben 6 cajas/);
     expect(
-      (
-        await errorOf(
-          enterWarehouse(db, fx.users.wh, code, [
-            { rack: "G/H", side: "G", pieces: 150, copies: 1 },
-          ]),
-        )
-      ).message,
+      (await errorOf(enterWarehouse(db, fx.users.wh, codes[6], { rack: "G/H", side: "G" })))
+        .message,
     ).toMatch(/posición/);
   });
 
@@ -146,7 +137,7 @@ describe("BR-47 FG load enters the warehouse placed in boxes", () => {
       clientActionId: id(),
       loadCode: code,
       expectedVersion: (await db.load.findUniqueOrThrow({ where: { code } })).version,
-      boxes: [{ rack: "AD21", side: "AD21", position: "", pieces: 150, copies: 1 }],
+      place: { rack: "AD21", side: "AD21", position: "" },
     };
     await Promise.allSettled([
       enterWarehouseUseCase(deps, fx.users.wh, req),
@@ -155,11 +146,9 @@ describe("BR-47 FG load enters the warehouse placed in boxes", () => {
     expect(await db.warehouseBox.count()).toBe(1);
   });
 
-  it("shipped completely → its boxes leave the warehouse; partially → they stay", async () => {
+  it("shipped completely → its box leaves the warehouse; partially → it stays", async () => {
     const code = await atPreWarehouse();
-    await enterWarehouse(db, fx.users.wh, code, [
-      { rack: "K/L", side: "K", position: "1", pieces: 75, copies: 2 },
-    ]);
+    await enterWarehouse(db, fx.users.wh, code, { rack: "K/L", side: "K", position: "1" });
     const ship = async (quantity: number) => {
       const s = await createShipmentUseCase(deps, fx.users.wh, { clientActionId: id() });
       const item = await addShipmentItemUseCase(deps, fx.users.wh, {
@@ -176,7 +165,7 @@ describe("BR-47 FG load enters the warehouse placed in boxes", () => {
       });
     };
     await ship(75);
-    expect(await db.warehouseBox.count({ where: { removedAt: null } })).toBe(2);
+    expect(await db.warehouseBox.count({ where: { removedAt: null } })).toBe(1);
     await ship(75);
     const boxes = await db.warehouseBox.findMany({ include: { movements: true } });
     expect(

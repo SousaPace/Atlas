@@ -164,9 +164,7 @@ describe("warehouse board (BR-50, BR-51)", () => {
     await toPreWarehouse(onTheWay);
     const stored = await create(100);
     await toPreWarehouse(stored);
-    await enterWarehouse(db, fx.users.wh, stored, [
-      { rack: "AD21", side: "AD21", pieces: 50, copies: 2 },
-    ]);
+    await enterWarehouse(db, fx.users.wh, stored);
 
     const s = await createShipmentUseCase(deps, fx.users.wh, {
       clientActionId: id(),

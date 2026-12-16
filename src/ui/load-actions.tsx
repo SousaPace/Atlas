@@ -81,12 +81,12 @@ type FormValues = {
   password: string;
   /** BR-46: pieces per variant part number (text as typed). */
   conversion: Record<string, string>;
-  /** BR-47: where the load's boxes go when it enters the warehouse. */
-  placement: PlacementRow[];
+  /** BR-47: where the load's box goes when it enters the warehouse. */
+  placement: Placement;
 };
 
-/** One place: "rack|side", position (racks only), pieces per box, identical boxes. */
-type PlacementRow = { place: string; position: string; pieces: string; copies: string };
+/** "rack|side" and position (racks only). One load = one ticket = one box. */
+type Placement = { place: string; position: string };
 
 /** Places that accept FG (BR-47: only FG enters with a load), racks first. */
 const FG_PLACES: { value: string; label: string }[] = [
@@ -99,8 +99,6 @@ const FG_PLACES: { value: string; label: string }[] = [
     label: isArea(p.rack) ? p.rack : `Rack ${p.rack} · lado ${p.side}`,
   }));
 
-const placementTotal = (rows: PlacementRow[]) =>
-  rows.reduce((a, r) => a + (Number(r.pieces) || 0) * (Number(r.copies) || 0), 0);
 const EMPTY: FormValues = {
   quantity: "",
   reason: "",
@@ -111,7 +109,7 @@ const EMPTY: FormValues = {
   partNumber: "",
   password: "",
   conversion: {},
-  placement: [],
+  placement: { place: "", position: "" },
 };
 
 type Outcome =
@@ -212,36 +210,21 @@ function actionsFor(view: LoadView, partNumbers: string[], catalog: CatalogReaso
       tone: "primary",
       fields: ["placement"],
       check: (v) => {
-        for (const r of v.placement) {
-          if (!r.place) return "Elige el lugar de cada renglón.";
-          if (!isArea(r.place.split("|")[0]) && !r.position) return "Escribe la posición (1–30).";
-          if (!(Number(r.pieces) > 0) || !(Number(r.copies) > 0))
-            return "Escribe piezas por caja y cuántas cajas.";
-        }
-        const total = placementTotal(v.placement);
-        return total === q
-          ? null
-          : `Las cajas suman ${formatQty(total)} piezas y la carga tiene ${formatQty(q)}.`;
+        if (!v.placement.place) return "Elige el rack o área.";
+        if (!isArea(v.placement.place.split("|")[0]) && !v.placement.position)
+          return "Escribe la posición (1–30).";
+        return null;
       },
       build: () => ({ type: "ENTER_WAREHOUSE" }),
-      submit: (v, base) =>
-        enterWarehouseAction({
+      submit: (v, base) => {
+        const [rack, side] = v.placement.place.split("|");
+        return enterWarehouseAction({
           ...base,
-          boxes: v.placement.map((r) => {
-            const [rack, side] = r.place.split("|");
-            return {
-              rack,
-              side,
-              position: isArea(rack) ? "" : r.position,
-              pieces: Number(r.pieces),
-              copies: Number(r.copies),
-            };
-          }),
-        }),
-      confirmText: (v) => {
-        const boxes = v.placement.reduce((a, r) => a + (Number(r.copies) || 0), 0);
-        return `Entrada a almacén de ${formatQty(q)} piezas en ${boxes} caja${boxes === 1 ? "" : "s"}. Las cajas quedan ligadas a ${view.displayCode}.`;
+          place: { rack, side, position: isArea(rack) ? "" : v.placement.position },
+        });
       },
+      confirmText: () =>
+        `Entrada a almacén de 1 caja con ${formatQty(q)} piezas, ligada a ${view.displayCode}.`,
     });
   if (has("RESOLVE_INCREASE") && view.pendingDiscrepancy) {
     const d = view.pendingDiscrepancy;
@@ -602,10 +585,6 @@ export function LoadActions({
     setValues({
       ...EMPTY,
       quantity: def.key === "rework" ? String(view.quantity) : "",
-      placement:
-        def.key === "wh"
-          ? [{ place: "", position: "", pieces: String(view.quantity), copies: "1" }]
-          : [],
     });
     setFormError(null);
     setOutcome(null);
@@ -859,101 +838,47 @@ export function LoadActions({
             </div>
           )}
           {open.fields?.includes("placement") && (
-            <div className="flex flex-col gap-2">
-              {values.placement.map((r, i) => {
-                const set = (patch: Partial<PlacementRow>) =>
-                  setValues({
-                    ...values,
-                    placement: values.placement.map((x, j) => (j === i ? { ...x, ...patch } : x)),
-                  });
-                const area = r.place ? isArea(r.place.split("|")[0]) : false;
-                return (
-                  <fieldset
-                    key={i}
-                    className="grid grid-cols-2 gap-2 rounded-control border border-line p-2"
-                  >
-                    <legend className="px-1 text-sm font-semibold text-ink-2">Lugar {i + 1}</legend>
-                    <label className="col-span-2 flex flex-col gap-1 font-semibold">
-                      Rack / área
-                      <select
-                        value={r.place}
-                        onChange={(e) => set({ place: e.target.value, position: "" })}
-                        className="h-14 rounded-control border border-line-strong bg-panel px-2 text-lg"
-                      >
-                        <option value="">— Elige —</option>
-                        {FG_PLACES.map((p) => (
-                          <option key={p.value} value={p.value}>
-                            {p.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {!area && (
-                      <label className="flex flex-col gap-1 font-semibold">
-                        Posición (1–30)
-                        <input
-                          inputMode="numeric"
-                          value={r.position}
-                          onChange={(e) => set({ position: e.target.value.replace(/\D/g, "") })}
-                          className="h-14 rounded-control border border-line-strong px-3 text-xl"
-                        />
-                      </label>
-                    )}
-                    <label className="flex flex-col gap-1 font-semibold">
-                      Piezas por caja
-                      <input
-                        inputMode="numeric"
-                        value={r.pieces}
-                        onChange={(e) => set({ pieces: e.target.value.replace(/\D/g, "") })}
-                        className="h-14 rounded-control border border-line-strong px-3 text-xl"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 font-semibold">
-                      Cajas
-                      <input
-                        inputMode="numeric"
-                        value={r.copies}
-                        onChange={(e) => set({ copies: e.target.value.replace(/\D/g, "") })}
-                        className="h-14 rounded-control border border-line-strong px-3 text-xl"
-                      />
-                    </label>
-                    {values.placement.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setValues({
-                            ...values,
-                            placement: values.placement.filter((_, j) => j !== i),
-                          })
-                        }
-                        className="col-span-2 h-10 rounded-control border border-hold/40 text-sm font-semibold text-hold"
-                      >
-                        Quitar este lugar
-                      </button>
-                    )}
-                  </fieldset>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() =>
-                  setValues({
-                    ...values,
-                    placement: [
-                      ...values.placement,
-                      { place: "", position: "", pieces: "", copies: "1" },
-                    ],
-                  })
-                }
-                className="h-12 rounded-control border border-line-strong bg-panel font-semibold text-brand"
-              >
-                + OTRO LUGAR
-              </button>
-              <p className="text-sm font-semibold text-ink-2">
-                Carga: {formatQty(view.quantity)} pzs · en cajas:{" "}
-                {formatQty(placementTotal(values.placement))} pzs
-              </p>
-            </div>
+            <fieldset className="grid grid-cols-2 gap-2 rounded-control border border-line p-2">
+              <legend className="px-1 text-sm font-semibold text-ink-2">
+                1 caja · {formatQty(view.quantity)} pzs
+              </legend>
+              <label className="col-span-2 flex flex-col gap-1 font-semibold">
+                Rack / área
+                <select
+                  value={values.placement.place}
+                  onChange={(e) =>
+                    setValues({ ...values, placement: { place: e.target.value, position: "" } })
+                  }
+                  className="h-14 rounded-control border border-line-strong bg-panel px-2 text-lg"
+                >
+                  <option value="">— Elige —</option>
+                  {FG_PLACES.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {values.placement.place && !isArea(values.placement.place.split("|")[0]) && (
+                <label className="flex flex-col gap-1 font-semibold">
+                  Posición (1–30)
+                  <input
+                    inputMode="numeric"
+                    value={values.placement.position}
+                    onChange={(e) =>
+                      setValues({
+                        ...values,
+                        placement: {
+                          ...values.placement,
+                          position: e.target.value.replace(/\D/g, ""),
+                        },
+                      })
+                    }
+                    className="h-14 rounded-control border border-line-strong px-3 text-xl"
+                  />
+                </label>
+              )}
+            </fieldset>
           )}
           {open.fields?.includes("password") && (
             <label className="flex flex-col gap-1 font-semibold">
