@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { getNews, newsSeenUntil, NEWS_DAYS, type NewsCategory } from "@/application/queries/news";
 import { requirePermission } from "@/app/lib/session";
@@ -97,40 +98,67 @@ export default async function NewsPage({ searchParams }: PageProps<"/admin/notic
             const k = CATEGORY[i.category];
             const fresh = isNew(i.at);
             return (
-              <li
-                key={i.id}
-                className={cx(
-                  "flex flex-wrap items-start gap-x-3 gap-y-1 rounded-card border border-l-[3px] border-line px-3 py-2",
-                  k.edge,
-                  fresh ? "bg-panel shadow-card" : "bg-surface-2/40",
-                )}
-              >
-                <span className={cx("rounded-badge px-1.5 text-xs font-semibold", k.badge)}>
-                  {k.label}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className={cx("text-sm text-ink", fresh ? "font-semibold" : "font-medium")}>
-                    {i.title}
-                    {fresh && (
-                      <span className="ml-2 rounded-badge bg-accent px-1.5 text-[11px] font-semibold text-white">
-                        Nueva
+              <li key={i.id}>
+                {(() => {
+                  const body = (
+                    <>
+                      <span className={cx("rounded-badge px-1.5 text-xs font-semibold", k.badge)}>
+                        {k.label}
                       </span>
-                    )}
-                  </p>
-                  <p className="text-sm text-ink-2">{i.detail}</p>
-                </div>
-                <div className="text-right text-xs text-ink-3">
-                  {i.loadCode && (
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={cx(
+                            "text-sm text-ink",
+                            fresh ? "font-semibold" : "font-medium",
+                          )}
+                        >
+                          {i.title}
+                          {fresh && (
+                            <span className="ml-2 rounded-badge bg-accent px-1.5 text-[11px] font-semibold text-white">
+                              Nueva
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-sm text-ink-2">{i.detail}</p>
+                      </div>
+                      <div className="text-right text-xs text-ink-3">
+                        {i.loadCode && (
+                          <span className="block font-mono font-semibold text-brand">
+                            {i.loadCode}
+                          </span>
+                        )}
+                        <span className="tabular block">{formatDateTime(i.at)}</span>
+                        {i.by && <span className="block">{i.by}</span>}
+                      </div>
+                      {i.href && (
+                        <ChevronRight
+                          size={16}
+                          aria-hidden
+                          className="shrink-0 self-center text-ink-3"
+                        />
+                      )}
+                    </>
+                  );
+                  const cls = cx(
+                    "flex flex-wrap items-start gap-x-3 gap-y-1 rounded-card border border-l-[3px] border-line px-3 py-2",
+                    k.edge,
+                    fresh ? "bg-panel shadow-card" : "bg-surface-2/40",
+                  );
+                  // Clicking a news item opens where it happened.
+                  return i.href ? (
                     <Link
-                      href={`/admin/cargas/${i.loadCode}`}
-                      className="block font-mono font-semibold text-brand hover:underline"
+                      href={i.href}
+                      className={cx(
+                        cls,
+                        "transition-colors hover:border-accent hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent",
+                      )}
                     >
-                      {i.loadCode}
+                      {body}
                     </Link>
-                  )}
-                  <span className="tabular block">{formatDateTime(i.at)}</span>
-                  {i.by && <span className="block">{i.by}</span>}
-                </div>
+                  ) : (
+                    <div className={cls}>{body}</div>
+                  );
+                })()}
               </li>
             );
           })}

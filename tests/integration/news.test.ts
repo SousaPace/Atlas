@@ -54,6 +54,9 @@ describe("BR-57 news (Noticias)", () => {
       ["DISCREPANCY", "Faltan piezas en el conteo"],
     ]);
     expect(news[0]).toMatchObject({ loadCode: code, by: "fork" });
+    // Clicking a news item opens where it happened.
+    expect(news[1].href).toBe(`/admin/cargas/${code}`);
+    expect(news[0].href).toBe(`/admin/cargas/${code}`); // shipment SHP-000001 does not exist here
     expect(news[2].detail).toMatch(/100 → 90 pzs/);
 
     expect(await unreadNewsCount(db, fx.users.admin.userId, now)).toBe(3);

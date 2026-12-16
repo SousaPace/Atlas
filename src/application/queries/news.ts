@@ -17,6 +17,8 @@ export type NewsItem = {
   loadCode: string | null;
   by: string | null;
   at: string;
+  /** Where it happened: clicking the news opens it (null = nowhere to go). */
+  href: string | null;
 };
 
 type Payload = Record<string, unknown>;
@@ -90,13 +92,22 @@ const EVENT_NEWS: Record<
 /** Audit-log actions that are news. */
 const AUDIT_NEWS: Record<
   string,
-  (m: Payload) => { category: NewsCategory; title: string; detail: string; loadCode: string | null }
+  (m: Payload) => {
+    category: NewsCategory;
+    title: string;
+    detail: string;
+    loadCode: string | null;
+    /** Fixed destination; shipments are resolved by number below. */
+    href?: string;
+    shipmentNumber?: string;
+  }
 > = {
   DOCK_WRONG_TRUCK: (m) => ({
     category: "ERROR",
     title: "Caja en el camión equivocado",
     detail: `${str(m.loadCode)} no va en ${str(m.shipmentNumber)}${m.dock ? ` (andén ${str(m.dock)})` : ""}: se rechazó el escaneo`,
     loadCode: m.loadCode ? str(m.loadCode) : null,
+    shipmentNumber: m.shipmentNumber ? str(m.shipmentNumber) : undefined,
   }),
   TICKET_PRINT_FAILED: (m) => ({
     category: "ERROR",
@@ -109,18 +120,21 @@ const AUDIT_NEWS: Record<
     title: "Falló un proceso automático",
     detail: `Reprogramación de embarques tarde · ${str(m.error)}`,
     loadCode: null,
+    href: "/embarques",
   }),
   TRASH_PASSWORD_FAILED: () => ({
     category: "ERROR",
     title: "Contraseña incorrecta en una acción protegida",
     detail: "Basurero o acomodar carga",
     loadCode: null,
+    href: "/admin/basurero",
   }),
   SHIPMENT_RESCHEDULED: (m) => ({
     category: "NOTICE",
     title: "Embarque reprogramado por tarde",
     detail: `${str(m.number)} · andén ${str(m.dock)}`,
     loadCode: null,
+    shipmentNumber: m.number ? str(m.number) : undefined,
   }),
 };
 
@@ -150,6 +164,7 @@ export async function getNews(db: PrismaClient, now: Date): Promise<NewsItem[]> 
       select: { id: true, action: true, createdAt: true, actorId: true, metadata: true },
     }),
   ]);
+  const loadHref = (code: string | null) => (code ? `/admin/cargas/${code}` : null);
   const ids = [
     ...new Set([...events, ...audits].map((x) => x.actorId).filter((x): x is string => !!x)),
   ];
@@ -164,21 +179,43 @@ export async function getNews(db: PrismaClient, now: Date): Promise<NewsItem[]> 
   for (const e of events) {
     const m = EVENT_NEWS[e.type]?.((e.payload ?? {}) as Payload);
     if (!m) continue;
+    const p = (e.payload ?? {}) as Payload;
+    // A return opens the NEW load that holds the returned pieces.
+    const target =
+      e.type === "RETURN_RECEIVED" && p.returnLoadCode ? str(p.returnLoadCode) : e.load.code;
     items.push({
       id: `e${e.id}`,
       ...m,
       loadCode: e.load.code,
       by: name(e.actorId),
       at: e.occurredAt.toISOString(),
+      href: loadHref(target),
     });
   }
-  for (const a of audits) {
-    const m = AUDIT_NEWS[a.action]((a.metadata ?? {}) as Payload);
+  const audited = audits.map((a) => ({
+    a,
+    m: AUDIT_NEWS[a.action]((a.metadata ?? {}) as Payload),
+  }));
+  const numbers = [
+    ...new Set(audited.map(({ m }) => m.shipmentNumber).filter((x): x is string => !!x)),
+  ];
+  const shipments = numbers.length
+    ? await db.shipment.findMany({
+        where: { number: { in: numbers } },
+        select: { id: true, number: true },
+      })
+    : [];
+  for (const { a, m } of audited) {
+    const shipment = shipments.find((x) => x.number === m.shipmentNumber);
     items.push({
       id: `a${a.id}`,
-      ...m,
+      category: m.category,
+      title: m.title,
+      detail: m.detail,
+      loadCode: m.loadCode,
       by: name(a.actorId) ?? "Sistema",
       at: a.createdAt.toISOString(),
+      href: shipment ? `/embarques/${shipment.id}` : (m.href ?? loadHref(m.loadCode)),
     });
   }
   return items.sort((x, y) => y.at.localeCompare(x.at)).slice(0, LIMIT);
