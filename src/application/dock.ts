@@ -98,6 +98,10 @@ export type DockBoard = {
     }[];
   } | null;
   shippedToday: number;
+  /** Last shipment that left this dock today (the "embarque cerrado" state). */
+  lastShipped: { number: string; customer: string | null; shippedAt: string | null } | null;
+  /** BR-57: boxes refused at this dock in the last minute ("NO SUBIR AL CAMIÓN"). */
+  wrongScans: { id: string; loadCode: string; shipmentNumber: string; at: string }[];
 };
 
 export async function getDockBoard(
@@ -148,6 +152,40 @@ export async function getDockBoard(
       })),
     },
     shippedToday: rows.filter((r) => r.status === "SHIPPED").length,
+    lastShipped: (() => {
+      const last = rows
+        .filter((r) => r.status === "SHIPPED")
+        .sort((a, b) => (b.shippedAt?.getTime() ?? 0) - (a.shippedAt?.getTime() ?? 0))[0];
+      return last
+        ? {
+            number: last.number,
+            customer: last.customer,
+            shippedAt: last.shippedAt?.toISOString() ?? null,
+          }
+        : null;
+    })(),
+    wrongScans: (
+      await db.auditLog.findMany({
+        where: {
+          action: "DOCK_WRONG_TRUCK",
+          createdAt: { gte: new Date(now.getTime() - 60_000) },
+        },
+        orderBy: { id: "desc" },
+        take: 10,
+        select: { id: true, createdAt: true, metadata: true },
+      })
+    )
+      .map((a) => ({
+        a,
+        m: (a.metadata ?? {}) as { dock?: unknown; loadCode?: unknown; shipmentNumber?: unknown },
+      }))
+      .filter(({ m }) => Number(m.dock) === dock)
+      .map(({ a, m }) => ({
+        id: String(a.id),
+        loadCode: String(m.loadCode ?? ""),
+        shipmentNumber: String(m.shipmentNumber ?? ""),
+        at: a.createdAt.toISOString(),
+      })),
   };
 }
 

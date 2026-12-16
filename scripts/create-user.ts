@@ -58,7 +58,8 @@ async function main() {
   }
 
   const db = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
+    // Same session as the app: adapter-pg writes Dates as UTC wall-clock text.
+    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL!, options: "-c TimeZone=UTC" }),
   });
   try {
     if (await db.user.findUnique({ where: { username } })) {
