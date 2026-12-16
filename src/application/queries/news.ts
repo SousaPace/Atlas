@@ -68,8 +68,8 @@ const EVENT_NEWS: Record<
   }),
   SHOP_ORDER_PN_DIFFERS: (p) => ({
     category: "NOTICE",
-    title: "Shop Order con otro número de parte",
-    detail: `SO ${str(p.shopOrderNumber)} ya tenía ${(p.otherPartNumbers as string[] | undefined)?.join(", ") ?? ""}; esta carga es ${str(p.partNumber)}`,
+    title: "Conversión de número de parte",
+    detail: `SO ${str(p.shopOrderNumber)}: tenía ${(p.otherPartNumbers as string[] | undefined)?.join(", ") ?? ""}; ahora también ${str(p.partNumber)}`,
   }),
   SHIP_STEP_REOPENED: (p) => ({
     category: "NOTICE",
