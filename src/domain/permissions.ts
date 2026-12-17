@@ -120,6 +120,11 @@ export function hasAdminAuthority(role: Role): boolean {
   return role === "ADMIN" || role === "SUPERADMIN";
 }
 
+/** Roles with no Atlas permission at all (Argos-only users such as PLANNER or VISOR). */
+export function hasAtlasAccess(role: Role): boolean {
+  return Object.values(PERMISSIONS).some((r) => (r as readonly Role[]).includes(role));
+}
+
 export function can(role: Role, action: Action): boolean {
   return (PERMISSIONS[action] as readonly Role[]).includes(role);
 }

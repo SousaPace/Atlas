@@ -12,6 +12,7 @@ export const ROLES = [
   "RCV",
   "PLANNER", // Argos machine planner (2026-11-30). BUSINESS RULE REQUIRED: no Atlas action yet
   "SUPERADMIN", // every Argos action (2026-12-01). BUSINESS RULE REQUIRED: no Atlas action yet
+  "VISOR", // read-only Argos viewer (2026-12-17): no Atlas permission at all
 ] as const;
 export type Role = (typeof ROLES)[number];
 /**
@@ -58,4 +59,5 @@ export const ROLE_LABELS: Record<Role, string> = {
   RCV: "RCV (legado)",
   PLANNER: "Planeador",
   SUPERADMIN: "Superadmin",
+  VISOR: "Consulta",
 };

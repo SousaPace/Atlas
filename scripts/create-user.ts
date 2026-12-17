@@ -5,7 +5,7 @@
  *
  *   DATABASE_URL=postgresql://…/trazabilidad_real pnpm user:create <usuario> "<Nombre>" <ROL>
  *
- * ROL: ADMIN, ADMIN_READONLY, CYCLE_COUNTER, QUALITY, FORKLIFT, WAREHOUSE, PLANNER, SUPERADMIN.
+ * ROL: ADMIN, ADMIN_READONLY, CYCLE_COUNTER, QUALITY, FORKLIFT, WAREHOUSE, PLANNER, SUPERADMIN, VISOR.
  * NEW_USER_PASSWORD=… skips the prompt (for scripted setups; it is never printed).
  */
 import { createInterface } from "node:readline";

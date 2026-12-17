@@ -24,6 +24,7 @@ enum Role {
   RCV
   PLANNER // machine planner in Argos (2026-11-30); no Atlas action assigned yet
   SUPERADMIN // every Argos action (2026-12-01); no Atlas action assigned yet
+  VISOR // read-only viewer in Argos (2026-12-17); no Atlas permission
 }
 
 enum WorkflowState {

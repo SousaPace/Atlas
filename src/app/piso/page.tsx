@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requireUser } from "@/app/lib/session";
-import { can } from "@/domain/permissions";
+import { can, hasAtlasAccess } from "@/domain/permissions";
 import { prisma } from "@/infrastructure/db/prisma";
 import { AppHeader } from "@/ui/app-header";
 import { ScanToLoad } from "./scan-to-load";
@@ -16,6 +16,19 @@ export default async function FloorPage({ searchParams }: PageProps<"/piso">) {
     (await prisma.inventoryAssignment.count({
       where: { userId: user.userId, campaign: { status: { in: ["COUNTING", "RECONCILING"] } } },
     })) > 0;
+  // Argos-only roles (VISOR, PLANNER): nothing to do in Atlas, say so instead of a dead scanner.
+  if (!hasAtlasAccess(user.role) && !hasInventoryWork)
+    return (
+      <>
+        <AppHeader user={user} />
+        <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 p-4">
+          <h1 className="text-2xl font-semibold">Sin acceso en Atlas</h1>
+          <p className="text-ink-2">
+            Tu usuario es de consulta en Argos. Atlas no tiene pantallas para tu rol.
+          </p>
+        </main>
+      </>
+    );
   return (
     <>
       <AppHeader user={user} />
