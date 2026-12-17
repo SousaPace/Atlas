@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type {
   DisplayBox,
   DisplayShipment,
@@ -9,24 +9,46 @@ import type {
   WarehouseDisplay as Data,
   WipPanel,
 } from "@/application/queries/warehouse-display";
-import { AdaptiveList } from "@/ui/adaptive-list";
+import { useTvUnit } from "@/ui/adaptive-list";
 import { AtlasBrandLockup } from "@/ui/brand";
-import { BOX_ROWS, INCOMING_ROWS, PART_ROWS, type ListPlan } from "@/ui/tv-layout";
+import { chunk, orderIncoming, paginateGroups, rowsThatFit } from "@/ui/tv-pages";
 
 /**
- * Warehouse TV display (BR-56): a 100" screen at the warehouse entrance for the forklift drivers.
- * Read-only, no interaction, one screen. Sizes are in reference px of 1920×1080 scaled by --u
- * (so 4K shows the same layout twice as sharp). Polls its data every POLL_MS without reloading;
- * when the server cannot be reached it keeps the last good data and says so.
+ * Warehouse TV display (BR-56, redesigned 2026-12-17): a 100" screen at the warehouse entrance for
+ * the forklift drivers. Read-only, no interaction, one screen, five sections always in the same
+ * place. What is left to do comes first (the boxes of every truck still being loaded), what is done
+ * is summarized (the day's counters), and the docks are always visible.
+ *
+ * One type and row scale for the whole screen (TV tokens below, reference px of 1920×1080 scaled
+ * by --u): sizes never change with the amount of data. When a list does not fit its section it
+ * pages inside that section only. Polls every POLL_MS without reloading; when the server cannot
+ * be reached it keeps the last good data and says so.
  */
 
 const POLL_MS = 15_000;
 /** Data older than this is shown as out of date. */
 const STALE_MS = 45_000;
+/** Time on screen of each page of a paginated section (start 12–15 s; tune on the real TV). */
+const PAGE_MS = { shipments: 13_000, incoming: 12_000, wip: 12_000 } as const;
+
+/** TV tokens: reference px at 1920×1080. */
+const T = { title: 26, head: 16, main: 22, sec: 18, kpi: 48, row: 40, gap: 12 } as const;
 
 /** Reference px → CSS length. */
 const u = (n: number) => `calc(var(--u) * ${n})`;
-const fs = (n: number): CSSProperties => ({ fontSize: u(n), lineHeight: 1.15 });
+const TOKENS = {
+  "--u": "min(calc(100vw / 1920), calc(100vh / 1080))",
+  "--tv-title": u(T.title),
+  "--tv-head": u(T.head),
+  "--tv-main": u(T.main),
+  "--tv-sec": u(T.sec),
+  "--tv-kpi": u(T.kpi),
+  "--tv-row": u(T.row),
+  "--tv-gap": u(T.gap),
+} as CSSProperties;
+type Size = "title" | "head" | "main" | "sec" | "kpi";
+const f = (s: Size): CSSProperties => ({ fontSize: `var(--tv-${s})`, lineHeight: 1.15 });
+const ROW: CSSProperties = { height: "var(--tv-row)" };
 
 function hm(iso: string | Date, timeZone: string) {
   return new Intl.DateTimeFormat("es-MX", {
@@ -42,6 +64,7 @@ function dayLabel(iso: string | Date, timeZone: string) {
     weekday: "long",
     day: "numeric",
     month: "long",
+    year: "numeric",
   }).format(new Date(iso));
 }
 function shortDate(iso: string, timeZone: string) {
@@ -50,30 +73,72 @@ function shortDate(iso: string, timeZone: string) {
   );
 }
 const qty = (n: number) => n.toLocaleString("es-MX");
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
-type Tone = "ok" | "wait" | "warn" | "hold" | "done";
-const TONE: Record<Tone, { bg: string; text: string; edge: string }> = {
-  ok: { bg: "bg-ok-bg", text: "text-ok", edge: "border-l-ok" },
-  wait: { bg: "bg-wait-bg", text: "text-wait", edge: "border-l-accent" },
-  warn: { bg: "bg-warn-bg", text: "text-warn", edge: "border-l-edge-warning" },
-  hold: { bg: "bg-hold-bg", text: "text-hold", edge: "border-l-hold" },
-  done: { bg: "bg-surface-2", text: "text-ink-3", edge: "border-l-line-strong" },
+type Tone = "ok" | "wait" | "warn" | "hold" | "idle";
+const TONE: Record<Tone, { badge: string; edge: string }> = {
+  ok: { badge: "bg-ok-bg text-ok", edge: "border-l-ok" },
+  wait: { badge: "bg-wait-bg text-wait", edge: "border-l-accent" },
+  warn: { badge: "bg-warn-bg text-warn", edge: "border-l-edge-warning" },
+  hold: { badge: "bg-hold-bg text-hold", edge: "border-l-hold" },
+  idle: { badge: "bg-panel text-ink-3", edge: "border-l-line-strong" },
 };
 
-/** Operational state of a shipment, from real scans (BR-52) and its window (BR-53). */
-function shipmentState(s: DisplayShipment, timeZone: string): { label: string; tone: Tone } {
-  if (s.total > 0 && s.loaded === s.total)
-    return { label: s.printed ? "Listo para salir" : "Todo arriba · falta la hoja", tone: "ok" };
+/** Operational state of a dock's shipment, from real scans (BR-52) and its window (BR-53). */
+function shipmentState(
+  s: DisplayShipment,
+  timeZone: string,
+  /** The table already shows the window: "Programado" without the time. */
+  short = false,
+): { label: string; tone: Tone } {
+  if (s.loadComplete)
+    return { label: s.printed ? "Listo para salir" : "Carga completa", tone: "ok" };
   if (s.loaded > 0) return { label: "Cargando", tone: "wait" };
   if (s.phase === "LATE") return { label: "Fuera de ventana", tone: "hold" };
   if (s.phase === "OPEN") return { label: "En ventana", tone: "warn" };
   return {
-    label: s.isToday
-      ? `Programado ${hm(s.windowStart, timeZone)}`
-      : `Programado ${shortDate(s.windowStart, timeZone)} ${hm(s.windowStart, timeZone)}`,
+    label: short
+      ? "Programado"
+      : s.isToday
+        ? `Programado ${hm(s.windowStart, timeZone)}`
+        : `Programado ${shortDate(s.windowStart, timeZone)}`,
     tone: "wait",
   };
 }
+
+// ───────────────────────── Layout hooks ─────────────────────────
+
+/** Whole rows (of --tv-row) that fit the measured element; null until measured. */
+function useFitRows() {
+  const ref = useRef<HTMLDivElement>(null);
+  const unit = useTvUnit();
+  const [height, setHeight] = useState<number | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setHeight(e.contentRect.height));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return { ref, rows: height === null ? null : rowsThatFit(height, T.row * unit) };
+}
+
+/**
+ * Page on screen of a section with `pages` pages. It keeps turning when the data refreshes (it is
+ * not reset to the first page); with one page it stays there.
+ */
+function useRotatingPage(pages: number, ms: number) {
+  const [tick, setTick] = useState(0);
+  const paging = pages > 1;
+  useEffect(() => {
+    if (!paging) return;
+    const t = setInterval(() => setTick((x) => x + 1), ms);
+    return () => clearInterval(t);
+  }, [paging, ms]);
+  return paging ? tick % pages : 0;
+}
+
+// ───────────────────────── Screen ─────────────────────────
 
 export function WarehouseDisplay({ initial, k }: { initial: Data; k: string | null }) {
   const [data, setData] = useState(initial);
@@ -96,7 +161,7 @@ export function WarehouseDisplay({ initial, k }: { initial: Data; k: string | nu
         setData(next);
         setLastOk(Date.now());
       } catch {
-        // Keep the last good data on screen; the header shows it is out of date.
+        // Keep the last good data on screen (never zeros); the header says it is out of date.
       }
     };
     const t = setInterval(poll, POLL_MS);
@@ -108,35 +173,36 @@ export function WarehouseDisplay({ initial, k }: { initial: Data; k: string | nu
   }, [k]);
 
   const stale = now !== null && now - lastOk > STALE_MS;
-  const tz = data.timeZone;
 
   return (
     <main
       className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink"
-      style={
-        {
-          "--u": "min(calc(100vw / 1920), calc(100vh / 1080))",
-          padding: u(20),
-          gap: u(14),
-        } as CSSProperties
-      }
+      style={{ ...TOKENS, padding: u(16), gap: "var(--tv-gap)" }}
     >
       <Header data={data} now={now} lastOk={lastOk} stale={stale} />
-      <DockStrip docks={data.docks} shipments={data.shipments} stale={stale} timeZone={tz} />
-      <ShipmentGrid data={data} />
-      <section
-        className="grid shrink-0"
-        // Shipments keep ~70% of the screen; with none, the bottom panels get the room.
-        style={{
-          gridTemplateColumns: "2fr 1fr 1fr",
-          gap: u(14),
-          height: !data.shipments.length ? "45%" : data.shipments.length >= 4 ? "22%" : "27%",
-        }}
+      <DockStrip docks={data.docks} shipments={data.shipments} timeZone={data.timeZone} />
+      <div
+        className="grid min-h-0 flex-1"
+        style={{ gridTemplateColumns: "63fr 37fr", gap: "var(--tv-gap)" }}
       >
-        <IncomingPanel data={data} />
-        <WipCard title="WIP disponible para acabado" g={data.wip.finishing} />
-        <WipCard title="WIP disponible para maquinado" g={data.wip.machining} />
-      </section>
+        <div className="flex min-h-0 min-w-0 flex-col" style={{ gap: "var(--tv-gap)" }}>
+          <ActiveShipments data={data} />
+          <DaySummaryCard data={data} />
+        </div>
+        <div
+          className="grid min-h-0 min-w-0"
+          style={{ gridTemplateRows: "53fr 47fr", gap: "var(--tv-gap)" }}
+        >
+          <IncomingCard data={data} />
+          <div
+            className="grid min-h-0"
+            style={{ gridTemplateColumns: "1fr 1fr", gap: "var(--tv-gap)" }}
+          >
+            <WipCard name="acabado" g={data.wip.finishing} />
+            <WipCard name="maquinado" g={data.wip.machining} />
+          </div>
+        </div>
+      </div>
     </main>
   );
 }
@@ -158,40 +224,40 @@ function Header({
   return (
     <header
       className="flex shrink-0 items-center border-b-2 border-accent"
-      style={{ gap: u(24), paddingBottom: u(10) }}
+      style={{ gap: u(24), paddingBottom: u(8) }}
     >
-      <span style={{ width: u(190) }}>
-        <AtlasBrandLockup width={380} className="w-full" />
+      <span style={{ width: u(170) }}>
+        <AtlasBrandLockup width={340} className="w-full" />
       </span>
-      <h1 className="font-semibold" style={fs(40)}>
+      <h1 className="font-semibold" style={{ fontSize: u(36), lineHeight: 1.1 }}>
         Almacén
       </h1>
-      <span className="text-ink-2 first-letter:uppercase" style={fs(26)}>
+      <span className="text-ink-2 first-letter:uppercase" style={f("title")}>
         {now ? dayLabel(new Date(now), tz) : ""}
       </span>
       <span className="ml-auto flex items-center" style={{ gap: u(20) }}>
-        {stale && (
+        {stale ? (
           <span
             className="rounded-control bg-hold-bg font-semibold text-hold"
-            style={{ ...fs(22), padding: `${u(6)} ${u(14)}` }}
+            style={{ ...f("sec"), padding: `${u(6)} ${u(14)}` }}
           >
-            Sin conexión · datos de las {hm(new Date(lastOk), tz)}
+            Sin conexión · datos de las {hm(new Date(lastOk), tz)}, pueden estar desactualizados
           </span>
-        )}
+        ) : null}
         <span className="tabular text-right">
-          <span className="block font-semibold" style={fs(44)}>
+          <span className="block font-semibold" style={{ fontSize: u(44), lineHeight: 1 }}>
             {now ? hm(new Date(now), tz) : "—"}
           </span>
           <span
             className={`flex items-center justify-end ${stale ? "text-hold" : "text-ink-3"}`}
-            style={{ ...fs(16), gap: u(6) }}
+            style={{ ...f("head"), gap: u(6), marginTop: u(2) }}
           >
             <span
               aria-hidden
               className={`inline-block rounded-full ${stale ? "bg-hold" : "bg-ok"}`}
               style={{ width: u(10), height: u(10) }}
             />
-            Actualizado {hm(new Date(lastOk), tz)}
+            {stale ? "Sin conexión" : "En línea"} · actualizado {hm(new Date(lastOk), tz)}
           </span>
         </span>
       </span>
@@ -204,60 +270,72 @@ function Header({
 function DockStrip({
   docks,
   shipments,
-  stale,
   timeZone,
 }: {
   docks: DockStatus[];
   shipments: DisplayShipment[];
-  stale: boolean;
   timeZone: string;
 }) {
   return (
     <section
       className="grid shrink-0"
-      style={{ gridTemplateColumns: `repeat(${docks.length}, minmax(0, 1fr))`, gap: u(14) }}
+      style={{
+        gridTemplateColumns: `repeat(${docks.length}, minmax(0, 1fr))`,
+        gap: "var(--tv-gap)",
+      }}
     >
       {docks.map((d) => {
+        // The dock's current shipment (BR-52), complete or not: a loaded truck keeps the dock.
         const s = shipments.find((x) => x.dock === d.dock);
-        const st = s
-          ? shipmentState(s, timeZone)
-          : stale
-            ? { label: "Sin dato", tone: "done" as Tone }
-            : { label: "Disponible", tone: "done" as Tone };
-        const t = TONE[st.tone];
+        const st = s ? shipmentState(s, timeZone) : { label: "Sin embarque", tone: "idle" as Tone };
+        const pct = s && s.total ? Math.round((s.loaded / s.total) * 100) : 0;
         return (
           <div
             key={d.dock}
-            className={`flex items-center rounded-card border border-l-[calc(var(--u)*8)] border-line ${t.edge} ${
+            className={`flex items-center rounded-card border border-l-[calc(var(--u)*8)] border-line ${TONE[st.tone].edge} ${
               s ? "bg-panel" : "bg-surface-2"
             }`}
-            style={{ gap: u(14), padding: `${u(8)} ${u(14)}` }}
+            style={{ gap: u(14), padding: `${u(8)} ${u(14)}`, height: u(92) }}
           >
             <span className="shrink-0 text-center leading-none">
-              <span className="block font-semibold text-ink-3" style={fs(14)}>
+              <span className="block font-semibold text-ink-3" style={f("head")}>
                 ANDÉN
               </span>
               <span
                 className={`tabular block font-bold ${s ? "text-brand" : "text-ink-3"}`}
-                style={fs(46)}
+                style={f("kpi")}
               >
                 {d.dock}
               </span>
             </span>
-            <span className="min-w-0">
+            <span className="flex min-w-0 flex-1 flex-col" style={{ gap: u(5) }}>
               <span
-                className={`block font-semibold ${s ? "text-ink" : "text-ink-3"}`}
-                style={fs(s ? ((s.customer ?? "").length > 18 ? 19 : 24) : 26)}
+                className={`block truncate font-semibold ${s ? "text-ink" : "text-ink-3"}`}
+                style={f("main")}
+                title={s?.customer ?? undefined}
               >
-                {s ? (s.customer ?? s.number) : st.label}
+                {s ? (s.customer ?? "Sin cliente") : "Disponible"}
+              </span>
+              <span className="flex items-center" style={{ gap: u(8) }}>
+                <span
+                  className={`rounded-badge font-semibold whitespace-nowrap ${TONE[st.tone].badge}`}
+                  style={{ ...f("sec"), padding: `${u(2)} ${u(8)}` }}
+                >
+                  {st.label}
+                </span>
+                {s && s.total > 0 && (
+                  <span className="tabular font-semibold whitespace-nowrap" style={f("sec")}>
+                    {s.loaded}/{s.total}
+                  </span>
+                )}
               </span>
               {s && (
                 <span
-                  className={`mt-[calc(var(--u)*4)] inline-block rounded-badge font-semibold ${t.bg} ${t.text}`}
-                  style={{ ...fs(17), padding: `${u(2)} ${u(8)}` }}
+                  className="block overflow-hidden rounded-full bg-surface-2"
+                  style={{ height: u(6) }}
+                  aria-hidden
                 >
-                  {st.label}
-                  {s.loaded > 0 && s.loaded < s.total ? ` ${s.loaded}/${s.total}` : ""}
+                  <span className="block h-full bg-ok" style={{ width: `${pct}%` }} />
                 </span>
               )}
             </span>
@@ -268,460 +346,549 @@ function DockStrip({
   );
 }
 
-// ───────────────────────── Shipments ─────────────────────────
-
-function ShipmentGrid({ data }: { data: Data }) {
-  const n = data.shipments.length;
-  if (n === 0) {
-    return (
-      <section className="flex min-h-0 flex-1 flex-col items-center justify-center rounded-card border border-line bg-panel">
-        <p className="font-semibold text-ink-2" style={fs(56)}>
-          No hay embarques activos
-        </p>
-        <p className="text-ink-3" style={{ ...fs(26), marginTop: u(12) }}>
-          {data.unscheduledDrafts > 0
-            ? `${data.unscheduledDrafts} embarque${data.unscheduledDrafts === 1 ? "" : "s"} en borrador sin andén ni ventana`
-            : "Ningún andén tiene un embarque programado"}
-        </p>
-      </section>
-    );
-  }
-  // Panels share the width equally, ordered by dock; no empty columns between them.
-  return (
-    <section
-      className="grid min-h-0 flex-1"
-      style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))`, gap: u(14) }}
-    >
-      {data.shipments.map((s) => (
-        <ShipmentPanel
-          key={s.id}
-          s={s}
-          timeZone={data.timeZone}
-          scale={headerScale(n)}
-          wide={n <= 2}
-        />
-      ))}
-    </section>
-  );
-}
-
-/** Header text shrinks as panels get narrower (the box list adapts on its own). */
-function headerScale(n: number) {
-  return n <= 2 ? 1 : n === 3 ? 0.85 : n === 4 ? 0.75 : 0.68;
-}
-
-function ShipmentPanel({
-  s,
-  timeZone,
-  scale,
-  wide,
-}: {
-  s: DisplayShipment;
-  timeZone: string;
-  scale: number;
-  /** One or two panels: identification and progress share a row (more height for boxes). */
-  wide: boolean;
-}) {
-  const st = shipmentState(s, timeZone);
-  const t = TONE[st.tone];
-  const pending = s.total - s.loaded;
-  const pct = s.total ? Math.round((s.loaded / s.total) * 100) : 0;
-  const z = (n: number) => fs(n * scale);
-  return (
-    <article
-      className={`flex min-h-0 min-w-0 flex-col rounded-card border border-t-[calc(var(--u)*6)] border-line bg-panel shadow-card ${t.edge.replace("border-l-", "border-t-")}`}
-      style={{ padding: u(14), gap: u(10) }}
-    >
-      <div
-        className={`flex shrink-0 ${wide ? "flex-row items-start" : "flex-col"}`}
-        style={{ gap: u(wide ? 28 : 10) }}
-      >
-        {/* A. Identification */}
-        <header className="flex min-w-0 flex-1 items-start" style={{ gap: u(14 * scale) }}>
-          <span
-            className="shrink-0 rounded-control bg-brand text-center text-brand-ink"
-            style={{ padding: `${u(6)} ${u(12 * scale)}` }}
-          >
-            <span className="block font-semibold opacity-80" style={z(15)}>
-              ANDÉN
-            </span>
-            <span className="tabular block font-bold" style={z(60)}>
-              {s.dock}
-            </span>
-          </span>
-          <span className="min-w-0 flex-1">
-            <span
-              className="block font-bold break-words text-ink"
-              // Long names (they wrap, never cut) use a smaller size to leave room for the boxes.
-              style={z((s.customer ?? "").length > 22 ? 32 : 40)}
-            >
-              {s.customer ?? "Sin cliente"}
-            </span>
-            <span
-              className="tabular flex flex-wrap items-center text-ink-2"
-              style={{ ...z(20), marginTop: u(4), gap: `${u(4)} ${u(10)}` }}
-            >
-              <span>
-                <span className="font-mono font-semibold">{s.number}</span>
-                {" · "}
-                {s.isToday ? "" : `${shortDate(s.windowStart, timeZone)} · `}
-                {hm(s.windowStart, timeZone)}–{hm(s.windowEnd, timeZone)}
-              </span>
-              {!wide && (
-                <span
-                  className={`inline-block rounded-badge font-semibold ${t.bg} ${t.text}`}
-                  style={{ ...z(19), padding: `${u(2)} ${u(10)}` }}
-                >
-                  {st.label}
-                </span>
-              )}
-            </span>
-            {s.originalWindow && (
-              <span className="block font-semibold text-warn" style={z(17)}>
-                Reprogramado · era {hm(s.originalWindow.start, timeZone)}–
-                {hm(s.originalWindow.end, timeZone)}
-              </span>
-            )}
-            {wide && (
-              <span
-                className={`inline-block rounded-badge font-semibold ${t.bg} ${t.text}`}
-                style={{ ...z(19), padding: `${u(2)} ${u(10)}`, marginTop: u(6) }}
-              >
-                {st.label}
-              </span>
-            )}
-          </span>
-        </header>
-
-        {/* B. Progress */}
-        <div className={wide ? "w-[42%] shrink-0 self-center" : "shrink-0"}>
-          <p className="tabular flex flex-wrap items-baseline" style={{ gap: `${u(4)} ${u(16)}` }}>
-            <span className="font-bold text-ink" style={z(34)}>
-              {s.loaded} de {s.total} cajas cargadas
-            </span>
-            <span className={`font-semibold ${pending ? "text-ink-2" : "text-ok"}`} style={z(24)}>
-              {pending ? `${pending} pendiente${pending === 1 ? "" : "s"}` : "Sin pendientes"}
-            </span>
-            <span className="text-ink-3" style={z(20)}>
-              {qty(s.pieces)} pzs
-            </span>
-          </p>
-          <div
-            className="overflow-hidden rounded-full bg-surface-2"
-            style={{ height: u(12), marginTop: u(8) }}
-            role="img"
-            aria-label={`${pct}% cargado`}
-          >
-            <div className="h-full bg-ok" style={{ width: `${pct}%` }} />
-          </div>
-        </div>
-      </div>
-
-      {/* C. Every box of this truck */}
-      {s.total === 0 ? (
-        <p className="flex flex-1 items-center justify-center text-ink-3" style={fs(22)}>
-          Sin cajas asignadas todavía
-        </p>
-      ) : (
-        <AdaptiveList
-          items={s.boxes}
-          rows={BOX_ROWS}
-          keyOf={(b) => b.loadCode}
-          unitLabel="cajas"
-          render={(b, plan) => <BoxRow b={b} plan={plan} timeZone={timeZone} />}
-        />
-      )}
-
-      {s.next.length > 0 && (
-        <footer
-          className="shrink-0 border-t border-line text-ink-2"
-          style={{ ...fs(16), paddingTop: u(6) }}
-        >
-          Después en este andén:{" "}
-          {s.next.map((x, i) => (
-            <span key={x.number} className="tabular">
-              {i > 0 ? " · " : ""}
-              <span className="font-mono font-semibold">{x.number}</span> {x.customer ?? ""}{" "}
-              {hm(x.windowStart, timeZone)}
-            </span>
-          ))}
-        </footer>
-      )}
-    </article>
-  );
-}
-
-const BOX_FONT = {
-  wide: { load: 26, pn: 22, sec: 17, qty: 24, mark: 26 },
-  compact: { load: 22, pn: 19, sec: 15, qty: 20, mark: 22 },
-  dense: { load: 18, pn: 17, sec: 14, qty: 17, mark: 18 },
-} as const;
-
-function BoxRow({ b, plan, timeZone }: { b: DisplayBox; plan: ListPlan; timeZone: string }) {
-  const f = BOX_FONT[plan.density];
-  const loaded = !!b.loadedAt;
-  const cls = loaded
-    ? "border-ok/30 bg-ok-bg"
-    : b.incident
-      ? "border-hold/40 bg-hold-bg"
-      : "border-line bg-panel";
-  const mark = (
-    <span
-      aria-hidden
-      className={`grid shrink-0 place-items-center rounded-badge border-2 font-bold ${
-        loaded
-          ? "border-ok bg-ok text-white"
-          : b.incident
-            ? "border-hold text-hold"
-            : "border-ink-3"
-      }`}
-      style={{ width: u(f.mark), height: u(f.mark), fontSize: u(f.mark * 0.7) }}
-    >
-      {loaded ? "✓" : b.incident ? "!" : ""}
-    </span>
-  );
-  const state = loaded ? `Arriba ${hm(b.loadedAt!, timeZone)}` : b.incident ? b.incident : null;
-  const load = (
-    <span className="font-mono font-bold whitespace-nowrap text-ink" style={fs(f.load)}>
-      {b.loadCode}
-    </span>
-  );
-  const pn = (
-    <span className="font-mono whitespace-nowrap text-ink" style={fs(f.pn)}>
-      {b.partNumber}
-    </span>
-  );
-  const so = (
-    <span className="whitespace-nowrap text-ink-3" style={fs(f.sec)}>
-      SO {b.shopOrder}
-    </span>
-  );
-  const pieces = (
-    <span className="tabular ml-auto font-semibold whitespace-nowrap" style={fs(f.qty)}>
-      {qty(b.quantity)}
-      <span className="font-normal text-ink-3" style={fs(f.sec)}>
-        {" "}
-        pzs
-      </span>
-    </span>
-  );
-  const stateEl = state && (
-    <span
-      className={`whitespace-nowrap ${loaded ? "text-ok" : "font-semibold text-hold"}`}
-      style={fs(f.sec)}
-    >
-      {state}
-    </span>
-  );
-  return (
-    <div
-      className={`flex h-full flex-col justify-center rounded-control border ${cls}`}
-      style={{ padding: `0 ${u(10)}`, gap: u(2) }}
-    >
-      {plan.shape === "line" ? (
-        <div className="flex items-center" style={{ gap: u(12) }}>
-          {mark}
-          {load}
-          {pn}
-          {so}
-          {pieces}
-          {stateEl && <span style={{ minWidth: 0 }}>{stateEl}</span>}
-        </div>
-      ) : (
-        // Two lines: load + pieces / part number + SO (an incident takes the second line and
-        // its SO moves up, so every row keeps load, part number, SO and pieces).
-        <>
-          <div className="flex items-center" style={{ gap: u(8) }}>
-            {mark}
-            {load}
-            {b.incident && !loaded && so}
-            {pieces}
-          </div>
-          <div className="flex items-center" style={{ gap: u(8) }}>
-            {pn}
-            {b.incident && !loaded ? stateEl : so}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-// ───────────────────────── Bottom panels ─────────────────────────
+// ───────────────────────── Shared pieces ─────────────────────────
 
 function Card({
   title,
-  children,
   aside,
+  pager,
+  children,
+  className = "",
 }: {
-  title: string;
-  children: ReactNode;
+  title: ReactNode;
   aside?: ReactNode;
+  pager?: { page: number; pages: number } | null;
+  children: ReactNode;
+  className?: string;
 }) {
   return (
     <article
-      className="flex min-h-0 min-w-0 flex-col rounded-card border border-line bg-panel shadow-card"
-      style={{ padding: u(14), gap: u(8) }}
+      className={`flex min-h-0 min-w-0 flex-col rounded-card border border-line bg-panel shadow-card ${className}`}
+      style={{ padding: `${u(10)} ${u(16)} ${u(12)}`, gap: u(8) }}
     >
-      <h2
-        className="flex shrink-0 items-baseline font-semibold text-ink"
-        style={{ ...fs(24), gap: u(12) }}
-      >
-        {title}
+      <header className="flex shrink-0 items-center" style={{ gap: u(14), minHeight: u(36) }}>
+        <h2 className="font-semibold text-ink" style={f("title")}>
+          {title}
+        </h2>
         {aside}
-      </h2>
+        {pager && pager.pages > 1 && (
+          <span
+            className="tabular ml-auto rounded-badge bg-wait-bg font-semibold text-wait"
+            style={{ ...f("sec"), padding: `${u(2)} ${u(10)}` }}
+          >
+            Página {pager.page + 1} de {pager.pages}
+          </span>
+        )}
+      </header>
       {children}
     </article>
   );
 }
 
-function IncomingPanel({ data }: { data: Data }) {
-  const i = data.incoming;
-  const total = i.loads.length;
+function TableHead({ cols, template }: { cols: ReactNode[]; template: string }) {
   return (
-    <Card title="Próximas llegadas al almacén">
-      {total === 0 ? (
-        <p className="flex flex-1 items-center justify-center text-ink-3" style={fs(24)}>
-          No hay material próximo a llegar
-        </p>
-      ) : (
-        <div className="flex min-h-0 flex-1" style={{ gap: u(16) }}>
-          <div className="flex shrink-0 flex-col" style={{ width: "20%", gap: u(6) }}>
-            <p className="tabular leading-none">
-              <span className="font-bold text-brand" style={fs(54)}>
-                {total}
-              </span>{" "}
-              <span className="text-ink-2" style={fs(22)}>
-                caja{total === 1 ? "" : "s"}
-              </span>
-            </p>
-            <p className="tabular text-ink" style={fs(19)}>
-              <b>{i.ready}</b> lista{i.ready === 1 ? "" : "s"} para entrar
-            </p>
-            <p className="tabular text-ink" style={fs(19)}>
-              <b>{i.atLastStep}</b> en su último proceso
-            </p>
-            <p className="text-ink-3" style={fs(16)}>
-              Todas FG · una carga = una caja
-            </p>
-          </div>
-          <div
-            className="flex shrink-0 flex-col border-l border-line"
-            style={{ width: "24%", paddingLeft: u(12) }}
-          >
-            <p className="font-semibold text-ink-2" style={{ ...fs(16), marginBottom: u(4) }}>
-              Por número de parte
-            </p>
-            <AdaptiveList
-              items={i.byPartNumber}
-              rows={PART_ROWS}
-              keyOf={(p) => p.partNumber}
-              unitLabel="números de parte"
-              render={(p, plan) => <PartRow pn={p.partNumber} boxes={p.boxes} plan={plan} />}
+    <div
+      className="grid shrink-0 items-center border-b-2 border-line font-semibold tracking-wide text-ink-3 uppercase"
+      style={{ ...f("head"), gridTemplateColumns: template, gap: u(12), height: u(30) }}
+    >
+      {cols.map((c, i) => (
+        <span key={i} className="min-w-0 whitespace-nowrap">
+          {c}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Pages of a plain list: one row less when paging, for the "Página x de y" line. */
+function pagedRows<T>(items: T[], rows: number | null): T[][] {
+  if (rows === null) return [[]];
+  return items.length > rows ? chunk(items, Math.max(1, rows - 1)) : chunk(items, rows);
+}
+
+function PagerLine({
+  page,
+  pages,
+  total,
+  unit,
+}: {
+  page: number;
+  pages: number;
+  total: number;
+  unit: string;
+}) {
+  if (pages <= 1) return null;
+  return (
+    <p
+      className="tabular absolute inset-x-0 bottom-0 flex items-center justify-center font-semibold whitespace-nowrap text-wait"
+      style={{ ...ROW, ...f("sec") }}
+    >
+      Página {page + 1} de {pages} · {qty(total)} {unit}
+    </p>
+  );
+}
+
+// ───────────────────────── Active shipments ─────────────────────────
+
+const ID_COL = u(290);
+/** Carga | número de parte | SO | piezas | estado (after the andén/cliente column). */
+const BOX_COLS = `${u(190)} minmax(${u(230)}, 1.3fr) ${u(120)} ${u(90)} minmax(0, 1fr)`;
+const SHIP_COLS = `${ID_COL} ${BOX_COLS}`;
+
+/** Rows the group's identification needs (dock + state, customer, shipment + window, progress). */
+function idRows(s: DisplayShipment) {
+  const customerLines = Math.max(1, Math.ceil((s.customer ?? "Sin cliente").length / 22));
+  return 3 + customerLines + (s.originalWindow ? 1 : 0);
+}
+
+function ActiveShipments({ data }: { data: Data }) {
+  const tz = data.timeZone;
+  // Presentation only: a shipment with every box on the truck (server-confirmed) leaves the table;
+  // it stays on its dock and in the day's counters. Reopened, it comes back with all its boxes.
+  const active = data.shipments.filter((s) => !s.loadComplete).sort((a, b) => a.dock - b.dock);
+  const { ref, rows } = useFitRows();
+  const pages =
+    rows === null
+      ? [[]]
+      : paginateGroups(
+          active.map((s) => ({
+            group: s,
+            items: s.boxes,
+            minRows: idRows(s),
+            footerRows: s.next.length ? 1 : 0,
+          })),
+          rows,
+        );
+  const page = useRotatingPage(pages.length, PAGE_MS.shipments);
+  const segments = pages[Math.min(page, pages.length - 1)] ?? [];
+  const pendingBoxes = active.reduce((a, s) => a + (s.total - s.loaded), 0);
+
+  return (
+    <Card
+      className="flex-1"
+      title="Embarques activos"
+      aside={
+        active.length > 0 && (
+          <span className="tabular text-ink-2" style={f("sec")}>
+            {active.length} {plural(active.length, "embarque", "embarques")} ·{" "}
+            <b className="text-ink">{pendingBoxes}</b>{" "}
+            {plural(pendingBoxes, "caja pendiente", "cajas pendientes")}
+          </span>
+        )
+      }
+      pager={{ page, pages: pages.length }}
+    >
+      <TableHead
+        template={SHIP_COLS}
+        cols={["Andén / cliente", "Carga", "Número de parte", "Shop order", "Piezas", "Estado"]}
+      />
+      <div ref={ref} className="relative min-h-0 flex-1 overflow-hidden">
+        {active.length === 0 ? (
+          <p className="flex h-full items-center justify-center text-ink-3" style={f("main")}>
+            No hay embarques pendientes de carga
+            {data.unscheduledDrafts > 0
+              ? ` · ${data.unscheduledDrafts} ${plural(data.unscheduledDrafts, "borrador", "borradores")} sin andén ni ventana`
+              : ""}
+          </p>
+        ) : (
+          segments.map((seg) => (
+            <ShipmentGroup
+              key={`${seg.group.id}-${seg.from}`}
+              s={seg.group}
+              boxes={seg.items}
+              rows={seg.rows}
+              continued={!seg.first}
+              showNext={seg.last}
+              timeZone={tz}
             />
-          </div>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <AdaptiveList
-              items={i.loads}
-              rows={INCOMING_ROWS}
-              keyOf={(l) => l.loadCode}
-              unitLabel="cargas"
-              render={(l, plan) => <IncomingRow l={l} plan={plan} />}
-            />
-          </div>
-        </div>
-      )}
+          ))
+        )}
+      </div>
     </Card>
   );
 }
 
-const PART_FONT = { wide: 20, compact: 18, dense: 16 } as const;
+function ShipmentGroup({
+  s,
+  boxes,
+  rows,
+  continued,
+  showNext,
+  timeZone,
+}: {
+  s: DisplayShipment;
+  boxes: DisplayBox[];
+  rows: number;
+  continued: boolean;
+  showNext: boolean;
+  timeZone: string;
+}) {
+  const st = shipmentState(s, timeZone, true);
+  const pct = s.total ? Math.round((s.loaded / s.total) * 100) : 0;
+  const next = showNext ? s.next[0] : undefined;
+  const bodyRows = rows - (next ? 1 : 0);
+  return (
+    <section className="border-b-2 border-line-strong">
+      <div
+        className="grid"
+        style={{
+          gridTemplateColumns: `${ID_COL} minmax(0, 1fr)`,
+          gap: u(12),
+          height: `calc(var(--tv-row) * ${bodyRows})`,
+        }}
+      >
+        {/* Identification of the truck, once per group (repeated on every page it spans). */}
+        <div
+          className={`flex flex-col border-l-[calc(var(--u)*6)] bg-surface-2 ${TONE[st.tone].edge}`}
+          style={{ padding: `0 ${u(10)}` }}
+        >
+          <div className="flex items-center" style={{ ...ROW, gap: u(8) }}>
+            <span
+              className="tabular rounded-control bg-brand font-bold whitespace-nowrap text-brand-ink"
+              style={{ ...f("sec"), padding: `${u(2)} ${u(8)}` }}
+            >
+              ANDÉN {s.dock}
+            </span>
+            <span
+              className={`rounded-badge font-semibold whitespace-nowrap ${TONE[st.tone].badge}`}
+              style={{ ...f("sec"), padding: `${u(2)} ${u(8)}` }}
+            >
+              {st.label}
+            </span>
+          </div>
+          <p
+            className="font-bold break-words text-ink"
+            style={{ ...f("main"), lineHeight: "var(--tv-row)" }}
+          >
+            {s.customer ?? "Sin cliente"}
+            {continued && (
+              <span className="font-normal text-ink-3" style={f("sec")}>
+                {" "}
+                (continúa)
+              </span>
+            )}
+          </p>
+          <p className="tabular flex items-center text-ink-2" style={{ ...ROW, ...f("sec") }}>
+            <span className="font-mono font-semibold">{s.number}</span>
+            &nbsp;·&nbsp;
+            {s.isToday ? "" : `${shortDate(s.windowStart, timeZone)} `}
+            {hm(s.windowStart, timeZone)}–{hm(s.windowEnd, timeZone)}
+          </p>
+          <div className="flex items-center" style={{ ...ROW, gap: u(10) }}>
+            <span className="tabular font-semibold whitespace-nowrap" style={f("sec")}>
+              {s.loaded}/{s.total} cargadas
+            </span>
+            <span
+              className="flex-1 overflow-hidden rounded-full bg-panel"
+              style={{ height: u(8) }}
+              aria-hidden
+            >
+              <span className="block h-full bg-ok" style={{ width: `${pct}%` }} />
+            </span>
+          </div>
+          {s.originalWindow && (
+            <p
+              className="flex items-center font-semibold whitespace-nowrap text-warn"
+              style={{ ...ROW, ...f("sec") }}
+            >
+              Reprog. · era {hm(s.originalWindow.start, timeZone)}–
+              {hm(s.originalWindow.end, timeZone)}
+            </p>
+          )}
+        </div>
+        <div className="min-w-0">
+          {boxes.length === 0 ? (
+            <p className="flex items-center text-ink-3" style={{ ...ROW, ...f("main") }}>
+              Sin cajas asignadas todavía
+            </p>
+          ) : (
+            boxes.map((b) => <BoxRow key={b.loadCode} b={b} timeZone={timeZone} />)
+          )}
+        </div>
+      </div>
+      {next && (
+        <p
+          className="tabular flex items-center border-t border-dashed border-line bg-surface-2 whitespace-nowrap text-ink-2"
+          style={{ ...ROW, ...f("sec"), padding: `0 ${u(12)}` }}
+        >
+          <b className="text-ink">Siguiente en andén {s.dock}</b>
+          &nbsp;·&nbsp;{next.customer ?? "Sin cliente"}&nbsp;·&nbsp;
+          <span className="font-mono">{next.number}</span>&nbsp;·&nbsp;
+          {next.date === s.date ? "" : `${shortDate(next.windowStart, timeZone)} `}
+          {hm(next.windowStart, timeZone)}&nbsp;·&nbsp;{next.boxes}{" "}
+          {plural(next.boxes, "caja", "cajas")}
+          {s.next.length > 1 ? ` · y ${s.next.length - 1} más después` : ""}
+        </p>
+      )}
+    </section>
+  );
+}
 
-function IncomingRow({ l, plan }: { l: IncomingLoad; plan: ListPlan }) {
-  const f = PART_FONT[plan.density];
-  const ready = l.stage === "READY";
-  const load = (
-    <span className="font-mono font-bold whitespace-nowrap" style={fs(f)}>
-      {l.loadCode}
-    </span>
-  );
-  const pn = (
-    <span className="font-mono whitespace-nowrap" style={fs(f)}>
-      {l.partNumber}
-    </span>
-  );
-  const stage = (
-    <span className="ml-auto whitespace-nowrap text-ink-2" style={fs(f * 0.8)}>
-      {l.destination} · {ready ? "Lista para entrar" : "Último proceso"}
-    </span>
-  );
+function BoxRow({ b, timeZone }: { b: DisplayBox; timeZone: string }) {
+  const loaded = !!b.loadedAt;
+  const incident = !loaded && b.incident;
   return (
     <div
-      className={`flex h-full flex-col justify-center rounded-control border ${ready ? "border-accent/40 bg-wait-bg" : "border-line bg-panel"}`}
-      style={{ padding: `0 ${u(10)}` }}
+      className={`grid items-center border-b border-line ${
+        loaded ? "bg-ok-bg" : incident ? "bg-hold-bg" : "bg-panel"
+      }`}
+      style={{ ...ROW, gridTemplateColumns: BOX_COLS, gap: u(12) }}
     >
-      {plan.shape === "line" ? (
-        <div className="flex items-center" style={{ gap: u(10) }}>
-          {load}
-          {pn}
-          {stage}
-        </div>
-      ) : (
-        <>
-          <div className="flex items-center" style={{ gap: u(10) }}>
-            {load}
-            {stage}
-          </div>
-          {pn}
-        </>
-      )}
-    </div>
-  );
-}
-
-function PartRow({ pn, boxes, plan }: { pn: string; boxes: number; plan: ListPlan }) {
-  const f = PART_FONT[plan.density];
-  return (
-    <div className="flex h-full items-center border-b border-line" style={{ gap: u(10) }}>
-      <span className="font-mono whitespace-nowrap" style={fs(f)}>
-        {pn}
-      </span>
-      <span className="tabular ml-auto font-semibold whitespace-nowrap" style={fs(f)}>
-        {qty(boxes)}
-        <span className="font-normal text-ink-3" style={fs(f * 0.8)}>
-          {" "}
-          caja{boxes === 1 ? "" : "s"}
+      <span className="flex items-center" style={{ gap: u(8), paddingLeft: u(4) }}>
+        <span
+          aria-hidden
+          className={`grid shrink-0 place-items-center rounded-badge border-2 font-bold ${
+            loaded
+              ? "border-ok bg-ok text-white"
+              : incident
+                ? "border-hold text-hold"
+                : "border-ink-3 bg-panel"
+          }`}
+          style={{ width: u(24), height: u(24), fontSize: u(17), lineHeight: 1 }}
+        >
+          {loaded ? "✓" : incident ? "!" : ""}
+        </span>
+        <span className="font-mono font-bold whitespace-nowrap text-ink" style={f("main")}>
+          {b.loadCode}
         </span>
       </span>
+      <span className="font-mono whitespace-nowrap text-ink" style={f("main")}>
+        {b.partNumber}
+      </span>
+      <span className="tabular whitespace-nowrap text-ink-2" style={f("main")}>
+        {b.shopOrder}
+      </span>
+      <span className="tabular text-right font-semibold whitespace-nowrap" style={f("main")}>
+        {qty(b.quantity)}
+      </span>
+      <span
+        className={`line-clamp-2 min-w-0 ${loaded ? "text-ok" : incident ? "font-semibold text-hold" : "text-ink-3"}`}
+        style={{ ...f("sec"), lineHeight: 1.05 }}
+      >
+        {loaded ? `Arriba ${hm(b.loadedAt!, timeZone)}` : incident ? incident : "Pendiente"}
+      </span>
     </div>
   );
 }
 
-/** Finishing and machining use this same component: same size, color and hierarchy. */
-function WipCard({ title, g }: { title: string; g: WipPanel }) {
+// ───────────────────────── Day summary ─────────────────────────
+
+function DaySummaryCard({ data }: { data: Data }) {
+  const d = data.day;
+  const kpis: { label: string; value: number; tone: string }[] = [
+    { label: "Programados", value: d.scheduled, tone: "text-ink" },
+    { label: "Pendientes", value: d.pending, tone: "text-wait" },
+    { label: "Carga completa", value: d.loadComplete, tone: "text-ok" },
+    { label: "Despachados", value: d.shipped, tone: "text-brand" },
+  ];
   return (
-    <Card title={title}>
-      <p className="tabular shrink-0 leading-none">
-        <span className="font-bold text-brand" style={fs(48)}>
-          {qty(g.boxes)}
-        </span>{" "}
-        <span className="text-ink-2" style={fs(20)}>
-          caja{g.boxes === 1 ? "" : "s"} disponible{g.boxes === 1 ? "" : "s"}
+    <article
+      className="flex shrink-0 items-center rounded-card border border-line bg-panel shadow-card"
+      style={{ padding: `${u(8)} ${u(16)}`, gap: u(24), height: u(96) }}
+    >
+      <div className="shrink-0" style={{ width: u(240) }}>
+        <h2 className="font-semibold text-ink" style={f("title")}>
+          Embarques del día
+        </h2>
+        {d.carriedOver > 0 && (
+          <p className="font-semibold text-warn" style={f("sec")}>
+            + {d.carriedOver} {plural(d.carriedOver, "pendiente", "pendientes")} de días anteriores
+          </p>
+        )}
+      </div>
+      <div className="grid flex-1" style={{ gridTemplateColumns: "repeat(4, 1fr)", gap: u(12) }}>
+        {kpis.map((k) => (
+          <div
+            key={k.label}
+            className="flex items-baseline border-l border-line whitespace-nowrap"
+            style={{ gap: u(10), paddingLeft: u(16) }}
+          >
+            <span className={`tabular font-bold ${k.tone}`} style={f("kpi")}>
+              {k.value}
+            </span>
+            <span className="text-ink-2" style={f("sec")}>
+              {k.label}
+            </span>
+          </div>
+        ))}
+      </div>
+    </article>
+  );
+}
+
+// ───────────────────────── Incoming ─────────────────────────
+
+/** Carga | número de parte | destino | estado. */
+const IN_COLS = `${u(170)} minmax(0, 1fr) ${u(46)} ${u(172)}`;
+
+function IncomingCard({ data }: { data: Data }) {
+  const i = data.incoming;
+  const total = i.loads.length;
+  const ordered = orderIncoming(i.loads);
+  const { ref, rows } = useFitRows();
+  const pages = pagedRows(ordered, rows);
+  const page = useRotatingPage(pages.length, PAGE_MS.incoming);
+  const visible = pages[Math.min(page, pages.length - 1)] ?? [];
+  const parts = i.byPartNumber.length;
+  return (
+    <Card
+      title="Próximas llegadas al almacén"
+      aside={
+        <span className="tabular ml-auto font-bold text-brand" style={f("kpi")}>
+          {qty(total)}
+          <span className="font-normal text-ink-2" style={f("sec")}>
+            {" "}
+            {plural(total, "caja", "cajas")}
+          </span>
+        </span>
+      }
+    >
+      <p
+        className="tabular flex shrink-0 items-center text-ink"
+        style={{ ...f("sec"), gap: u(16) }}
+      >
+        <span className="flex items-center" style={{ gap: u(6) }}>
+          <span
+            aria-hidden
+            className="inline-block rounded-badge bg-wait"
+            style={{ width: u(12), height: u(12) }}
+          />
+          <b>{i.ready}</b> {plural(i.ready, "lista para entrar", "listas para entrar")}
+        </span>
+        <span className="flex items-center" style={{ gap: u(6) }}>
+          <span
+            aria-hidden
+            className="inline-block rounded-badge border-2 border-ink-3"
+            style={{ width: u(12), height: u(12) }}
+          />
+          <b>{i.atLastStep}</b> en su último proceso
+        </span>
+        <span className="text-ink-3">
+          · {parts} {plural(parts, "número de parte", "números de parte")}
         </span>
       </p>
-      {g.boxes === 0 ? (
-        <p className="flex flex-1 items-center justify-center text-ink-3" style={fs(20)}>
-          Sin material disponible
-        </p>
-      ) : (
-        <AdaptiveList
-          items={g.byPartNumber}
-          rows={PART_ROWS}
-          keyOf={(p) => p.partNumber}
-          unitLabel="números de parte"
-          render={(p, plan) => <PartRow pn={p.partNumber} boxes={p.boxes} plan={plan} />}
-        />
-      )}
+      <TableHead template={IN_COLS} cols={["Carga", "Número de parte", "Dest.", "Estado"]} />
+      <div ref={ref} className="relative min-h-0 flex-1 overflow-hidden">
+        {total === 0 ? (
+          <p className="flex h-full items-center justify-center text-ink-3" style={f("main")}>
+            No hay material próximo a llegar
+          </p>
+        ) : (
+          visible.map((l) => <IncomingRow key={l.loadCode} l={l} />)
+        )}
+        <PagerLine page={page} pages={pages.length} total={total} unit="cajas" />
+      </div>
+    </Card>
+  );
+}
+
+function IncomingRow({ l }: { l: IncomingLoad & { runBoxes: number | null } }) {
+  const ready = l.stage === "READY";
+  return (
+    <div
+      className={`grid items-center border-b border-line ${ready ? "bg-wait-bg" : "bg-panel"}`}
+      style={{ ...ROW, gridTemplateColumns: IN_COLS, gap: u(12) }}
+    >
+      <span
+        className="font-mono font-bold whitespace-nowrap"
+        style={{ ...f("main"), paddingLeft: u(6) }}
+      >
+        {l.loadCode}
+      </span>
+      <span className="flex min-w-0 items-baseline whitespace-nowrap" style={{ gap: u(8) }}>
+        <span
+          className={`font-mono ${l.runBoxes === null ? "text-ink-2" : "text-ink"}`}
+          style={f("main")}
+        >
+          {l.partNumber}
+        </span>
+        {l.runBoxes !== null && l.runBoxes > 1 && (
+          <span className="tabular font-semibold text-ink-2" style={f("sec")}>
+            ×{l.runBoxes}
+          </span>
+        )}
+      </span>
+      <span className="font-semibold" style={f("main")}>
+        {l.destination}
+      </span>
+      <span
+        className={`justify-self-start rounded-badge font-semibold whitespace-nowrap ${ready ? "bg-wait text-white" : "text-ink-2"}`}
+        style={{ ...f("sec"), padding: `${u(2)} ${u(8)}` }}
+      >
+        {ready ? "Lista para entrar" : "Último proceso"}
+      </span>
+    </div>
+  );
+}
+
+// ───────────────────────── WIP ─────────────────────────
+
+const WIP_COLS = `minmax(0, 1fr) ${u(70)}`;
+
+/** Finishing and machining use this same component: same size, type, rows and paging. */
+function WipCard({ name, g }: { name: "acabado" | "maquinado"; g: WipPanel }) {
+  const { ref, rows } = useFitRows();
+  const pages = pagedRows(g.byPartNumber, rows);
+  const page = useRotatingPage(pages.length, PAGE_MS.wip);
+  const visible = pages[Math.min(page, pages.length - 1)] ?? [];
+  return (
+    <Card
+      title={
+        <span className="block leading-none">
+          <span
+            className="block font-semibold tracking-wide text-ink-3 uppercase"
+            style={f("head")}
+          >
+            WIP disponible para
+          </span>
+          <span className="block first-letter:uppercase" style={f("title")}>
+            {name}
+          </span>
+        </span>
+      }
+      aside={
+        <span className="tabular ml-auto text-right leading-none">
+          <span className="block font-bold text-brand" style={f("kpi")}>
+            {qty(g.boxes)}
+          </span>
+          <span className="block text-ink-2" style={f("sec")}>
+            {plural(g.boxes, "caja", "cajas")}
+          </span>
+        </span>
+      }
+    >
+      <TableHead
+        template={WIP_COLS}
+        cols={[
+          "Número de parte",
+          <span key="c" className="block text-right">
+            Cajas
+          </span>,
+        ]}
+      />
+      <div ref={ref} className="relative min-h-0 flex-1 overflow-hidden">
+        {g.byPartNumber.length === 0 ? (
+          <p className="flex h-full items-center justify-center text-ink-3" style={f("main")}>
+            Sin material disponible
+          </p>
+        ) : (
+          visible.map((p) => (
+            <div
+              key={p.partNumber}
+              className="grid items-center border-b border-line"
+              style={{ ...ROW, gridTemplateColumns: WIP_COLS, gap: u(12) }}
+            >
+              <span className="font-mono whitespace-nowrap" style={f("main")}>
+                {p.partNumber}
+              </span>
+              <span className="tabular text-right font-semibold" style={f("main")}>
+                {qty(p.boxes)}
+              </span>
+            </div>
+          ))
+        )}
+        <PagerLine page={page} pages={pages.length} total={g.byPartNumber.length} unit="PN" />
+      </div>
     </Card>
   );
 }

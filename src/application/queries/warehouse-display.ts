@@ -10,6 +10,7 @@ import {
 } from "@/domain/shipping";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getShiftHistory } from "@/infrastructure/config/shift-schedule";
+import { isLoadComplete, summarizeDay, type DaySummary } from "./warehouse-day";
 import { getWarehouseBoard } from "./warehouse-board";
 
 /**
@@ -48,10 +49,21 @@ export type DisplayShipment = {
   total: number;
   loaded: number;
   pieces: number;
+  /**
+   * Every planned box scanned onto the truck (server-side, BR-52). The TV takes the shipment off
+   * its active table then (presentation only); the dock stays taken until it is SHIPPED.
+   */
+  loadComplete: boolean;
   /** Every box, pending first (by load code), loaded after (by scan time). */
   boxes: DisplayBox[];
   /** Later shipments of the same dock (their boxes are NOT mixed in). */
-  next: { number: string; customer: string | null; windowStart: string; date: string }[];
+  next: {
+    number: string;
+    customer: string | null;
+    windowStart: string;
+    date: string;
+    boxes: number;
+  }[];
 };
 
 export type DockState = "AVAILABLE" | "UPCOMING" | "OPEN" | "LATE" | "LOADING" | "READY";
@@ -99,10 +111,12 @@ export type WarehouseDisplay = {
     byPartNumber: { partNumber: string; boxes: number }[];
   };
   wip: { finishing: WipPanel; machining: WipPanel };
+  /** How the plant day's shipments are going (warehouse-day.ts has the definitions). */
+  day: DaySummary;
 };
 
 function dockState(s: DisplayShipment): DockState {
-  if (s.total > 0 && s.loaded === s.total) return "READY";
+  if (s.loadComplete) return "READY";
   if (s.loaded > 0) return "LOADING";
   return s.phase;
 }
@@ -216,6 +230,7 @@ export async function getWarehouseDisplay(db: PrismaClient, now: Date): Promise<
       total: ready.total,
       loaded: ready.loaded,
       pieces: current.items.reduce((a, i) => a + i.quantity, 0),
+      loadComplete: isLoadComplete(current.items),
       boxes,
       next: mine
         .filter(
@@ -226,6 +241,7 @@ export async function getWarehouseDisplay(db: PrismaClient, now: Date): Promise<
           customer: r.customer,
           windowStart: r.windowStart.toISOString(),
           date: plantDateOf(r.windowStart, timeZone),
+          boxes: r.items.length,
         })),
     };
     shipments.push(s);
@@ -275,5 +291,9 @@ export async function getWarehouseDisplay(db: PrismaClient, now: Date): Promise<
         .sort((a, b) => b.boxes - a.boxes || a.partNumber.localeCompare(b.partNumber)),
     },
     wip: { finishing: panel(board.wip.ACABADO), machining: panel(board.wip.MAQUINADO) },
+    day: summarizeDay(
+      rows.map((r) => ({ status: r.status, windowStart: r.windowStart!, items: r.items })),
+      day,
+    ),
   };
 }
