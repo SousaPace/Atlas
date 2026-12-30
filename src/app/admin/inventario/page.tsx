@@ -5,8 +5,8 @@ import { prisma } from "@/infrastructure/db/prisma";
 import { Download, Filter, X } from "lucide-react";
 import { formatQty } from "@/ui/format";
 import { btnPrimary, btnSecondary, inputClass, labelClass } from "@/ui/kit";
-import { LoadTable } from "@/ui/load-table";
 import { Section } from "@/ui/section";
+import { LoadsBrowser } from "./loads-browser";
 import { TotalsList } from "./totals-list";
 
 export const metadata: Metadata = { title: "Inventario" };
@@ -110,7 +110,7 @@ export default async function InventoryPage({ searchParams }: PageProps<"/admin/
             Se muestran las primeras 1000. Filtra para acotar.
           </p>
         )}
-        <LoadTable rows={inv.rows} />
+        <LoadsBrowser rows={inv.rows} />
       </Section>
     </>
   );
