@@ -4,9 +4,10 @@ import { getInventory } from "@/application/queries/admin";
 import { prisma } from "@/infrastructure/db/prisma";
 import { Download, Filter, X } from "lucide-react";
 import { formatQty } from "@/ui/format";
-import { btnPrimary, btnSecondary, inputClass, labelClass, table as t } from "@/ui/kit";
+import { btnPrimary, btnSecondary, inputClass, labelClass } from "@/ui/kit";
 import { LoadTable } from "@/ui/load-table";
 import { Section } from "@/ui/section";
+import { TotalsList } from "./totals-list";
 
 export const metadata: Metadata = { title: "Inventario" };
 
@@ -96,11 +97,11 @@ export default async function InventoryPage({ searchParams }: PageProps<"/admin/
         </div>
       </form>
       <div className="grid items-start gap-3 lg:grid-cols-2">
-        <Section title="Por número de parte">
-          <Totals rows={inv.byPartNumber} />
+        <Section title="Por número de parte" count={inv.byPartNumber.length}>
+          <TotalsList rows={inv.byPartNumber} label="número de parte" />
         </Section>
-        <Section title="Por ubicación / proceso">
-          <Totals rows={inv.byLocation} />
+        <Section title="Por ubicación / proceso" count={inv.byLocation.length}>
+          <TotalsList rows={inv.byLocation} label="ubicación o proceso" />
         </Section>
       </div>
       <Section title="Cargas" count={inv.rows.length}>
@@ -112,22 +113,5 @@ export default async function InventoryPage({ searchParams }: PageProps<"/admin/
         <LoadTable rows={inv.rows} />
       </Section>
     </>
-  );
-}
-
-function Totals({ rows }: { rows: { key: string; loads: number; pieces: number }[] }) {
-  if (rows.length === 0) return <p className="px-3 py-2 text-sm text-ink-3">Sin datos.</p>;
-  return (
-    <table className={t.table}>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.key} className={t.tr}>
-            <td className={t.td}>{r.key}</td>
-            <td className={`${t.tdNum} text-ink-3`}>{r.loads} cargas</td>
-            <td className={`${t.tdNum} font-semibold`}>{formatQty(r.pieces)} pzs</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }
