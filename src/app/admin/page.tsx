@@ -6,11 +6,13 @@ import { prisma } from "@/infrastructure/db/prisma";
 import { ActivityList } from "@/ui/activity-list";
 import { formatMoney, formatQty } from "@/ui/format";
 import { LoadTable } from "@/ui/load-table";
+import { Pager, paginate } from "@/ui/pager";
 import { Kpi, Section } from "@/ui/section";
 
 export const metadata: Metadata = { title: "Admin" };
 
-export default async function AdminDashboard() {
+export default async function AdminDashboard({ searchParams }: PageProps<"/admin">) {
+  const sp = await searchParams;
   const timeZone = await getPlantTimeZone(prisma);
   const now = new Date();
   const d = await getDashboard(prisma, now, timeZone);
@@ -18,6 +20,8 @@ export default async function AdminDashboard() {
   const [prod, pre, wh] = d.stages;
   const totalValue = d.stages.reduce((a, s) => a + s.value, 0);
   const unpriced = d.stages.reduce((a, s) => a + s.unpricedPieces, 0);
+  // "Próximas a almacén" can hold the whole plant's output of a day: 20 per page (?proximas=N).
+  const near = paginate(d.nearWarehouse, sp.proximas);
   return (
     <>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
@@ -73,11 +77,12 @@ export default async function AdminDashboard() {
           <Section title="En retrabajo" count={d.rework.length} tone="warn">
             <LoadTable rows={d.rework} empty="Ninguna carga en retrabajo." />
           </Section>
-          <Section title="Próximas a almacén" count={d.nearWarehouse.length} tone="wait">
+          <Section title="Próximas a almacén" count={near.total} tone="wait">
             <LoadTable
-              rows={d.nearWarehouse}
+              rows={near.rows}
               empty="Ninguna carga en el último proceso o por entrar a almacén."
             />
+            <Pager slice={near} href="/admin" param="proximas" />
           </Section>
         </div>
         {/* On xl the panel is taken out of flow so the row height comes from the left column

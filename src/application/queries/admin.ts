@@ -156,7 +156,8 @@ export async function getDashboard(
     };
   });
 
-  const list = (where: Prisma.LoadWhereInput, take = 50) =>
+  /** `take` undefined = every row: the screen paginates those lists itself. */
+  const list = (where: Prisma.LoadWhereInput, take: number | undefined = 50) =>
     db.load
       .findMany({
         where: { AND: [LIVE, where] },
@@ -170,7 +171,8 @@ export async function getDashboard(
     list({ holds: { some: { releasedAt: null } } }),
     list({ discrepancies: { some: { status: "PENDING" } } }),
     list({ qualityState: "REWORK" }),
-    list({ inventoryState: "PRE_WAREHOUSE" }),
+    // Both halves of "Próximas a almacén" come whole (the dashboard pages them 20 at a time).
+    list({ inventoryState: "PRE_WAREHOUSE" }, undefined),
     // Loads at the last step of their frozen route (nothing PENDING after the current step).
     db.$queryRaw<{ id: string }[]>`
       SELECT l.id FROM load l JOIN load_route_step cs ON cs.id = l.current_step_id
@@ -178,7 +180,7 @@ export async function getDashboard(
          AND l.trashed_at IS NULL
          AND NOT EXISTS (SELECT 1 FROM load_route_step s WHERE s.load_id = l.id AND s.position > cs.position AND s.status = 'PENDING'
                            AND s.process_code_snapshot <> '42SH000')`.then((ids) =>
-      list({ id: { in: ids.map((x) => x.id) } }),
+      list({ id: { in: ids.map((x) => x.id) } }, undefined),
     ),
   ]);
 
